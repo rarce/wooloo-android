@@ -9,6 +9,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.EditText
 import android.widget.LinearLayout
+import dev.herdroid.data.TerminalInputMode
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.After
@@ -85,6 +86,31 @@ class TerminalViewInputTest {
         connection.commitText("hola móvil", 1)
         assertEquals(listOf("hola", " mundo") + List(4) { "\u007f" } + "óvil", output)
         assertEquals("hola móvil", connection.getTextBeforeCursor(100, 0).toString())
+    }
+
+    @Test fun switchingEditorModeRestartsInputAndKeepsTheCurrentLine() {
+        val prose = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        prose.commitText("git", 1)
+        val restarts = view.inputRestarts
+
+        view.inputMode = TerminalInputMode.COMMAND
+        view.inputMode = TerminalInputMode.COMMAND
+        assertEquals(restarts + 1, view.inputRestarts)
+        assertFalse(prose.commitText("late", 1))
+        val commandInfo = EditorInfo()
+        val command = requireNotNull(view.onCreateInputConnection(commandInfo))
+        val expectedType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        assertEquals(expectedType, commandInfo.inputType)
+        assertEquals("git", command.getTextBeforeCursor(20, 0).toString())
+        command.commitText(" status", 1)
+
+        view.inputMode = TerminalInputMode.PROSE
+        val proseInfo = EditorInfo()
+        requireNotNull(view.onCreateInputConnection(proseInfo))
+        assertEquals(restarts + 2, view.inputRestarts)
+        assertEquals(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, proseInfo.inputType)
+        assertEquals(listOf("git", " status"), output)
     }
 
     @Test fun emojiRevisionDoesNotSendAnOrphanSurrogate() {

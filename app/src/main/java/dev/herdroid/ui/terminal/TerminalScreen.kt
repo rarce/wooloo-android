@@ -209,6 +209,7 @@ private fun TerminalScreenContent(
     val fontSize by app.preferences.fontSize.collectAsState()
     val keepScreenOn by app.preferences.keepScreenOn.collectAsState()
     val haptics by app.preferences.haptics.collectAsState()
+    val inputMode by app.preferences.terminalInputMode.collectAsState()
     val pane = snapshot?.pane(paneId)
     val agent = snapshot?.agentFor(paneId)
     val scope = rememberCoroutineScope()
@@ -354,12 +355,14 @@ private fun TerminalScreenContent(
                         TerminalView(ctx, controller.model, controller.modifiers).apply {
                             setPadding(8, 4, 8, 4)
                             setFontSize(fontSize, notify = false)
+                            this.inputMode = inputMode
                         }
                     },
                     update = { view ->
                         terminalView = view
                         view.panWide = controller.readOnly
                         view.fitScreen = fitScreen
+                        view.inputMode = inputMode
                         view.inputEnabled = retainInputFocus
                         view.retainInputFocus = retainInputFocus
                         view.listener = object : TerminalViewListener {
@@ -438,6 +441,8 @@ private fun TerminalScreenContent(
                 onComposer = { pickComposerImages = false; composer = true },
                 onAttachImage = { pickComposerImages = true; composer = true },
                 composerHighlighted = agent?.agentStatus == AgentStatus.BLOCKED,
+                inputMode = inputMode,
+                onInputModeChange = app.preferences::setTerminalInputMode,
             )
         }
     }

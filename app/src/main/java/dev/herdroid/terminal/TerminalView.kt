@@ -31,6 +31,7 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.OverScroller
+import dev.herdroid.data.TerminalInputMode
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -117,6 +118,15 @@ class TerminalView(
             // or the keyboard (and its dictation key) stays inert until focus moves.
             else if (hasFocus()) restartInput()
             restoreInputFocus()
+        }
+
+    var inputMode = TerminalInputMode.PROSE
+        set(value) {
+            if (field == value) return
+            field = value
+            inputConnection?.closeConnection()
+            inputConnection = null
+            if (inputEnabled && hasFocus()) restartInput()
         }
 
     // Enabled only by the resumed, live pane, with no dialog or composer open.
@@ -641,7 +651,12 @@ class TerminalView(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!inputEnabled) return null
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val variation = when (inputMode) {
+            // Gboard's URL keyboard favors literal input while keeping the voice key available.
+            TerminalInputMode.COMMAND -> InputType.TYPE_TEXT_VARIATION_URI
+            TerminalInputMode.PROSE -> InputType.TYPE_TEXT_VARIATION_NORMAL
+        }
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or variation or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
         inputConnection?.closeConnection()
