@@ -1,6 +1,7 @@
 package dev.herdroid.ui.terminal
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,8 +37,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.terminal.ModifierState
 import dev.herdroid.terminal.SpecialKey
 import dev.herdroid.ui.theme.Mono
@@ -57,6 +65,8 @@ fun ExtraKeysBar(
     onToggleKeyboard: () -> Unit,
     onComposer: () -> Unit,
     composerHighlighted: Boolean,
+    inputMode: TerminalInputMode,
+    onInputModeChange: (TerminalInputMode) -> Unit,
     modifier: Modifier = Modifier,
     onModifier: () -> Unit = {},
     onAttachImage: () -> Unit = onComposer,
@@ -150,6 +160,10 @@ fun ExtraKeysBar(
             KeyButton("pgdn", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_DOWN) })
             IconKey(Icons.Outlined.ContentPaste, "Paste", onTap = { buzz(); onPaste() })
         }
+        InputModeKey(inputMode) { next ->
+            buzz()
+            onInputModeChange(next)
+        }
         IconKey(Icons.Outlined.Keyboard, "Toggle keyboard", onTap = onToggleKeyboard)
         IconKey(Icons.Outlined.AddPhotoAlternate, "Attach images", onTap = { buzz(); onAttachImage() })
         IconKey(
@@ -158,6 +172,41 @@ fun ExtraKeysBar(
             highlighted = composerHighlighted,
             onTap = { buzz(); onComposer() },
         )
+    }
+}
+
+@Composable
+private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) -> Unit) {
+    val command = mode == TerminalInputMode.COMMAND
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .padding(start = 4.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClickLabel = if (command) "Use prose mode" else "Use command mode") {
+                onSelect(if (command) TerminalInputMode.PROSE else TerminalInputMode.COMMAND)
+            }
+            .semantics {
+                contentDescription = "Terminal input mode"
+                stateDescription = if (command) "Command" else "Prose"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.height(38.dp).widthIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (command) colors.primaryContainer else colors.surfaceContainerHighest)
+                .padding(horizontal = 5.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                if (command) "Cmd" else "Prose",
+                Modifier.clearAndSetSemantics { },
+                color = if (command) colors.onPrimaryContainer else colors.onSurface,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
     }
 }
 
@@ -193,7 +242,7 @@ private fun KeyButton(label: String, repeat: Boolean = false, onTap: () -> Unit)
                     },
                 )
             }
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, fontFamily = Mono, style = MaterialTheme.typography.labelLarge)
@@ -220,7 +269,7 @@ private fun ModifierKey(label: String, active: Boolean, locked: Boolean, onTap: 
             .pointerInput(Unit) {
                 detectTapGestures(onPress = { currentOnTap() }, onDoubleTap = { currentOnDoubleTap() })
             }
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 7.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

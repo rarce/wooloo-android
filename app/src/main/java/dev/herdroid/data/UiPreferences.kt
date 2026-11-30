@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 import java.util.Locale
 
+enum class TerminalInputMode { COMMAND, PROSE }
+
 /** Small per-device UI preferences. */
 class UiPreferences(private val prefs: SharedPreferences) {
     private val _fontSize = MutableStateFlow(prefs.getFloat(KEY_FONT, 12.5f))
@@ -17,6 +19,13 @@ class UiPreferences(private val prefs: SharedPreferences) {
 
     private val _haptics = MutableStateFlow(prefs.getBoolean(KEY_HAPTICS, true))
     val haptics: StateFlow<Boolean> = _haptics.asStateFlow()
+
+    private val _terminalInputMode = MutableStateFlow(
+        prefs.getString(KEY_TERMINAL_INPUT_MODE, null).let { saved ->
+            TerminalInputMode.entries.firstOrNull { it.name == saved } ?: TerminalInputMode.PROSE
+        },
+    )
+    val terminalInputMode: StateFlow<TerminalInputMode> = _terminalInputMode.asStateFlow()
 
     /** Mirrors herdr's `ui.status_indicators = "symbols"`: tell states apart by shape too. */
     private val _statusSymbols = MutableStateFlow(prefs.getBoolean(KEY_STATUS_SYMBOLS, false))
@@ -45,6 +54,11 @@ class UiPreferences(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_HAPTICS, on).apply()
     }
 
+    fun setTerminalInputMode(mode: TerminalInputMode) {
+        prefs.edit().putString(KEY_TERMINAL_INPUT_MODE, mode.name).apply()
+        _terminalInputMode.value = mode
+    }
+
     fun setStatusSymbols(on: Boolean) {
         _statusSymbols.value = on
         prefs.edit().putBoolean(KEY_STATUS_SYMBOLS, on).apply()
@@ -62,6 +76,7 @@ class UiPreferences(private val prefs: SharedPreferences) {
         const val KEY_FONT = "font_size"
         const val KEY_SCREEN_ON = "keep_screen_on"
         const val KEY_HAPTICS = "haptics"
+        const val KEY_TERMINAL_INPUT_MODE = "terminal_input_mode"
         const val KEY_STATUS_SYMBOLS = "status_symbols"
         const val KEY_AGENT_QUOTA_CONTEXTS = "agent_quota_contexts"
     }

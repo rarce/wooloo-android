@@ -32,6 +32,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.FailureKind
+import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.terminal.ModifierState
 import dev.herdroid.terminal.TerminalModel
 import dev.herdroid.terminal.TerminalView
@@ -176,6 +177,7 @@ class ScreenshotsTest {
                         haptics = false,
                         onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                         composerHighlighted = true,
+                        inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
                     )
                 }
             }

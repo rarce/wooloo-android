@@ -1,12 +1,17 @@
 package dev.herdroid.terminal
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.ui.terminal.ExtraKeysBar
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.*
@@ -26,11 +31,13 @@ class ExtraKeysBarInputTest {
     @Test fun imageAndConversationButtonsAreVisibleAndOpenTheirOwnActions() {
         var attachments = 0
         var conversations = 0
+        val inputMode = mutableStateOf(TerminalInputMode.PROSE)
         compose.setContent {
             WoolooMobileTheme {
                 ExtraKeysBar(ModifierState(), false,
                     onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {},
                     onComposer = { conversations++ }, composerHighlighted = false,
+                    inputMode = inputMode.value, onInputModeChange = { inputMode.value = it },
                     onAttachImage = { attachments++ })
             }
         }
@@ -38,6 +45,12 @@ class ExtraKeysBarInputTest {
         compose.runOnIdle { assertEquals(1, attachments); assertEquals(0, conversations) }
         compose.onNodeWithContentDescription("Compose prompt").assertIsDisplayed().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, attachments); assertEquals(1, conversations) }
+        val mode = compose.onNodeWithContentDescription("Terminal input mode").assertIsDisplayed()
+        mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Prose"))
+            .performTouchInput { click() }
+        mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Command"))
+            .performTouchInput { click() }
+        mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Prose"))
     }
 
     @Test fun rapidShiftThenLeftWorksAndPaneSwitchUsesNewModifiers() {
@@ -53,9 +66,10 @@ class ExtraKeysBarInputTest {
                         output.add(KeyEncoder.special(key, ctrl, alt, shift))
                     },
                     onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
-                    composerHighlighted = false)
+                    composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
+        compose.onNodeWithText("←").performScrollTo()
         compose.onNodeWithText("shift").performTouchInput { click() }
         compose.runOnIdle { assertTrue(first.shift) }
         compose.onNodeWithText("←").performTouchInput { click() }
