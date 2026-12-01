@@ -70,6 +70,7 @@ fun SpaceScreen(
     hostId: String,
     workspaceId: String,
     onBack: () -> Unit,
+    onCoreConnected: () -> Unit,
     onOpenPane: (String) -> Unit,
     onEditHost: () -> Unit,
 ) {
@@ -77,6 +78,11 @@ fun SpaceScreen(
     val connection = remember(hostId) { app.connections.connect(hostId) }
     if (connection == null) {
         LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    val core by connection.core.collectAsState()
+    if (core != null) {
+        LaunchedEffect(core) { onCoreConnected() }
         return
     }
     val status by connection.status.collectAsState()

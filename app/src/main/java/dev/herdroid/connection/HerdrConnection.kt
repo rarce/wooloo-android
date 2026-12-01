@@ -62,6 +62,8 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.math.min
+import dev.herdroid.herdr.CoreSession
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import dev.herdroid.ssh.closeBounded
@@ -84,7 +86,11 @@ data class SnapshotHealth(
     val error: String? = null,
 )
 
+enum class SessionMode { CORE, TUI }
+
 sealed interface UserPrompt {
+    data class Mode(val available: Set<SessionMode>, val answer: CompletableDeferred<SessionMode?>) : UserPrompt
+
     data class HostKey(
         val challenge: HostKeyChallenge,
         val answer: CompletableDeferred<Boolean>,
@@ -124,6 +130,9 @@ class HerdrConnection(
 
     private val _status = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Idle)
     val status: StateFlow<ConnectionStatus> = _status.asStateFlow()
+
+    private val _core = MutableStateFlow<CoreSession?>(null)
+    val core = _core.asStateFlow()
 
     private val _snapshot = MutableStateFlow<SessionSnapshot?>(null)
     val snapshot: StateFlow<SessionSnapshot?> = _snapshot.asStateFlow()
@@ -200,6 +209,7 @@ class HerdrConnection(
 
     fun answer(prompt: UserPrompt, accepted: Boolean, password: PasswordAnswer? = null) {
         when (prompt) {
+            is UserPrompt.Mode -> prompt.answer.complete(null)
             is UserPrompt.HostKey -> prompt.answer.complete(accepted)
             is UserPrompt.Password -> prompt.answer.complete(if (accepted) password else null)
         }
@@ -239,7 +249,39 @@ class HerdrConnection(
 
     // ---------------------------------------------------------------------------------------
 
+    private suspend fun <T> probe(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    private suspend fun chooseMode(tui: HerdrApi, core: CoreSession, previous: SessionMode?): SessionMode? {
+        _status.value = ConnectionStatus.Connecting("Checking Herdr TUI and herdr-core…")
+        val (tuiResult, coreResult) = coroutineScope {
+            val tuiCheck = async { probe { tui.snapshot() } }
+            val coreCheck = async { probe { core.terminals() } }
+            tuiCheck.await() to coreCheck.await()
+        }
+        val available = buildSet {
+            if (tuiResult.isSuccess) add(SessionMode.TUI)
+            if (coreResult.isSuccess) add(SessionMode.CORE)
+        }
+        if (available.isEmpty()) {
+            val tuiFailure = checkNotNull(tuiResult.exceptionOrNull())
+            if (tuiFailure !is HerdrNotFoundException) throw tuiFailure
+            throw HerdrNotFoundException(
+                "No session available. Herdr TUI: ${tuiFailure.message} Core: ${coreResult.exceptionOrNull()?.message}.",
+            )
+        }
+        return previous?.takeIf { it in available } ?: ask<SessionMode> {
+            UserPrompt.Mode(available, CompletableDeferred())
+        }
+    }
+
     private suspend fun connectionLoop() {
+        var chosen: SessionMode? = null
         var attempt = 0
         while (currentCoroutineContext().isActive) {
             try {
@@ -264,17 +306,28 @@ class HerdrConnection(
                 )
                 val session = if (cycleProfile.demo) openDemo(cycleProfile) else openSsh(cycleProfile)
                 val api = HerdrApi(session, cycleProfile.session, cycleProfile.herdrPath)
-                synchronized(remoteStateLock) { this.api = api }
-                remoteHome = try { readRemoteHome(session) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { null }
-                _status.value = ConnectionStatus.Connecting("Loading herdr session…")
-                snapshotRefreshLock.withLock { applySnapshot(api, api.snapshot()) }
-                quotas.resume()
+                val coreSession = CoreSession(session, cycleProfile.session)
+                val mode = if (cycleProfile.demo) SessionMode.TUI else {
+                    chooseMode(api, coreSession, chosen) ?: run {
+                        _status.value = ConnectionStatus.Failed(FailureKind.OTHER, "Session selection cancelled.")
+                        return
+                    }
+                }
+                chosen = mode
+                if (mode == SessionMode.CORE) {
+                    _snapshot.value = null
+                    _core.value = coreSession
+                } else {
+                    synchronized(remoteStateLock) { this.api = api }
+                    remoteHome = probe { readRemoteHome(session) }.getOrNull()
+                    snapshotRefreshLock.withLock { applySnapshot(api, api.snapshot()) }
+                    quotas.resume()
+                }
                 _status.value = ConnectionStatus.Connected
                 deps.hosts.markConnected(profile.id)
                 attempt = 0
-                runEventStreams(api, session)
+                if (mode == SessionMode.CORE && session is SshSession) session.awaitDisconnect()
+                else runEventStreams(api, session)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -623,6 +676,7 @@ class HerdrConnection(
         return try {
             withTimeoutOrNull(PROMPT_TIMEOUT_MS) {
                 when (prompt) {
+                    is UserPrompt.Mode -> prompt.answer.await()
                     is UserPrompt.HostKey -> prompt.answer.await()
                     is UserPrompt.Password -> prompt.answer.await()
                 }
@@ -635,6 +689,7 @@ class HerdrConnection(
 
     private fun cancelPrompt(prompt: UserPrompt) {
         when (prompt) {
+            is UserPrompt.Mode -> prompt.answer.complete(null)
             is UserPrompt.HostKey -> prompt.answer.complete(false)
             is UserPrompt.Password -> prompt.answer.complete(null)
         }
@@ -643,6 +698,7 @@ class HerdrConnection(
     private fun closeTransport() {
         quotas.invalidate()
         val old = synchronized(remoteStateLock) {
+            _core.value = null
             api = null
             _snapshotHealth.value = SnapshotHealth(stale = true)
             val old = transport

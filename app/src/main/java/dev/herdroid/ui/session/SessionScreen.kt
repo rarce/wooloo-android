@@ -58,6 +58,9 @@ import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import dev.herdroid.data.remoteContextKey
 import dev.herdroid.herdr.WorkspaceInfo
 import dev.herdroid.ui.components.SnapshotBanner
 import dev.herdroid.ui.components.ConnectionBanner
@@ -86,6 +89,8 @@ fun SessionScreen(
         return
     }
     val status by connection.status.collectAsState()
+    val core by connection.core.collectAsState()
+    val coreState = key(connection.profile.remoteContextKey()) { rememberSaveableStateHolder() }
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
@@ -112,12 +117,16 @@ fun SessionScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
                 },
                 actions = {
-                    IconButton(onClick = { ui.dialog = SessionDialog.NewSpace }, enabled = status == ConnectionStatus.Connected) {
+                    if (core == null) IconButton(onClick = { ui.dialog = SessionDialog.NewSpace }, enabled = status == ConnectionStatus.Connected) {
                         Icon(Icons.Outlined.DashboardCustomize, "New space")
                     }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (!connection.profile.demo && status == ConnectionStatus.Connected) DropdownMenuItem(
+                                text = { Text("Change session mode") },
+                                onClick = { menu = false; connection.retryNow() },
+                            )
                             if (!connection.profile.demo) DropdownMenuItem(
                                 text = { Text("Edit machine") },
                                 leadingIcon = { Icon(Icons.Outlined.Edit, null) },
@@ -140,7 +149,10 @@ fun SessionScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                RefreshBox(connection) {
+                val activeCore = core
+                if (activeCore != null) coreState.SaveableStateProvider("core") {
+                    CoreTerminals(activeCore)
+                } else RefreshBox(connection) {
                     val snap = snapshot
                     when {
                         snap == null -> LoadingOrEmpty(status)
@@ -168,7 +180,7 @@ fun SessionScreen(
                 }
             }
             ConnectionBanner(status, onRetry = { connection.retryNow() }, onEditHost = onEditHost)
-            if (status == ConnectionStatus.Connected) {
+            if (status == ConnectionStatus.Connected && core == null) {
                 SnapshotBanner(snapshotHealth, onRetry = { connection.requestRefresh() })
             }
         }

@@ -7,6 +7,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalEmulatorTest {
+    @Test fun deletingAnOrphanedContinuationPreservesAdjacentAscii() {
+        val emu = TerminalEmulator(6, 1)
+        emu.feed("界b\u001b[1G\u001b[XA\u001b[P")
+        assertEquals("Ab", emu.rowText(0).trimEnd())
+    }
+
+    @Test fun characterShiftsClearOnlySplitWideGlyphs() {
+        fun shift(initial: String, column: Int, operation: Char): List<String> {
+            val emu = TerminalEmulator(6, 1)
+            emu.feed(initial + "\u001b[${column}G\u001b[$operation")
+            return (0 until 6).map { emu.textAt(it, 0) }
+        }
+        assertEquals(listOf("a", " ", "b", "界", "", " "), shift("a界b界", 2, 'P'))
+        assertEquals(listOf("a", " ", "b", "界", "", " "), shift("a界b界", 3, 'P'))
+        assertEquals(listOf("a", " ", " ", " ", "b", " "), shift("a界b界", 3, '@'))
+        assertEquals(listOf("a", " ", "界", "", "b", " "), shift("a界b界", 2, '@'))
+    }
+
+    @Test fun alternateScreenRestoresPrimaryRendition() {
+        val emu = TerminalEmulator(10, 3)
+        emu.feed("\u001b[1;31;44mA\u001b[?1049h\u001b[0;32;43mZ\u001b[?1049lB")
+        assertEquals("AB", emu.rowText(0).trimEnd())
+        assertEquals(emu.fgAt(0, 0), emu.fgAt(1, 0))
+        assertEquals(emu.bgAt(0, 0), emu.bgAt(1, 0))
+        assertEquals(emu.attrsAt(0, 0), emu.attrsAt(1, 0))
+    }
+
 
     @Test
     fun `herdr style full frame paints cells cursor and hyperlinks`() {
@@ -123,5 +150,25 @@ class TerminalEmulatorTest {
         val emu = TerminalEmulator(5, 1)
         emu.feed("\u001bP1;2|junk\u001b\\\u001b[?1049h\u001b[>4;2mok")
         assertEquals("ok", emu.rowText(0))
+    }
+    @Test
+    fun alternateScreenRestoresPrimaryAfterResize() {
+        val emu = TerminalEmulator(12, 3)
+        emu.feed("shell> \u001b[?1049hfile contents")
+        emu.resize(20, 4)
+        emu.feed("\u001b[?1049lOK")
+        assertEquals("shell> OK", emu.screenText())
+        assertEquals(20, emu.cols)
+    }
+
+    @Test
+    fun insertAndDeleteCellsAndLines() {
+        val emu = TerminalEmulator(8, 4)
+        emu.feed("abcd\u001b[1;2H\u001b[@X")
+        assertEquals("aXbcd", emu.rowText(0))
+        emu.feed("\u001b[1;2H\u001b[P\u001b[2;1Hsecond\u001b[1;1H\u001b[L")
+        assertEquals("abcd", emu.rowText(1))
+        emu.feed("\u001b[M")
+        assertEquals("second", emu.rowText(1))
     }
 }

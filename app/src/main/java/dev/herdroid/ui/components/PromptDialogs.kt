@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import dev.herdroid.connection.HerdrConnection
+import dev.herdroid.connection.SessionMode
 import dev.herdroid.connection.PasswordAnswer
 import dev.herdroid.connection.UserPrompt
 import dev.herdroid.ui.theme.Mono
@@ -46,6 +47,22 @@ fun ConnectionPrompts(connection: HerdrConnection, prompt: UserPrompt?) {
         is UserPrompt.Password -> PasswordDialog(prompt) { answer ->
             connection.answer(prompt, answer != null, answer)
         }
+        is UserPrompt.Mode -> AlertDialog(
+            onDismissRequest = { prompt.answer.complete(null) },
+            title = { Text("Choose a session") },
+            text = {
+                Column {
+                    SessionMode.entries.forEach { mode ->
+                        val available = mode in prompt.available
+                        val name = if (mode == SessionMode.CORE) "herdr-core" else "Herdr TUI"
+                        TextButton(enabled = available, onClick = { prompt.answer.complete(mode) }) {
+                            Text(if (available) name else "$name · unavailable")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { prompt.answer.complete(null) }) { Text("Cancel") } },
+        )
         null -> Unit
     }
 }
