@@ -56,6 +56,36 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private var lastPrintedIndex = -1
     private var lastPrintedCp = 0
 
+    private class Screen(
+        val cols: Int, val rows: Int, val text: Array<String>, val fgs: IntArray, val bgs: IntArray,
+        val attrs: IntArray, val links: IntArray, val cursorX: Int, val cursorY: Int,
+    )
+    private var primary: Screen? = null
+    val alternateScreen: Boolean get() = primary != null
+
+    private fun alternate(on: Boolean) {
+        if (on && primary == null) {
+            primary = Screen(cols, rows, text, fgs, bgs, attrs, linkIds, cursorX, cursorY)
+            text = Array(cols * rows) { " " }
+            fgs = IntArray(text.size)
+            bgs = IntArray(text.size)
+            attrs = IntArray(text.size)
+            linkIds = IntArray(text.size)
+            moveTo(0, 0)
+        } else if (!on) {
+            val saved = primary ?: return
+            primary = null
+            val width = cols
+            val height = rows
+            cols = saved.cols; rows = saved.rows
+            text = saved.text; fgs = saved.fgs; bgs = saved.bgs; attrs = saved.attrs; linkIds = saved.links
+            resize(width, height)
+            moveTo(saved.cursorX, saved.cursorY)
+        }
+        scrollTop = 0
+        scrollBottom = rows - 1
+    }
+
     fun resize(newCols: Int, newRows: Int) {
         val c = newCols.coerceAtLeast(1)
         val r = newRows.coerceAtLeast(1)
@@ -87,6 +117,15 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     }
 
     fun reset() {
+        primary = null
+        utf8Remaining = 0
+        lastPrintedIndex = -1
+        lastPrintedCp = 0
+        pendingWrap = false
+        scrollTop = 0
+        scrollBottom = rows - 1
+        savedX = 0
+        savedY = 0
         clearRegion(0, cols * rows)
         links.clear(); linkIndex.clear()
         cursorX = 0; cursorY = 0
@@ -182,7 +221,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             'P', 'X', '^', '_' -> state = State.STRING
             '(', ')', '*', '+' -> state = State.CHARSET
             '7' -> { savedX = cursorX; savedY = cursorY }
-            '8' -> { cursorX = savedX; cursorY = savedY; pendingWrap = false }
+            '8' -> moveTo(savedX, savedY)
             'D' -> lineFeed()
             'E' -> { cursorX = 0; lineFeed() }
             'M' -> reverseIndex()
@@ -194,7 +233,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private fun csi(cp: Int) {
         val c = cp.toChar()
         when {
-            c in '0'..'9' || c == ';' || c == ':' -> params.append(c)
+            c in '0'..'9' || c == ';' || c == ':' -> if (params.length < 1024) params.append(c)
             c in "?<=>" && params.isEmpty() -> privateMarker = c
             cp in 0x20..0x2F -> intermediate = c
             cp in 0x40..0x7E -> { state = State.GROUND; dispatchCsi(c) }
@@ -343,7 +382,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                 val on = final == 'h'
                 for (group in p) when (group.firstOrNull()) {
                     25 -> cursorVisible = on
-                    else -> Unit // 2026 sync output, 1049 alt screen, mouse modes: not needed here.
+                    47, 1047, 1049 -> alternate(on)
+                    else -> Unit
                 }
             }
             return
@@ -380,6 +420,24 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                     scrollTop = top; scrollBottom = bottom
                     moveTo(0, 0)
                 }
+            }
+            'L', 'M' -> if (cursorY in scrollTop..scrollBottom) {
+                val top = scrollTop
+                scrollTop = cursorY
+                if (final == 'L') scrollDown(arg(0, 1)) else scrollUp(arg(0, 1))
+                scrollTop = top
+            }
+            '@', 'P' -> {
+                val start = cursorY * cols + cursorX
+                val count = arg(0, 1).coerceAtMost(cols - cursorX)
+                val end = (cursorY + 1) * cols
+                val src = if (final == '@') start else start + count
+                val dest = if (final == '@') start + count else start
+                for (cells in listOf(text, fgs, bgs, attrs, linkIds)) {
+                    System.arraycopy(cells, src, cells, dest, end - start - count)
+                }
+                val blank = if (final == '@') start else end - count
+                clearRegion(blank, blank + count)
             }
             'S' -> scrollUp(arg(0, 1))
             'T' -> scrollDown(arg(0, 1))

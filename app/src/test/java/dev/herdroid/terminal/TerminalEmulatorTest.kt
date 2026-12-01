@@ -124,4 +124,24 @@ class TerminalEmulatorTest {
         emu.feed("\u001bP1;2|junk\u001b\\\u001b[?1049h\u001b[>4;2mok")
         assertEquals("ok", emu.rowText(0))
     }
+    @Test
+    fun alternateScreenRestoresPrimaryAfterResize() {
+        val emu = TerminalEmulator(12, 3)
+        emu.feed("shell> \u001b[?1049hfile contents")
+        emu.resize(20, 4)
+        emu.feed("\u001b[?1049lOK")
+        assertEquals("shell> OK", emu.screenText())
+        assertEquals(20, emu.cols)
+    }
+
+    @Test
+    fun insertAndDeleteCellsAndLines() {
+        val emu = TerminalEmulator(8, 4)
+        emu.feed("abcd\u001b[1;2H\u001b[@X")
+        assertEquals("aXbcd", emu.rowText(0))
+        emu.feed("\u001b[1;2H\u001b[P\u001b[2;1Hsecond\u001b[1;1H\u001b[L")
+        assertEquals("abcd", emu.rowText(1))
+        emu.feed("\u001b[M")
+        assertEquals("second", emu.rowText(1))
+    }
 }

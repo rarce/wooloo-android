@@ -1,0 +1,144 @@
+package dev.herdroid.herdr
+
+import dev.herdroid.ssh.CommandChannel
+import dev.herdroid.ssh.channelIo
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.*
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** One framed terminal stream per SSH exec. Disposing the exec also releases its viewer. */
+class CoreAttachment internal constructor(private val wire: CommandChannel, val observing: Boolean) {
+    private val input = DataInputStream(wire.stdout.buffered())
+    private val output = DataOutputStream(wire.stdin)
+    private val writes = Mutex()
+    private data class Frame(val channel: Int, val kind: Int, val bytes: ByteArray)
+    private val outgoing = Channel<Frame>(64)
+    var reportsResize = false
+        private set
+    private var stream = 0
+
+    fun type(text: String) = enqueue(0, text.toByteArray())
+
+    fun resize(cols: Int, rows: Int) = cols in 1..65535 && rows in 1..65535 && enqueue(3, little(4).putShort(cols.toShort()).putShort(rows.toShort()).array())
+
+    private fun enqueue(kind: Int, bytes: ByteArray): Boolean {
+        if (observing) return false
+        if (bytes.size <= 65536 && outgoing.trySend(Frame(stream, kind, bytes)).isSuccess) return true
+        outgoing.close(IOException("Terminal input queue full"))
+        return false
+    }
+
+    private suspend fun write(frame: Frame) = writes.withLock {
+        wire.channelIo {
+            output.writeInt(Integer.reverseBytes(frame.channel))
+            output.writeByte(frame.kind)
+            output.writeInt(Integer.reverseBytes(frame.bytes.size))
+            output.write(frame.bytes)
+            output.flush()
+        }
+    }
+
+    private suspend fun read() = wire.channelIo {
+        val channel = Integer.reverseBytes(input.readInt())
+        val kind = input.readUnsignedByte()
+        val length = Integer.reverseBytes(input.readInt())
+        require(length in 0..(16 * 1024 * 1024)) { "Invalid Core frame length" }
+        Frame(channel, kind, ByteArray(length).also(input::readFully))
+    }
+
+    private fun request(id: Int, method: String, params: JsonObject) = buildJsonObject {
+        put("jsonrpc", "2.0")
+        put("id", id)
+        put("method", method)
+        put("params", params)
+    }.toString()
+
+    private fun result(bytes: ByteArray, id: Int): JsonObject {
+        val reply = herdrJson.parseToJsonElement(bytes.decodeToString()).jsonObject
+        require(reply["id"]?.jsonPrimitive?.int == id) { "Unexpected Core reply" }
+        reply["error"]?.let { throw IOException(it.jsonObject["message"]?.jsonPrimitive?.content ?: "Core attach failed") }
+        return reply.getValue("result").jsonObject
+    }
+
+    internal suspend fun run(
+        terminal: String, cols: Int, rows: Int,
+        onSize: (Int, Int) -> Unit, onData: (ByteArray) -> Unit, onReady: () -> Unit,
+    ) = coroutineScope {
+        withTimeoutOrNull(10_000) {
+            val hello = wire.channelIo {
+                output.write((request(1, "hello", buildJsonObject { put("generation", 1); put("framed", true) }) + "\n").toByteArray())
+                output.flush()
+                val line = ByteArrayOutputStream()
+                while (line.size() < 65536) {
+                    val byte = input.readUnsignedByte()
+                    if (byte == 10) break
+                    line.write(byte)
+                }
+                result(line.toByteArray(), 1)
+            }
+            require(hello["framed"]?.jsonPrimitive?.boolean == true && hello["generation"]?.jsonPrimitive?.int == 1)
+            val params = buildJsonObject {
+                put("terminal", terminal)
+                put("cols", cols)
+                put("rows", rows)
+                put("history", 0)
+                put("observe", observing)
+                if (observing && hello["features"]?.jsonArray?.any { it.jsonPrimitive.content == "resize_notifications" } == true) {
+                    put("resize_notifications", true)
+                }
+            }
+            write(Frame(0, 0, request(2, "terminal.attach", params).toByteArray()))
+            val frame = read()
+            require(frame.channel == 0 && frame.kind == 0)
+            val reply = result(frame.bytes, 2)
+            stream = reply.getValue("channel").jsonPrimitive.int
+            require(stream != 0)
+            reportsResize = reply["resize_notifications"]?.jsonPrimitive?.booleanOrNull == true
+            val info = reply.getValue("terminal").jsonObject
+            onSize(info.getValue("cols").jsonPrimitive.int, info.getValue("rows").jsonPrimitive.int)
+        } ?: throw IOException("Core terminal handshake timed out")
+        val writer = launch { for (frame in outgoing) write(frame) }
+        try {
+            onReady()
+            while (true) {
+                val frame = read()
+                if (frame.channel != stream) continue
+                when (frame.kind) {
+                    0 -> {
+                        withContext(Dispatchers.Default) { onData(frame.bytes) }
+                        write(Frame(stream, 1, little(4).putInt(frame.bytes.size).array()))
+                    }
+                    2 -> break
+                    3 -> {
+                        require(frame.bytes.size == 4)
+                        val size = ByteBuffer.wrap(frame.bytes).order(ByteOrder.LITTLE_ENDIAN)
+                        onSize(size.short.toInt() and 65535, size.short.toInt() and 65535)
+                    }
+                }
+            }
+        } finally {
+            outgoing.close()
+            writer.cancel()
+            withContext(NonCancellable) {
+                withTimeoutOrNull(250) {
+                    try { write(Frame(stream, 2, byteArrayOf())) } catch (_: IOException) { }
+                }
+            }
+        }
+    }
+
+    private fun little(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
+}

@@ -4,14 +4,13 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.test.rule.GrantPermissionRule
-import android.Manifest
+import dev.herdroid.notificationPermissionRule
 import dev.herdroid.MainActivity
 import org.junit.Rule
 import org.junit.Test
 
 class KeyboardNavigationTest {
-    @get:Rule(order = 0) val permission = GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
+    @get:Rule(order = 0) val permission = notificationPermissionRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     private fun keyboardVisible(): Boolean {

@@ -31,8 +31,13 @@ Run functional tests with a booted Android emulator:
 Device tests check the production host/space/agent list components at normal and 200%
 font size in both themes, reply actions, SSH Ed25519 signing, retryable key imports,
 remaining quota when switching providers, and the real app's keyboard opening in a
-host input and hiding when returning to machine selection. The tests do not require
-or open a remote SSH connection. Espresso 3.7.0 supports the Android 16 input APIs.
+host input and hiding when returning to machine selection. The default run works offline. Espresso 3.7.0 supports the Android 16 input APIs.
+
+The opt-in [herdr-core acceptance suite](release-readiness/herdr-core-android.md) drives
+the app against Docker over SSH, including authentication, backend selection, command delivery
+and recovery from interrupted connections. Set `CORE_TEST_CASES` to a space-separated list of test methods
+for a targeted run. Set `CORE_TEST_QUICK_TUNNEL=1` to exercise the Android Cloudflare transport
+through a temporary public Quick Tunnel to the disposable SSH server. This requires `cloudflared`.
 
 Tests for real SSH/herdr and Cloudflare endpoints are opt-in; configure the variables
 in `CLAUDE.md` to include them. Screenshot generation is also opt-in. Their skipped

@@ -41,6 +41,19 @@ object RemoteCommand {
         return "/bin/sh -c " + shellQuote(script)
     }
 
+    fun coreConnect(session: String): String {
+        val script = """
+            for c in hc herdr-core "${'$'}HOME/.local/bin/hc" /usr/local/bin/hc /opt/homebrew/bin/hc; do
+                command -v "${'$'}c" >/dev/null 2>&1 || continue
+                case "$("${'$'}c" --version 2>/dev/null)" in
+                    "hc "[0-9]*) exec "${'$'}c" connect --session ${shellQuote(session)} ;;
+                esac
+            done
+            exit 127
+        """.trimIndent()
+        return "/bin/sh -c " + shellQuote(script)
+    }
+
     fun apiBridge(session: String, herdrPath: String?) =
         herdr(session, herdrPath, "remote-api-bridge")
 
