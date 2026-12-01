@@ -7,6 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalEmulatorTest {
+    @Test fun characterShiftsClearOnlySplitWideGlyphs() {
+        fun shift(initial: String, column: Int, operation: Char): List<String> {
+            val emu = TerminalEmulator(6, 1)
+            emu.feed(initial + "\u001b[${column}G\u001b[$operation")
+            return (0 until 6).map { emu.textAt(it, 0) }
+        }
+        assertEquals(listOf("a", " ", "b", "界", "", " "), shift("a界b界", 2, 'P'))
+        assertEquals(listOf("a", " ", "b", "界", "", " "), shift("a界b界", 3, 'P'))
+        assertEquals(listOf("a", " ", " ", " ", "b", " "), shift("a界b界", 3, '@'))
+        assertEquals(listOf("a", " ", "界", "", "b", " "), shift("a界b界", 2, '@'))
+    }
+
     @Test fun alternateScreenRestoresPrimaryRendition() {
         val emu = TerminalEmulator(10, 3)
         emu.feed("\u001b[1;31;44mA\u001b[?1049h\u001b[0;32;43mZ\u001b[?1049lB")

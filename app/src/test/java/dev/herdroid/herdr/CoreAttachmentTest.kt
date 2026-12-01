@@ -58,6 +58,13 @@ class CoreAttachmentTest {
         assertEquals(5, Integer.reverseBytes(reader.readInt()))
     }
 
+    @Test fun queuedInputDoesNotBlockNewGridSizes() {
+        val attachment = CoreAttachment(stream {}, false)
+        repeat(64) { assertTrue(attachment.type("x")) }
+        assertFalse(attachment.type("y"))
+        repeat(100) { assertTrue(attachment.resize(80 + it, 24)) }
+    }
+
     @Test fun oversizedPasteLeavesInputQueueOpen() {
         val attachment = CoreAttachment(stream {}, false)
         assertFalse(attachment.type("é".repeat(32769)))

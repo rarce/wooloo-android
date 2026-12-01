@@ -161,6 +161,7 @@ fun TerminalScreen(
     hostId: String,
     initialPaneId: String,
     onBack: () -> Unit,
+    onCoreConnected: () -> Unit,
     onEditHost: () -> Unit,
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
 ) {
@@ -180,7 +181,7 @@ fun TerminalScreen(
     WoolooMobileTheme(darkTheme = true) {
         // Surface resets LocalContentColor, which otherwise leaks in from the app's light theme.
         Surface(color = MaterialTheme.colorScheme.surface) {
-            TerminalScreenContent(hostId, initialPaneId, onBack, onEditHost, onOpenInSpace)
+            TerminalScreenContent(hostId, initialPaneId, onBack, onCoreConnected, onEditHost, onOpenInSpace)
         }
     }
 }
@@ -191,6 +192,7 @@ private fun TerminalScreenContent(
     hostId: String,
     initialPaneId: String,
     onBack: () -> Unit,
+    onCoreConnected: () -> Unit,
     onEditHost: () -> Unit,
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
 ) {
@@ -202,6 +204,11 @@ private fun TerminalScreenContent(
         return
     }
     var paneId by rememberSaveable { mutableStateOf(initialPaneId) }
+    val core by connection.core.collectAsState()
+    if (core != null) {
+        LaunchedEffect(core) { onCoreConnected() }
+        return
+    }
     val status by connection.status.collectAsState()
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()

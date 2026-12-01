@@ -435,6 +435,15 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                 val start = cursorY * cols + cursorX
                 val count = arg(0, 1).coerceAtMost(cols - cursorX)
                 val end = (cursorY + 1) * cols
+                // A shift can split a glyph at either end of the moved span.
+                fun clearSplitAt(boundary: Int) {
+                    if (boundary > end - cols && boundary < end && text[boundary].isEmpty()) {
+                        clearRegion(boundary - 1, boundary + 1)
+                    }
+                }
+                clearSplitAt(start)
+                clearSplitAt(if (final == '@') end - count else start + count)
+                lastPrintedIndex = -1
                 val src = if (final == '@') start else start + count
                 val dest = if (final == '@') start + count else start
                 for (cells in listOf(text, fgs, bgs, attrs, linkIds)) {

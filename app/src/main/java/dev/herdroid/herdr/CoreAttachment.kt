@@ -5,6 +5,7 @@ import dev.herdroid.ssh.channelIo
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.NonCancellable
@@ -26,16 +27,20 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
     private val writes = Mutex()
     private data class Frame(val channel: Int, val kind: Int, val bytes: ByteArray)
     private val outgoing = Channel<Frame>(64)
+    private val sizes = Channel<Frame>(Channel.CONFLATED)
     var reportsResize = false
         private set
     private var stream = 0
 
-    fun type(text: String) = enqueue(0, text.toByteArray())
+    fun type(text: String): Boolean {
+        val bytes = text.toByteArray()
+        return !observing && bytes.size <= 65536 && outgoing.trySend(Frame(stream, 0, bytes)).isSuccess
+    }
 
-    fun resize(cols: Int, rows: Int) = cols in 1..65535 && rows in 1..65535 && enqueue(3, little(4).putShort(cols.toShort()).putShort(rows.toShort()).array())
-
-    private fun enqueue(kind: Int, bytes: ByteArray): Boolean {
-        return !observing && bytes.size <= 65536 && outgoing.trySend(Frame(stream, kind, bytes)).isSuccess
+    fun resize(cols: Int, rows: Int): Boolean {
+        if (observing || cols !in 1..65535 || rows !in 1..65535) return false
+        val bytes = little(4).putShort(cols.toShort()).putShort(rows.toShort()).array()
+        return sizes.trySend(Frame(stream, 3, bytes)).isSuccess
     }
 
     private suspend fun write(frame: Frame) = writes.withLock {
@@ -107,7 +112,15 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
             val info = reply.getValue("terminal").jsonObject
             onSize(info.getValue("cols").jsonPrimitive.int, info.getValue("rows").jsonPrimitive.int)
         } ?: throw IOException("Core terminal handshake timed out")
-        val writer = launch { for (frame in outgoing) write(frame) }
+        val writer = launch {
+            while (true) {
+                val frame = select<Frame?> {
+                    sizes.onReceiveCatching { it.getOrNull() }
+                    outgoing.onReceiveCatching { it.getOrNull() }
+                } ?: break
+                write(frame)
+            }
+        }
         try {
             onReady()
             while (true) {
@@ -127,6 +140,7 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
                 }
             }
         } finally {
+            sizes.close()
             outgoing.close()
             writer.cancel()
             withContext(NonCancellable) {

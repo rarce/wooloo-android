@@ -79,6 +79,12 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
     val request by openRequests.collectAsState()
     val hostLink by hostLinks.collectAsState()
 
+    fun showHostSession(hostId: String) {
+        if (!nav.popBackStack(Routes.session(hostId), inclusive = false)) {
+            nav.navigate(Routes.session(hostId)) { popUpTo(Routes.HOSTS) }
+        }
+    }
+
     fun openHostLink(raw: String) {
         val link = HostLink.parse(raw)
         if (link == null) {
@@ -178,6 +184,7 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
             SpaceScreen(
                 hostId = hostId,
                 workspaceId = workspaceId,
+                onCoreConnected = { if (nav.currentBackStackEntry == entry) showHostSession(hostId) },
                 onBack = { nav.popBackStack() },
                 onOpenPane = { nav.navigate(Routes.terminal(hostId, it)) },
                 onEditHost = { nav.navigate(Routes.edit(hostId)) },
@@ -189,6 +196,7 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
             TerminalScreen(
                 hostId = hostId,
                 initialPaneId = paneId,
+                onCoreConnected = { if (nav.currentBackStackEntry == entry) showHostSession(hostId) },
                 onBack = { nav.popBackStack() },
                 // An agent in another space: re-enter through that space so back stays honest.
                 onOpenInSpace = { workspaceId, otherPane ->

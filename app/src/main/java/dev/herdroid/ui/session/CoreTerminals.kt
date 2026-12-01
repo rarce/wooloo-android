@@ -44,7 +44,9 @@ internal fun CoreTerminals(session: CoreSession) {
                         sizes = entries.associateBy { it.address }
                         terminals = entries.map { it.address }
                         loaded = true
-                        if (selected !in terminals) selected = terminals.firstOrNull()
+                        if (selected !in terminals) {
+                            selected = if (mode == "Commands") terminals.firstOrNull() else null
+                        }
                     }
                     if (mode != "Commands") {
                         session.changes().collect { updateList(); readError = null }
@@ -98,7 +100,11 @@ internal fun CoreTerminals(session: CoreSession) {
         }
         (error ?: readError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val liveTarget = selected
-        if (mode != "Commands" && liveTarget != null) {
+        if (mode != "Commands") {
+            if (liveTarget == null) {
+                Text(if (!loaded) "Loading terminals…" else if (terminals.isEmpty()) "No live terminals" else "Select a terminal")
+                return@Column
+            }
             CoreLiveTerminal(session, liveTarget, mode == "Watch", sizes[liveTarget], Modifier.fillMaxWidth().weight(1f))
             return@Column
         }

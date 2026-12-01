@@ -113,6 +113,46 @@ class CoreAcceptanceTest {
         ui.runOnUiThread { org.junit.Assert.assertTrue(checkNotNull(liveView()).sendRaw(data)) }
     }
 
+    @Test fun liveExitRequiresExplicitSelection() {
+        click("herdr-core")
+        click("New terminal")
+        waitForText("t1")
+        click("New terminal")
+        waitForText("t2")
+        click("Live terminal")
+        ui.waitUntil(15_000) { ui.runOnUiThread { liveView()?.inputEnabled == true } }
+        typeLive("exit\r")
+        waitForText("Select a terminal")
+        ui.onNodeWithText("t1").assertIsNotSelected()
+        ui.runOnUiThread { check(liveView() == null) }
+        click("t1")
+        ui.waitUntil(15_000) { ui.runOnUiThread { liveView()?.inputEnabled == true } }
+        typeLive("echo EXPLICIT\\_TARGET\r")
+        waitScreen("EXPLICIT_TARGET")
+    }
+
+    @Test fun coreChoiceFromSpaceOpensHostSession() = chooseCoreFromNotification(false)
+
+    @Test fun coreChoiceFromPaneOpensHostSession() = chooseCoreFromNotification(true)
+
+    private fun chooseCoreFromNotification(openPane: Boolean) {
+        ui.runOnUiThread {
+            val activity = ui.activity
+            val intent = android.content.Intent(activity, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_HOST_ID, profile.id)
+                .putExtra(MainActivity.EXTRA_WORKSPACE_ID, "w1")
+            if (openPane) intent.putExtra(MainActivity.EXTRA_PANE_ID, "p1")
+            activity.startActivity(intent)
+        }
+        val back = if (openPane) "Back" else "Back to spaces"
+        ui.waitUntil(10_000) { ui.onAllNodesWithContentDescription(back).fetchSemanticsNodes().isNotEmpty() }
+        click("herdr-core")
+        waitForText("New terminal")
+        click("New terminal")
+        waitForText("t1")
+    }
+
     @Test fun fullScreenProgramsAndFlowControl() {
         click("herdr-core")
         click("New terminal")

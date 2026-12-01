@@ -99,7 +99,8 @@ fault() {
     return 1
 }
 
-methods=(rotatedDisplayResizesLiveTerminal fullScreenProgramsAndFlowControl watchLeavesSecondViewerInControl emptySessionCreateSwitchSendAndExit cancelRetryAndChangeModeBothWays \
+methods=(liveExitRequiresExplicitSelection coreChoiceFromSpaceOpensHostSession coreChoiceFromPaneOpensHostSession
+        rotatedDisplayResizesLiveTerminal fullScreenProgramsAndFlowControl watchLeavesSecondViewerInControl emptySessionCreateSwitchSendAndExit cancelRetryAndChangeModeBothWays \
         burstOutputAndNextCommand recreationPreservesSelectedTerminalAndDraft \
         authenticationFailureCanBeRetried connectsWithDeviceGeneratedEd25519Key respectsAnotherViewersDraft \
         reconnectToLiveVim reconnectAfterSshInterruption recoversFromCoreReadFailureWhileSshStaysConnected)
