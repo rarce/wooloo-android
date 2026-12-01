@@ -129,6 +129,10 @@ class CoreAcceptanceTest {
         ui.waitUntil(15_000) { ui.runOnUiThread { liveView()?.inputEnabled == true } }
         typeLive("echo EXPLICIT\\_TARGET\r")
         waitScreen("EXPLICIT_TARGET")
+        typeLive("exit\r")
+        waitForText("No live terminals")
+        click("Commands")
+        ui.onNodeWithText("Send").assertIsNotEnabled()
     }
 
     @Test fun coreChoiceFromSpaceOpensHostSession() = chooseCoreFromNotification(false)

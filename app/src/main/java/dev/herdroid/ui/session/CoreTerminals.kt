@@ -93,7 +93,7 @@ internal fun CoreTerminals(session: CoreSession) {
                 FilterChip(enabled = !busy, selected = selected == terminal, onClick = { selected = terminal }, label = { Text(terminal) })
             }
         }
-        if (selected != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (selected != null || mode != "Commands") Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (choice in listOf("Commands", "Live terminal", "Watch")) {
                 FilterChip(selected = mode == choice, enabled = !busy, onClick = { mode = choice }, label = { Text(choice) })
             }

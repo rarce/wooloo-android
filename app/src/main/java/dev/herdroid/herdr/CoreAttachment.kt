@@ -113,12 +113,17 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
             onSize(info.getValue("cols").jsonPrimitive.int, info.getValue("rows").jsonPrimitive.int)
         } ?: throw IOException("Core terminal handshake timed out")
         val writer = launch {
+            var preferSize = true
             while (true) {
+                // select favors its first ready clause. Give the other queue first turn next.
+                val first = if (preferSize) sizes else outgoing
+                val second = if (preferSize) outgoing else sizes
                 val frame = select<Frame?> {
-                    sizes.onReceiveCatching { it.getOrNull() }
-                    outgoing.onReceiveCatching { it.getOrNull() }
+                    first.onReceiveCatching { it.getOrNull() }
+                    second.onReceiveCatching { it.getOrNull() }
                 } ?: break
                 write(frame)
+                preferSize = frame.kind != 3
             }
         }
         try {
