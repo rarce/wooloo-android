@@ -58,6 +58,12 @@ class CoreAttachmentTest {
         assertEquals(5, Integer.reverseBytes(reader.readInt()))
     }
 
+    @Test fun oversizedPasteLeavesInputQueueOpen() {
+        val attachment = CoreAttachment(stream {}, false)
+        assertFalse(attachment.type("é".repeat(32769)))
+        assertTrue(attachment.type("next command"))
+    }
+
     @Test fun rejectsOversizedFrame() = runBlocking {
         val wire = stream {
             writeInt(Integer.reverseBytes(5)); writeByte(0); writeInt(Integer.reverseBytes(16 * 1024 * 1024 + 1))

@@ -11,6 +11,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.herdroid.herdr.CoreSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -31,29 +34,32 @@ internal fun CoreTerminals(session: CoreSession) {
     var refresh by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(session, selected, refresh, mode) {
-        while (true) {
-            try {
-                suspend fun updateList() {
-                    val entries = session.list()
-                    sizes = entries.associateBy { it.address }
-                    terminals = entries.map { it.address }
-                    loaded = true
-                    if (selected !in terminals) selected = terminals.firstOrNull()
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, session, selected, refresh, mode) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                try {
+                    suspend fun updateList() {
+                        val entries = session.list()
+                        sizes = entries.associateBy { it.address }
+                        terminals = entries.map { it.address }
+                        loaded = true
+                        if (selected !in terminals) selected = terminals.firstOrNull()
+                    }
+                    if (mode != "Commands") {
+                        session.changes().collect { updateList(); readError = null }
+                    }
+                    updateList()
+                    val target = selected
+                    if (target != null && mode == "Commands") screen = session.read(target)
+                    readError = null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    readError = e.message
                 }
-                if (mode != "Commands") {
-                    session.changes().collect { updateList(); readError = null }
-                }
-                updateList()
-                val target = selected
-                if (target != null && mode == "Commands") screen = session.read(target)
-                readError = null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                readError = e.message
+                delay(2000)
             }
-            delay(2000)
         }
     }
 
@@ -90,15 +96,14 @@ internal fun CoreTerminals(session: CoreSession) {
                 FilterChip(selected = mode == choice, enabled = !busy, onClick = { mode = choice }, label = { Text(choice) })
             }
         }
+        (error ?: readError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val liveTarget = selected
         if (mode != "Commands" && liveTarget != null) {
             CoreLiveTerminal(session, liveTarget, mode == "Watch", sizes[liveTarget], Modifier.fillMaxWidth().weight(1f))
-            readError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             return@Column
         }
         Text(if (!loaded) "Loading terminals…" else if (terminals.isEmpty()) "No live terminals" else screen,
             Modifier.weight(1f).verticalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace)
-        (error ?: readError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val target = selected?.takeIf { it in terminals && readError == null }
         OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), enabled = target != null && !busy,
             label = { Text("Command") })

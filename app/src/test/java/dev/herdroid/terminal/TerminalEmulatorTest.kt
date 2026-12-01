@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalEmulatorTest {
+    @Test fun alternateScreenRestoresPrimaryRendition() {
+        val emu = TerminalEmulator(10, 3)
+        emu.feed("\u001b[1;31;44mA\u001b[?1049h\u001b[0;32;43mZ\u001b[?1049lB")
+        assertEquals("AB", emu.rowText(0).trimEnd())
+        assertEquals(emu.fgAt(0, 0), emu.fgAt(1, 0))
+        assertEquals(emu.bgAt(0, 0), emu.bgAt(1, 0))
+        assertEquals(emu.attrsAt(0, 0), emu.attrsAt(1, 0))
+    }
+
 
     @Test
     fun `herdr style full frame paints cells cursor and hyperlinks`() {

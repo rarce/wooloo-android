@@ -20,6 +20,11 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
     var grid by remember { mutableStateOf(0 to 0) }
     var active by remember(model) { mutableStateOf<CoreAttachment?>(null) }
     var message by remember(model) { mutableStateOf<String?>(null) }
+    var inputError by remember(model) { mutableStateOf<String?>(null) }
+    fun send(data: String) {
+        val attachment = active ?: return
+        inputError = if (attachment.type(data)) null else "Input was not sent. Try again with a smaller amount."
+    }
     var retry by remember { mutableIntStateOf(0) }
     val measured = grid.first > 0 && grid.second > 0
 
@@ -73,7 +78,7 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
                         panWide = observe
                         fitScreen = observe
                         listener = object : TerminalViewListener {
-                            override fun onInput(data: String) { active?.type(data) }
+                            override fun onInput(data: String) { send(data) }
                             override fun onGridSizeChanged(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
                                 grid = cols to rows
                                 if (!observe && active != null) {
@@ -82,7 +87,7 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
                                 }
                             }
                             override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) {
-                                if (!observe && synchronized(model.lock) { model.emulator.alternateScreen }) active?.type((if (up) "\u001b[A" else "\u001b[B").repeat(lines.coerceIn(1, 32)))
+                                if (!observe && synchronized(model.lock) { model.emulator.alternateScreen }) send((if (up) "\u001b[A" else "\u001b[B").repeat(lines.coerceIn(1, 32)))
                             }
                             override fun onTap(column: Int, row: Int) = Unit
                             override fun onLongPress(column: Int, row: Int) = Unit
@@ -96,9 +101,10 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
         }
         if (!observe) Row {
             for ((name, input) in listOf("Esc" to "\u001b", "Tab" to "\t", "Ctrl-C" to "\u0003", "Enter" to "\r")) {
-                TextButton(enabled = active != null, onClick = { active?.type(input) }) { Text(name) }
+                TextButton(enabled = active != null, onClick = { send(input) }) { Text(name) }
             }
         }
+        inputError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         message?.let { Text(it); TextButton(onClick = { retry++ }) { Text("Reattach") } }
     }
 }

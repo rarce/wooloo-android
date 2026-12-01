@@ -56,16 +56,18 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private var lastPrintedIndex = -1
     private var lastPrintedCp = 0
 
+    private data class Rendition(val fg: Int, val bg: Int, val attrs: Int)
     private class Screen(
         val cols: Int, val rows: Int, val text: Array<String>, val fgs: IntArray, val bgs: IntArray,
-        val attrs: IntArray, val links: IntArray, val cursorX: Int, val cursorY: Int,
+        val attrs: IntArray, val links: IntArray, val cursorX: Int, val cursorY: Int, val rendition: Rendition?,
     )
     private var primary: Screen? = null
     val alternateScreen: Boolean get() = primary != null
 
-    private fun alternate(on: Boolean) {
+    private fun alternate(on: Boolean, saveRendition: Boolean) {
         if (on && primary == null) {
-            primary = Screen(cols, rows, text, fgs, bgs, attrs, linkIds, cursorX, cursorY)
+            primary = Screen(cols, rows, text, fgs, bgs, attrs, linkIds, cursorX, cursorY,
+                if (saveRendition) Rendition(penFg, penBg, penAttrs) else null)
             text = Array(cols * rows) { " " }
             fgs = IntArray(text.size)
             bgs = IntArray(text.size)
@@ -80,6 +82,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             cols = saved.cols; rows = saved.rows
             text = saved.text; fgs = saved.fgs; bgs = saved.bgs; attrs = saved.attrs; linkIds = saved.links
             resize(width, height)
+            saved.rendition?.let { penFg = it.fg; penBg = it.bg; penAttrs = it.attrs }
             moveTo(saved.cursorX, saved.cursorY)
         }
         scrollTop = 0
@@ -382,7 +385,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                 val on = final == 'h'
                 for (group in p) when (group.firstOrNull()) {
                     25 -> cursorVisible = on
-                    47, 1047, 1049 -> alternate(on)
+                    47, 1047 -> alternate(on, false)
+                    1049 -> alternate(on, true)
                     else -> Unit
                 }
             }

@@ -35,10 +35,7 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
     fun resize(cols: Int, rows: Int) = cols in 1..65535 && rows in 1..65535 && enqueue(3, little(4).putShort(cols.toShort()).putShort(rows.toShort()).array())
 
     private fun enqueue(kind: Int, bytes: ByteArray): Boolean {
-        if (observing) return false
-        if (bytes.size <= 65536 && outgoing.trySend(Frame(stream, kind, bytes)).isSuccess) return true
-        outgoing.close(IOException("Terminal input queue full"))
-        return false
+        return !observing && bytes.size <= 65536 && outgoing.trySend(Frame(stream, kind, bytes)).isSuccess
     }
 
     private suspend fun write(frame: Frame) = writes.withLock {
