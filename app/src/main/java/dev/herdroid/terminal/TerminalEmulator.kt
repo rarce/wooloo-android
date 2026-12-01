@@ -437,9 +437,9 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                 val end = (cursorY + 1) * cols
                 // A shift can split a glyph at either end of the moved span.
                 fun clearSplitAt(boundary: Int) {
-                    if (boundary > end - cols && boundary < end && text[boundary].isEmpty()) {
-                        clearRegion(boundary - 1, boundary + 1)
-                    }
+                    if (boundary == end || text[boundary].isNotEmpty()) return
+                    val hasWideLead = boundary > end - cols && CharWidth.of(text[boundary - 1].codePointAtOrZero()) == 2
+                    clearRegion(if (hasWideLead) boundary - 1 else boundary, boundary + 1)
                 }
                 clearSplitAt(start)
                 clearSplitAt(if (final == '@') end - count else start + count)

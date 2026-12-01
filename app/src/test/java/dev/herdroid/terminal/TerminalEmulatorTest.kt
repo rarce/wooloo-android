@@ -7,6 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalEmulatorTest {
+    @Test fun deletingAnOrphanedContinuationPreservesAdjacentAscii() {
+        val emu = TerminalEmulator(6, 1)
+        emu.feed("界b\u001b[1G\u001b[XA\u001b[P")
+        assertEquals("Ab", emu.rowText(0).trimEnd())
+    }
+
     @Test fun characterShiftsClearOnlySplitWideGlyphs() {
         fun shift(initial: String, column: Int, operation: Char): List<String> {
             val emu = TerminalEmulator(6, 1)
