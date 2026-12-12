@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.terminal.ModifierState
@@ -98,7 +100,7 @@ fun ExtraKeysBar(
         modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -231,11 +233,6 @@ private fun KeyButton(label: String, description: String = label, repeat: Boolea
     Box(
         Modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (pressed) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHighest
-            )
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = description
@@ -250,11 +247,13 @@ private fun KeyButton(label: String, description: String = label, repeat: Boolea
                         pressed = false
                     },
                 )
-            }
-            .padding(horizontal = 7.dp),
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontFamily = Mono, style = MaterialTheme.typography.labelLarge)
+        val colors = MaterialTheme.colorScheme
+        KeyCap(if (pressed) colors.primaryContainer else colors.surfaceContainerHighest, minWidth = 42.dp) {
+            Text(label, Modifier.padding(horizontal = 7.dp), fontFamily = Mono, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 
@@ -266,14 +265,6 @@ private fun ModifierKey(label: String, active: Boolean, locked: Boolean, onTap: 
     Box(
         Modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                when {
-                    locked -> colors.primary
-                    active -> colors.primaryContainer
-                    else -> colors.surfaceContainerHighest
-                }
-            )
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = if (label == "ctrl") "Control" else label
@@ -290,21 +281,28 @@ private fun ModifierKey(label: String, active: Boolean, locked: Boolean, onTap: 
             }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = { currentOnTap() }, onDoubleTap = { currentOnDoubleTap() })
-            }
-            .padding(horizontal = 7.dp),
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            fontFamily = Mono,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-            color = when {
-                locked -> colors.onPrimary
-                active -> colors.onPrimaryContainer
-                else -> colors.onSurface
-            },
-            style = MaterialTheme.typography.labelLarge,
-        )
+        val background = when {
+            locked -> colors.primary
+            active -> colors.primaryContainer
+            else -> colors.surfaceContainerHighest
+        }
+        KeyCap(background, minWidth = 46.dp) {
+            Text(
+                label,
+                modifier = Modifier.padding(horizontal = 7.dp),
+                fontFamily = Mono,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                color = when {
+                    locked -> colors.onPrimary
+                    active -> colors.onPrimaryContainer
+                    else -> colors.onSurface
+                },
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
     }
 }
 
@@ -315,11 +313,6 @@ private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean
         Modifier
             .padding(start = 4.dp)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                if (highlighted) MaterialTheme.colorScheme.tertiaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerHighest
-            )
             .semantics {
                 role = Role.Button
                 contentDescription = description
@@ -328,10 +321,19 @@ private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean
             .pointerInput(Unit) { detectTapGestures(onTap = { currentOnTap() }) },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            icon,
-            null,
-            tint = if (highlighted) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
-        )
+        val colors = MaterialTheme.colorScheme
+        KeyCap(if (highlighted) colors.tertiaryContainer else colors.surfaceContainerHighest, minWidth = 42.dp) {
+            Icon(icon, null, tint = if (highlighted) colors.onTertiaryContainer else colors.onSurface)
+        }
     }
+}
+
+@Composable
+private fun KeyCap(background: Color, minWidth: Dp, content: @Composable () -> Unit) {
+    Box(
+        Modifier.sizeIn(minWidth = minWidth, minHeight = 38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(background),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }

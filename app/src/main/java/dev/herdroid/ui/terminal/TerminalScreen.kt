@@ -13,6 +13,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +80,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -808,10 +811,13 @@ private fun SwitcherTabLabel(label: String, divider: Boolean) {
 private fun SwitcherChip(snapshot: SessionSnapshot, pane: PaneInfo, selected: Boolean, onSelect: (String) -> Unit) {
     val agent = snapshot.agentFor(pane.paneId)
     val shape = RoundedCornerShape(12.dp)
+    val interactions = remember { MutableInteractionSource() }
     Row(
         Modifier
             .widthIn(min = 48.dp)
-            .selectable(selected, role = Role.Tab) { if (!selected) onSelect(pane.paneId) }
+            .selectable(selected, interactionSource = interactions, indication = null, role = Role.Tab) {
+                if (!selected) onSelect(pane.paneId)
+            }
             .padding(vertical = 4.dp)
             .heightIn(min = 40.dp)
             .clip(shape)
@@ -820,6 +826,7 @@ private fun SwitcherChip(snapshot: SessionSnapshot, pane: PaneInfo, selected: Bo
                 else MaterialTheme.colorScheme.surfaceContainer
             )
             .then(if (selected) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, shape) else Modifier)
+            .indication(interactions, ripple())
             .padding(start = 4.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1035,17 +1042,30 @@ internal fun QuickAnswers(
             horizontalArrangement = Arrangement.spacedBy(spacing),
         ) {
             @Composable
-            fun answer(solid: Boolean, action: Modifier, content: @Composable (Color) -> Unit) = Row(
-                (if (fits) Modifier.weight(1f) else Modifier.widthIn(min = QuickAnswerMinWidth, max = 168.dp))
-                    .then(action)
-                    .padding(vertical = 2.dp)
-                    .heightIn(min = 44.dp)
-                    .clip(shape)
-                    .then(if (solid) Modifier.background(blocked) else Modifier.border(1.dp, blocked, shape))
-                    .padding(horizontal = 10.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) { content(if (solid) onSolid else MaterialTheme.colorScheme.onSurface) }
+            fun answer(
+                solid: Boolean,
+                semantics: Modifier,
+                role: Role,
+                clickLabel: String,
+                onClick: () -> Unit,
+                content: @Composable (Color) -> Unit,
+            ) {
+                val interactions = remember { MutableInteractionSource() }
+                Row(
+                    (if (fits) Modifier.weight(1f) else Modifier.widthIn(min = QuickAnswerMinWidth, max = 168.dp))
+                        .then(semantics)
+                        .clickable(interactionSource = interactions, indication = null, enabled = enabled,
+                            onClickLabel = clickLabel, role = role, onClick = onClick)
+                        .padding(vertical = 2.dp)
+                        .heightIn(min = 44.dp)
+                        .clip(shape)
+                        .then(if (solid) Modifier.background(blocked) else Modifier.border(1.dp, blocked, shape))
+                        .indication(interactions, ripple())
+                        .padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) { content(if (solid) onSolid else MaterialTheme.colorScheme.onSurface) }
+            }
 
             options.forEach { option ->
                 val solid = option.focused
@@ -1058,19 +1078,14 @@ internal fun QuickAnswers(
                         false -> "Not checked, highlighted in the prompt"
                     }
                 } else Modifier
-                val action = if (checked == null) {
-                    highlight.clickable(enabled = enabled, onClickLabel = "Answer ${option.number}", role = Role.Button) {
-                        lock.digit(latest(), option.number, claude, onAnswer)
-                    }
-                } else {
-                    // Not flipped here: the remote prompt toggles the item and the next frame shows it.
-                    highlight
-                        .semantics { toggleableState = ToggleableState(checked) }
-                        .clickable(enabled = enabled, onClickLabel = "Toggle ${option.number}", role = Role.Checkbox) {
-                            lock.digit(latest(), option.number, claude, onAnswer)
-                        }
-                }
-                answer(solid, action) { color ->
+                answer(
+                    solid = solid,
+                    // The next remote frame supplies the updated checkbox state.
+                    semantics = if (checked == null) highlight else highlight.semantics { toggleableState = ToggleableState(checked) },
+                    role = if (checked == null) Role.Button else Role.Checkbox,
+                    clickLabel = if (checked == null) "Answer ${option.number}" else "Toggle ${option.number}",
+                    onClick = { lock.digit(latest(), option.number, claude, onAnswer) },
+                ) { color ->
                     if (checked != null) {
                         Icon(
                             if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
@@ -1101,15 +1116,16 @@ internal fun QuickAnswers(
             if (advance != null && advanceInput != null) {
                 val solid = advance.focused
                 val clickLabel = if (advance.label == "Submit") "Submit" else "Next question"
-                val action = Modifier
-                    .then(if (fromScreen) Modifier.semantics {
+                answer(
+                    solid = solid,
+                    semantics = if (fromScreen) Modifier.semantics {
                         selected = solid
                         if (solid) stateDescription = "Highlighted in the prompt"
-                    } else Modifier)
-                    .clickable(enabled = enabled, onClickLabel = clickLabel, role = Role.Button) {
-                        lock.advance(latest(), onAnswer)
-                    }
-                answer(solid, action) { color ->
+                    } else Modifier,
+                    role = Role.Button,
+                    clickLabel = clickLabel,
+                    onClick = { lock.advance(latest(), onAnswer) },
+                ) { color ->
                     Text(
                         advance.label,
                         style = MaterialTheme.typography.labelLarge,

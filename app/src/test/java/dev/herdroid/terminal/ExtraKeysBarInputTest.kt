@@ -1,6 +1,6 @@
 package dev.herdroid.terminal
 
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.mutableStateOf
@@ -9,7 +9,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -40,10 +45,12 @@ class ExtraKeysBarInputTest {
                     onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {},
                     onComposer = { conversations++ }, composerHighlighted = false,
                     inputMode = inputMode.value, onInputModeChange = { inputMode.value = it },
-                    onAttachImage = { attachments++ })
+                    onAttachImage = { attachments++ }, modifier = Modifier.testTag("keys"))
             }
         }
-        compose.onNodeWithContentDescription("Attach images").assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag("keys").assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithContentDescription("Escape").assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithContentDescription("Attach images").assertHeightIsEqualTo(48.dp).assertIsDisplayed().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, attachments); assertEquals(0, conversations) }
         compose.onNodeWithContentDescription("Compose prompt").assertIsDisplayed().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, attachments); assertEquals(1, conversations) }
@@ -66,17 +73,26 @@ class ExtraKeysBarInputTest {
                     inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
-        val control = compose.onNodeWithContentDescription("Control").performScrollTo()
+        // Exercise the accessibility actions themselves. Android's performClick injects a touch tap.
+        val control = compose.onNodeWithContentDescription("Control").performScrollTo().assertHeightIsEqualTo(48.dp)
         control.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off")).performClick()
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off")).performSemanticsAction(SemanticsActions.OnClick)
         control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On for next key"))
         val lock = control.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Lock modifier" }
         compose.runOnIdle { assertTrue(lock.action()) }
         control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Locked"))
-        compose.runOnIdle { assertTrue(modifiers.ctrlLocked) }
-        control.performClick()
-        compose.runOnIdle { assertFalse(modifiers.ctrl) }
-        compose.onNodeWithContentDescription("Control C").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(modifiers.ctrlLocked)
+            assertTrue(modifiers.consume().first)
+            assertTrue(modifiers.ctrl)
+        }
+        control.performSemanticsAction(SemanticsActions.OnClick)
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off"))
+        compose.runOnIdle {
+            assertFalse(modifiers.ctrl)
+            assertFalse(modifiers.ctrlLocked)
+        }
+        compose.onNodeWithContentDescription("Control C").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle { assertEquals(listOf("\u0003"), sent) }
     }
 
