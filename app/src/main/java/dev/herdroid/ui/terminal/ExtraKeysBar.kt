@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -100,13 +99,10 @@ fun ExtraKeysBar(
         modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
             KeyButton("esc", "Escape", onTap = { buzz(); onSpecial(SpecialKey.ESCAPE) })
             KeyButton("tab", onTap = { buzz(); onSpecial(SpecialKey.TAB) })
             ModifierKey("ctrl", ctrl, ctrlLocked,
@@ -188,7 +184,7 @@ private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) 
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier
-            .padding(start = 4.dp)
+            .padding(horizontal = 2.dp)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClickLabel = if (command) "Use prose mode" else "Use command mode") {
@@ -232,7 +228,7 @@ private fun KeyButton(label: String, description: String = label, repeat: Boolea
     }
     Box(
         Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .heightIn(min = 48.dp)
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = description
@@ -264,7 +260,7 @@ private fun ModifierKey(label: String, active: Boolean, locked: Boolean, onTap: 
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     Box(
         Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .heightIn(min = 48.dp)
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = if (label == "ctrl") "Control" else label
@@ -311,8 +307,7 @@ private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean
     val currentOnTap by rememberUpdatedState(onTap)
     Box(
         Modifier
-            .padding(start = 4.dp)
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .heightIn(min = 48.dp)
             .semantics {
                 role = Role.Button
                 contentDescription = description
@@ -331,7 +326,9 @@ private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean
 @Composable
 private fun KeyCap(background: Color, minWidth: Dp, content: @Composable () -> Unit) {
     Box(
-        Modifier.sizeIn(minWidth = minWidth, minHeight = 38.dp)
+        // Each adjacent touch box owns half the visible gap.
+        Modifier.padding(horizontal = 2.dp)
+            .sizeIn(minWidth = minWidth, minHeight = 38.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(background),
         contentAlignment = Alignment.Center,

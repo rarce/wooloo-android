@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
@@ -60,6 +61,21 @@ class ExtraKeysBarInputTest {
         mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Command"))
             .performTouchInput { click() }
         mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Prose"))
+    }
+
+    @Config(qualifiers = "w411dp-h891dp-night-xxhdpi")
+    @Test fun shiftFitsBeforeScrollingAtTerminalScreenshotWidth() {
+        val modifiers = ModifierState().apply { ctrl = true }
+        compose.setContent {
+            WoolooMobileTheme(darkTheme = true) {
+                ExtraKeysBar(modifiers, false,
+                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    composerHighlighted = true, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
+            }
+        }
+        compose.onNodeWithContentDescription("tab").assertTouchWidthIsEqualTo(48.dp)
+        val shift = compose.onNodeWithContentDescription("shift").fetchSemanticsNode()
+        assertEquals(shift.size.width.toFloat(), shift.boundsInRoot.width, 0f)
     }
 
     @Test fun accessibilityActionsArmLockAndReleaseControl() {
