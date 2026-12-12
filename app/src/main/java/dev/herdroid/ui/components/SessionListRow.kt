@@ -37,7 +37,7 @@ internal data class ListRowPosition(val first: Boolean = true, val last: Boolean
 @Composable
 internal fun SessionListRow(
     onOpen: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     actionLabel: String,
     modifier: Modifier = Modifier,
     focused: Boolean = false,
@@ -61,7 +61,11 @@ internal fun SessionListRow(
                     topLeft = Offset(0f, 10.dp.toPx()), size = Size(2.dp.toPx(), size.height - 20.dp.toPx()))
             }
             .semantics { if (focused) stateDescription = "Focused in herdr" }
-            .combinedClickable(onClick = onOpen, onLongClickLabel = actionLabel, onLongClick = onLongClick),
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClickLabel = if (onLongClick != null) actionLabel else null,
+                onLongClick = onLongClick,
+            ),
     ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),

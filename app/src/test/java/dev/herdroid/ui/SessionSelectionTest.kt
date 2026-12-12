@@ -195,4 +195,26 @@ class SessionSelectionTest {
         compose.onNodeWithText("log").performClick()
         assertEquals("w1:p4", selected)
     }
+
+    @Test fun readOnlySpaceContentHidesTabMenusWhileKeepingOpenAndReply() {
+        var opened: String? = null
+        var replied: String? = null
+        compose.setContent { WoolooMobileTheme {
+            SpaceContent(
+                snapshot = snapshot,
+                workspaceId = "w1",
+                stale = false,
+                onOpenPane = { opened = it },
+                onPaneMenu = null,
+                onCompose = { replied = it.paneId },
+                onAction = null,
+                onSplit = null,
+            )
+        } }
+        compose.onNodeWithContentDescription("Tab actions").assertDoesNotExist()
+        compose.onNodeWithText("reviewer").performClick()
+        assertEquals("p1", opened)
+        compose.onNodeWithContentDescription("Message reviewer").performClick()
+        assertEquals("p1", replied)
+    }
 }

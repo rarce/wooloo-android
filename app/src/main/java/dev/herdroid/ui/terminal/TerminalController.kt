@@ -309,7 +309,12 @@ class TerminalController internal constructor(
     fun tryInput(data: String): Boolean = stream?.tryInput(data) ?: false
 
     fun scroll(up: Boolean, lines: Int, column: Int, row: Int) {
-        stream?.scroll(up, lines, column, row)
+        val active = stream ?: return
+        if (active.supportsServerScroll) {
+            active.scroll(up, lines, column, row)
+        } else if (!readOnly && synchronized(model.lock) { model.emulator.alternateScreen }) {
+            active.input((if (up) "\u001b[A" else "\u001b[B").repeat(lines.coerceIn(1, 32)))
+        }
     }
 
     fun tap(column: Int, row: Int) {

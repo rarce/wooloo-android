@@ -63,6 +63,8 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.math.min
 import dev.herdroid.herdr.CoreSession
+import dev.herdroid.herdr.CoreTerminalStream
+import dev.herdroid.herdr.toSessionSnapshot
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -162,6 +164,11 @@ class HerdrConnection(
     var api: HerdrApi? = null
         private set
 
+    val activeSource: Any? get() = api ?: _core.value
+
+    @Volatile
+    private var coreVersion: String = ""
+
     /** The remote user's home directory, used to expand `~` (herdr's raw API wants absolute paths). */
     @Volatile
     var remoteHome: String? = null
@@ -225,6 +232,32 @@ class HerdrConnection(
         return result
     }
 
+    suspend fun readPane(paneId: String, lines: Int = 400): Result<String> {
+        if (api != null) return action { readPane(paneId, lines = lines) }
+        val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
+        val result = runCatching { coreSession.read(paneId, lines) }
+        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        return result
+    }
+
+    suspend fun promptAgent(paneId: String, text: String): Result<Unit> {
+        if (api != null) return action { promptAgent(paneId, text); Unit }
+        val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
+        val result = runCatching { coreSession.send(paneId, text) }
+        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        requestRefresh()
+        return result
+    }
+
+    suspend fun sendQuickReply(paneId: String, text: String): Result<Unit> {
+        if (api != null) return action { sendText(paneId, text); Unit }
+        val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
+        val result = runCatching { coreSession.send(paneId, text) }
+        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+        requestRefresh()
+        return result
+    }
+
     suspend fun openTerminal(
         paneId: String,
         cols: Int,
@@ -234,6 +267,17 @@ class HerdrConnection(
         scope: CoroutineScope,
     ): TerminalStream {
         val active = transport?.takeIf { it.ssh.isConnected } ?: throw IllegalStateException("Not connected")
+        if (_core.value != null) {
+            return CoreTerminalStream.open(
+                ssh = active.ssh,
+                scope = scope,
+                session = active.profile.session,
+                target = paneId,
+                cols = cols,
+                rows = rows,
+                readOnly = readOnly,
+            )
+        }
         return TerminalStream.open(
             ssh = active.ssh,
             scope = scope,
@@ -315,8 +359,16 @@ class HerdrConnection(
                 }
                 chosen = mode
                 if (mode == SessionMode.CORE) {
-                    _snapshot.value = null
-                    _core.value = coreSession
+                    synchronized(remoteStateLock) {
+                        this.api = null
+                        _core.value = coreSession
+                    }
+                    remoteHome = probe { readRemoteHome(session) }.getOrNull()
+                    coreVersion = probe { coreSession.version() }.getOrNull().orEmpty()
+                    snapshotRefreshLock.withLock {
+                        applyCoreSnapshot(coreSession, coreSession.arrangement().toSessionSnapshot(coreVersion))
+                    }
+                    quotas.resume()
                 } else {
                     synchronized(remoteStateLock) { this.api = api }
                     remoteHome = probe { readRemoteHome(session) }.getOrNull()
@@ -326,7 +378,7 @@ class HerdrConnection(
                 _status.value = ConnectionStatus.Connected
                 deps.hosts.markConnected(profile.id)
                 attempt = 0
-                if (mode == SessionMode.CORE && session is SshSession) session.awaitDisconnect()
+                if (mode == SessionMode.CORE) runCoreEventStreams(coreSession, session)
                 else runEventStreams(api, session)
             } catch (e: CancellationException) {
                 throw e
@@ -445,12 +497,12 @@ class HerdrConnection(
     }))
 
     /** Uploads [bytes] as [name] into a private temp directory on the host; returns its path. */
-    suspend fun uploadFile(name: String, bytes: ByteArray, expectedApi: HerdrApi? = null): Result<String> {
-        if (expectedApi != null && api !== expectedApi)
+    suspend fun uploadFile(name: String, bytes: ByteArray, expectedSource: Any? = null): Result<String> {
+        if (expectedSource != null && activeSource !== expectedSource)
             return Result.failure(IllegalStateException("Connection changed; retry the send"))
         val session = ssh?.takeIf { it.isConnected }
             ?: return Result.failure(IllegalStateException("Not connected"))
-        if (expectedApi != null && api !== expectedApi)
+        if (expectedSource != null && activeSource !== expectedSource)
             return Result.failure(IllegalStateException("Connection changed; retry the send"))
         return try {
             val output = withTimeoutOrNull(120_000) {
@@ -534,6 +586,31 @@ class HerdrConnection(
         }
     }
 
+    private suspend fun runCoreEventStreams(core: CoreSession, session: RemoteShell) = coroutineScope {
+        val poller = launch {
+            while (isActive) {
+                delay(SAFETY_POLL_MS)
+                requestRefresh()
+            }
+        }
+        val events = launch {
+            while (isActive && session.isConnected) {
+                runCatching {
+                    core.changes().collect { requestRefresh() }
+                }
+                requestRefresh()
+                delay(1_000)
+            }
+        }
+        try {
+            if (session is SshSession) session.awaitDisconnect()
+            else while (session.isConnected && isActive) delay(2_000)
+        } finally {
+            poller.cancel()
+            events.cancel()
+        }
+    }
+
     private suspend fun refreshWorker() {
         for (unused in refreshRequests) {
             delay(REFRESH_DEBOUNCE_MS)
@@ -543,30 +620,46 @@ class HerdrConnection(
 
     /** Re-read authoritative state without replacing SSH or interrupting live terminals. */
     suspend fun refreshSnapshot(): Result<Unit> = snapshotRefreshLock.withLock {
-        val source = synchronized(remoteStateLock) {
-            val current = api ?: return@withLock Result.failure(IllegalStateException("Not connected"))
+        val (tuiSource, coreSource) = synchronized(remoteStateLock) {
+            val tui = api
+            val core = if (tui == null) _core.value else null
+            if (tui == null && core == null) return@withLock Result.failure(IllegalStateException("Not connected"))
             _snapshotHealth.value = _snapshotHealth.value.copy(refreshing = true)
-            current
+            tui to core
         }
         try {
-            val next = source.snapshot()
-            currentCoroutineContext().ensureActive()
-            applySnapshot(source, next)
+            if (tuiSource != null) {
+                val next = tuiSource.snapshot()
+                currentCoroutineContext().ensureActive()
+                applySnapshot(tuiSource, next)
+            } else if (coreSource != null) {
+                val next = coreSource.arrangement().toSessionSnapshot(coreVersion)
+                currentCoroutineContext().ensureActive()
+                applyCoreSnapshot(coreSource, next)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             synchronized(remoteStateLock) {
-                if (api === source) _snapshotHealth.value = SnapshotHealth(
-                    stale = true,
-                    error = "Could not refresh the herdr session.",
-                )
+                if (tuiSource != null && api === tuiSource) {
+                    _snapshotHealth.value = SnapshotHealth(
+                        stale = true,
+                        error = "Could not refresh the herdr session.",
+                    )
+                } else if (coreSource != null && _core.value === coreSource) {
+                    _snapshotHealth.value = SnapshotHealth(
+                        stale = true,
+                        error = "Could not refresh the herdr-core session.",
+                    )
+                }
             }
             Result.failure(e)
         } finally {
             synchronized(remoteStateLock) {
-                if (api === source) _snapshotHealth.value = _snapshotHealth.value.copy(refreshing = false)
+                val matches = (tuiSource != null && api === tuiSource) || (coreSource != null && _core.value === coreSource)
+                if (matches) _snapshotHealth.value = _snapshotHealth.value.copy(refreshing = false)
             }
         }
     }
@@ -581,6 +674,18 @@ class HerdrConnection(
             previous to (transport?.profile ?: profile)
         }
         // Notification delivery may call platform services; keep it outside the lock.
+        if (previous != null) detectAlerts(previous, next, alertProfile)
+    }
+
+    internal fun applyCoreSnapshot(sourceCore: CoreSession, next: SessionSnapshot) {
+        val (previous, alertProfile) = synchronized(remoteStateLock) {
+            if (_core.value !== sourceCore) return
+            val previous = _snapshot.value
+            _snapshot.value = next
+            _snapshotHealth.value = SnapshotHealth(stale = false)
+            subscribedPanes.value = next.agents.map { it.paneId }.toSet()
+            previous to (transport?.profile ?: profile)
+        }
         if (previous != null) detectAlerts(previous, next, alertProfile)
     }
 
@@ -699,6 +804,7 @@ class HerdrConnection(
         quotas.invalidate()
         val old = synchronized(remoteStateLock) {
             _core.value = null
+            coreVersion = ""
             api = null
             _snapshotHealth.value = SnapshotHealth(stale = true)
             val old = transport

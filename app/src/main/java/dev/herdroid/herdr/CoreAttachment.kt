@@ -20,6 +20,8 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+internal class CoreAttachRejectedException(message: String) : IOException(message)
+
 /** One framed terminal stream per SSH exec. Disposing the exec also releases its viewer. */
 class CoreAttachment internal constructor(private val wire: CommandChannel, val observing: Boolean) {
     private val input = DataInputStream(wire.stdout.buffered())
@@ -32,10 +34,10 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         private set
     private var stream = 0
 
-    fun type(text: String): Boolean {
-        val bytes = text.toByteArray()
-        return !observing && bytes.size <= 65536 && outgoing.trySend(Frame(stream, 0, bytes)).isSuccess
-    }
+    fun type(text: String): Boolean = writeBytes(text.toByteArray())
+
+    fun writeBytes(bytes: ByteArray): Boolean =
+        !observing && bytes.size <= 65536 && outgoing.trySend(Frame(stream, 0, bytes)).isSuccess
 
     fun resize(cols: Int, rows: Int): Boolean {
         if (observing || cols !in 1..65535 || rows !in 1..65535) return false
@@ -71,13 +73,15 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
     private fun result(bytes: ByteArray, id: Int): JsonObject {
         val reply = herdrJson.parseToJsonElement(bytes.decodeToString()).jsonObject
         require(reply["id"]?.jsonPrimitive?.int == id) { "Unexpected Core reply" }
-        reply["error"]?.let { throw IOException(it.jsonObject["message"]?.jsonPrimitive?.content ?: "Core attach failed") }
+        reply["error"]?.let {
+            throw CoreAttachRejectedException(it.jsonObject["message"]?.jsonPrimitive?.content ?: "Core attach failed")
+        }
         return reply.getValue("result").jsonObject
     }
 
     internal suspend fun run(
         terminal: String, cols: Int, rows: Int,
-        onSize: (Int, Int) -> Unit, onData: (ByteArray) -> Unit, onReady: () -> Unit,
+        onSize: suspend (Int, Int) -> Unit, onData: suspend (ByteArray) -> Unit, onReady: suspend () -> Unit,
     ) = coroutineScope {
         withTimeoutOrNull(10_000) {
             val hello = wire.channelIo {

@@ -70,7 +70,6 @@ fun SpaceScreen(
     hostId: String,
     workspaceId: String,
     onBack: () -> Unit,
-    onCoreConnected: () -> Unit,
     onOpenPane: (String) -> Unit,
     onEditHost: () -> Unit,
 ) {
@@ -81,16 +80,13 @@ fun SpaceScreen(
         return
     }
     val core by connection.core.collectAsState()
-    if (core != null) {
-        LaunchedEffect(core) { onCoreConnected() }
-        return
-    }
     val status by connection.status.collectAsState()
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
     val ui = rememberSessionUi(connection)
     var menu by remember { mutableStateOf(false) }
+    val isCore = core != null
     val workspace = snapshot?.workspace(workspaceId)
 
     // The space was closed (here or on the desktop): go back up to the spaces.
@@ -119,7 +115,7 @@ fun SpaceScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to spaces") }
                 },
                 actions = {
-                    if (workspace != null) {
+                    if (workspace != null && !isCore) {
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Space actions") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -143,10 +139,10 @@ fun SpaceScreen(
                             workspaceId = workspaceId,
                             stale = status !is ConnectionStatus.Connected || snapshotHealth.stale,
                             onOpenPane = onOpenPane,
-                            onPaneMenu = { ui.paneSheet = it },
+                            onPaneMenu = if (isCore) null else ({ ui.paneSheet = it }),
                             onCompose = { ui.composeFor = it },
-                            onAction = { ui.dialog = it },
-                            onSplit = { pane, dir -> ui.act("Split") { splitPane(pane.paneId, dir) } },
+                            onAction = if (isCore) null else ({ ui.dialog = it }),
+                            onSplit = if (isCore) null else ({ pane, dir -> ui.act("Split") { splitPane(pane.paneId, dir) } }),
                         )
                     }
                 }
@@ -168,10 +164,10 @@ internal fun SpaceContent(
     workspaceId: String,
     stale: Boolean,
     onOpenPane: (String) -> Unit,
-    onPaneMenu: (PaneInfo) -> Unit,
+    onPaneMenu: ((PaneInfo) -> Unit)? = null,
     onCompose: (AgentInfo) -> Unit,
-    onAction: (SessionDialog) -> Unit,
-    onSplit: (PaneInfo, String) -> Unit,
+    onAction: ((SessionDialog) -> Unit)? = null,
+    onSplit: ((PaneInfo, String) -> Unit)? = null,
 ) {
     val groups = snapshot.tabGroupsIn(workspaceId)
     // A lone tab without a name of its own is just the space: a plain list of its panes.
@@ -213,14 +209,14 @@ internal fun SpaceContent(
                         canReply = !stale,
                         onOpen = { onOpenPane(pane.paneId) },
                         onReply = { onCompose(agent) },
-                        onLongClick = { onPaneMenu(pane) },
+                        onLongClick = onPaneMenu?.let { menuAction -> { menuAction(pane) } },
                     )
                 } else {
                     ShellRow(
                         pane = pane,
                         position = position,
                         onOpen = { onOpenPane(pane.paneId) },
-                        onLongClick = { onPaneMenu(pane) },
+                        onLongClick = onPaneMenu?.let { menuAction -> { menuAction(pane) } },
                     )
                 }
             }
@@ -236,8 +232,8 @@ private fun TabHeader(
     plain: Boolean,
     snapshot: SessionSnapshot,
     onOpenPane: (String) -> Unit,
-    onAction: (SessionDialog) -> Unit,
-    onSplit: (PaneInfo, String) -> Unit,
+    onAction: ((SessionDialog) -> Unit)?,
+    onSplit: ((PaneInfo, String) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val tab = group.tab
@@ -261,34 +257,38 @@ private fun TabHeader(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Box {
-                IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Outlined.MoreVert, if (plain) "Tab actions" else "Actions for ${tab.displayLabel}", Modifier.size(20.dp))
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    val target = group.panes.firstOrNull { it.focused } ?: group.panes.firstOrNull()
-                    if (target != null) {
-                        DropdownMenuItem(
-                            text = { Text("Split right") },
-                            leadingIcon = { Icon(Icons.Outlined.ViewColumn, null) },
-                            onClick = { menu = false; onSplit(target, "right") },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Split down") },
-                            leadingIcon = { Icon(Icons.Outlined.ViewAgenda, null) },
-                            onClick = { menu = false; onSplit(target, "down") },
-                        )
+            if (onAction != null || onSplit != null) {
+                Box {
+                    IconButton(onClick = { menu = true }) {
+                        Icon(Icons.Outlined.MoreVert, if (plain) "Tab actions" else "Actions for ${tab.displayLabel}", Modifier.size(20.dp))
                     }
-                    DropdownMenuItem(
-                        text = { Text("Rename tab") },
-                        leadingIcon = { Icon(Icons.Outlined.Edit, null) },
-                        onClick = { menu = false; onAction(SessionDialog.RenameTab(tab)) },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Close tab") },
-                        leadingIcon = { Icon(Icons.Outlined.Close, null) },
-                        onClick = { menu = false; onAction(SessionDialog.CloseTab(tab)) },
-                    )
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        val target = group.panes.firstOrNull { it.focused } ?: group.panes.firstOrNull()
+                        if (target != null && onSplit != null) {
+                            DropdownMenuItem(
+                                text = { Text("Split right") },
+                                leadingIcon = { Icon(Icons.Outlined.ViewColumn, null) },
+                                onClick = { menu = false; onSplit(target, "right") },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Split down") },
+                                leadingIcon = { Icon(Icons.Outlined.ViewAgenda, null) },
+                                onClick = { menu = false; onSplit(target, "down") },
+                            )
+                        }
+                        if (onAction != null) {
+                            DropdownMenuItem(
+                                text = { Text("Rename tab") },
+                                leadingIcon = { Icon(Icons.Outlined.Edit, null) },
+                                onClick = { menu = false; onAction(SessionDialog.RenameTab(tab)) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Close tab") },
+                                leadingIcon = { Icon(Icons.Outlined.Close, null) },
+                                onClick = { menu = false; onAction(SessionDialog.CloseTab(tab)) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -316,7 +316,7 @@ private fun AgentRow(
     canReply: Boolean,
     onOpen: () -> Unit,
     onReply: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
 ) {
     SessionListRow(
         onOpen = onOpen,
@@ -350,7 +350,7 @@ private fun AgentRow(
 
 /** A pane without an agent (shell, server, logs): terminal glyph, title and working directory. */
 @Composable
-private fun ShellRow(pane: PaneInfo, position: ListRowPosition, onOpen: () -> Unit, onLongClick: () -> Unit) {
+private fun ShellRow(pane: PaneInfo, position: ListRowPosition, onOpen: () -> Unit, onLongClick: (() -> Unit)?) {
     SessionListRow(
         onOpen = onOpen,
         onLongClick = onLongClick,

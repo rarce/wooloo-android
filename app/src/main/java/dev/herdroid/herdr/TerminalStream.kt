@@ -55,21 +55,68 @@ enum class MouseAction { DOWN, UP, DRAG, MOVE }
 /** The pane's exec channel couldn't be opened (refused, say). A pane problem: the transport is fine. */
 class TerminalOpenException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+interface TerminalStream {
+    val readOnly: Boolean
+    val isClosed: Boolean
+    val events: Flow<TerminalEvent>
+    val supportsServerScroll: Boolean get() = true
+
+    fun input(text: String)
+    fun tryInput(text: String): Boolean
+    fun inputBytes(bytes: ByteArray)
+    fun resize(cols: Int, rows: Int, cellWidthPx: Int = 0, cellHeightPx: Int = 0)
+    fun scroll(up: Boolean, lines: Int, column: Int? = null, row: Int? = null)
+    fun mouse(action: MouseAction, column: Int, row: Int, button: String = "left")
+    fun click(column: Int, row: Int)
+    fun close()
+
+    companion object {
+        internal fun fromChannel(channel: CommandChannel, scope: CoroutineScope, readOnly: Boolean = false): TerminalStream =
+            TuiTerminalStream(channel, scope, readOnly).also { it.start() }
+
+        suspend fun open(
+            ssh: RemoteShell,
+            scope: CoroutineScope,
+            session: String,
+            herdrPath: String?,
+            target: String,
+            cols: Int,
+            rows: Int,
+            takeover: Boolean,
+            readOnly: Boolean,
+        ): TerminalStream {
+            val command = if (readOnly) {
+                RemoteCommand.terminalObserve(session, herdrPath, target, cols, rows)
+            } else {
+                RemoteCommand.terminalControl(session, herdrPath, target, cols, rows, takeover)
+            }
+            val channel = try {
+                ssh.exec(command)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw TerminalOpenException(e.message ?: "Couldn't open the pane stream", e)
+            }
+            return TuiTerminalStream(channel, scope, readOnly).also { it.start() }
+        }
+    }
+}
+
 /**
  * A live pane stream: `herdr terminal session control|observe` running over an SSH exec
  * channel. herdr re-renders the pane server-side and sends compact ANSI frames as NDJSON;
  * we send NDJSON commands (input, resize, scroll, mouse, release) on stdin.
  */
-class TerminalStream private constructor(
+private class TuiTerminalStream(
     private val channel: CommandChannel,
     private val scope: CoroutineScope,
-    val readOnly: Boolean,
-) {
+    override val readOnly: Boolean,
+) : TerminalStream {
     // Single consumer; buffered so the first full frame is never lost before collection starts.
     private val _events = Channel<TerminalEvent>(capacity = 8)
     @Volatile private var closedReason: String? = null
     @Volatile private var explicitClose = false
-    val events: Flow<TerminalEvent> = flow {
+    override val events: Flow<TerminalEvent> = flow {
         for (event in _events) emit(event)
         emit(TerminalEvent.Closed(closedReason, interrupted = !explicitClose))
     }
@@ -79,10 +126,10 @@ class TerminalStream private constructor(
     private var writerJob: Job? = null
 
     @Volatile
-    var isClosed = false
+    override var isClosed = false
         private set
 
-    private fun start() {
+    fun start() {
         readerJob = scope.launch(Dispatchers.IO) {
             try {
                 val reader = channel.stdoutReader()
@@ -168,14 +215,14 @@ class TerminalStream private constructor(
         return false
     }
 
-    fun input(text: String) {
+    override fun input(text: String) {
         tryInput(text)
     }
 
-    fun tryInput(text: String): Boolean = text.isEmpty() ||
+    override fun tryInput(text: String): Boolean = text.isEmpty() ||
         send(buildJsonObject { put("type", "terminal.input"); put("text", text) })
 
-    fun inputBytes(bytes: ByteArray) {
+    override fun inputBytes(bytes: ByteArray) {
         if (bytes.isEmpty()) return
         send(buildJsonObject {
             put("type", "terminal.input")
@@ -183,7 +230,7 @@ class TerminalStream private constructor(
         })
     }
 
-    fun resize(cols: Int, rows: Int, cellWidthPx: Int = 0, cellHeightPx: Int = 0) {
+    override fun resize(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
         if (cols <= 0 || rows <= 0) return
         send(buildJsonObject {
             put("type", "terminal.resize")
@@ -194,7 +241,7 @@ class TerminalStream private constructor(
         })
     }
 
-    fun scroll(up: Boolean, lines: Int, column: Int? = null, row: Int? = null) {
+    override fun scroll(up: Boolean, lines: Int, column: Int?, row: Int?) {
         if (lines <= 0) return
         send(buildJsonObject {
             put("type", "terminal.scroll")
@@ -205,7 +252,7 @@ class TerminalStream private constructor(
         })
     }
 
-    fun mouse(action: MouseAction, column: Int, row: Int, button: String = "left") {
+    override fun mouse(action: MouseAction, column: Int, row: Int, button: String) {
         send(buildJsonObject {
             put("type", "terminal.mouse")
             put("action", action.name.lowercase())
@@ -215,13 +262,13 @@ class TerminalStream private constructor(
         })
     }
 
-    fun click(column: Int, row: Int) {
+    override fun click(column: Int, row: Int) {
         mouse(MouseAction.DOWN, column, row)
         mouse(MouseAction.UP, column, row)
     }
 
     /** Hands control back and closes the stream. */
-    fun close() {
+    override fun close() {
         if (!isClosed && !readOnly) {
             outbox.trySend(buildJsonObject { put("type", "terminal.release") }.toString())
         }
@@ -237,36 +284,8 @@ class TerminalStream private constructor(
         }
     }
 
-    companion object {
-        private const val MAX_FRAME_BYTES = 1_048_576
-        private const val MAX_RECORD_CHARS = 1_500_000
-
-        internal fun fromChannel(channel: CommandChannel, scope: CoroutineScope, readOnly: Boolean = false) =
-            TerminalStream(channel, scope, readOnly).also { it.start() }
-        suspend fun open(
-            ssh: RemoteShell,
-            scope: CoroutineScope,
-            session: String,
-            herdrPath: String?,
-            target: String,
-            cols: Int,
-            rows: Int,
-            takeover: Boolean,
-            readOnly: Boolean,
-        ): TerminalStream {
-            val command = if (readOnly) {
-                RemoteCommand.terminalObserve(session, herdrPath, target, cols, rows)
-            } else {
-                RemoteCommand.terminalControl(session, herdrPath, target, cols, rows, takeover)
-            }
-            val channel = try {
-                ssh.exec(command)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                throw TerminalOpenException(e.message ?: "Couldn't open the pane stream", e)
-            }
-            return TerminalStream(channel, scope, readOnly).also { it.start() }
-        }
+    private companion object {
+        const val MAX_FRAME_BYTES = 1_048_576
+        const val MAX_RECORD_CHARS = 1_500_000
     }
 }

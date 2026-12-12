@@ -80,19 +80,19 @@ object ImageAttachments {
         dir(context).listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
     }
 
-    /** Reuses uploads only while the same API/SSH connection remains active. */
+    /** Reuses uploads only while the same session/SSH connection remains active. */
     suspend fun upload(connection: HerdrConnection, files: List<File>, uploads: AttachmentUploads): List<String> {
-        val source = connection.api ?: error("Not connected")
+        val source = connection.activeSource ?: error("Not connected")
         val paths = uploads.upload(source, files) { file ->
-            check(connection.api === source) { "Connection changed; retry the send" }
+            check(connection.activeSource === source) { "Connection changed; retry the send" }
             val bytes = withContext(Dispatchers.IO) {
                 file.inputStream().use { input ->
                     java.io.ByteArrayOutputStream().also { copyBounded(input, it, MAX_SOURCE_BYTES) }.toByteArray()
                 }
             }
-            connection.uploadFile(file.name, bytes, expectedApi = source).getOrThrow()
+            connection.uploadFile(file.name, bytes, expectedSource = source).getOrThrow()
         }
-        check(connection.api === source) { "Connection changed; retry the send" }
+        check(connection.activeSource === source) { "Connection changed; retry the send" }
         return paths
     }
 

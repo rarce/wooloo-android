@@ -41,6 +41,7 @@ import dev.herdroid.ui.components.ConfirmDialog
 import dev.herdroid.ui.components.FieldSpec
 import dev.herdroid.ui.components.FormDialog
 import dev.herdroid.ui.components.ImageAttachments
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** A pending dialog on the spaces or space screen. */
@@ -81,6 +82,8 @@ internal fun rememberSessionUi(connection: HerdrConnection): SessionUi {
 @Composable
 internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenPane: (String) -> Unit) {
     val act = ui.act
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     ui.paneSheet?.let { pane ->
         PaneActionsSheet(
             pane = pane,
@@ -99,11 +102,19 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
             agentStatus = agent.agentStatus,
             isAgent = true,
             onDismiss = { ui.composeFor = null },
-            onQuickReply = { reply -> act("Send") { sendText(agent.paneId, reply.input) } },
+            onQuickReply = { reply ->
+                scope.launch {
+                    connection.sendQuickReply(agent.paneId, reply.input).onFailure {
+                        Toast.makeText(context, "Send failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
             onSend = { text, images, uploads ->
-                connection.action {
-                    promptAgent(agent.paneId, ImageAttachments.withPaths(text, ImageAttachments.upload(connection, images, uploads)))
-                    Unit
+                runCatching {
+                    val paths = ImageAttachments.upload(connection, images, uploads)
+                    connection.promptAgent(agent.paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
+                }.also { result ->
+                    if (result.exceptionOrNull() is CancellationException) throw result.exceptionOrNull()!!
                 }
             },
         )

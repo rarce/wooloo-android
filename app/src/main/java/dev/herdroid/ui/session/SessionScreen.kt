@@ -58,9 +58,10 @@ import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
-import androidx.compose.runtime.key
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import dev.herdroid.data.remoteContextKey
+import android.widget.Toast
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import dev.herdroid.herdr.WorkspaceInfo
 import dev.herdroid.ui.components.SnapshotBanner
 import dev.herdroid.ui.components.ConnectionBanner
@@ -90,12 +91,14 @@ fun SessionScreen(
     }
     val status by connection.status.collectAsState()
     val core by connection.core.collectAsState()
-    val coreState = key(connection.profile.remoteContextKey()) { rememberSaveableStateHolder() }
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
     val ui = rememberSessionUi(connection)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
+    var startingTerminal by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -105,7 +108,7 @@ fun SessionScreen(
                     Column {
                         Text(connection.profile.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            subtitle(status, snapshot, connection),
+                            subtitle(status, snapshot, connection, isCore = core != null),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -150,24 +153,54 @@ fun SessionScreen(
         Column(Modifier.padding(padding).fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 val activeCore = core
-                if (activeCore != null) coreState.SaveableStateProvider("core") {
-                    CoreTerminals(activeCore)
-                } else RefreshBox(connection) {
+                RefreshBox(connection) {
                     val snap = snapshot
                     when {
                         snap == null -> LoadingOrEmpty(status)
-                        snap.workspaces.isEmpty() -> EmptyState(
-                            icon = Icons.Outlined.Workspaces,
-                            title = "No spaces yet",
-                            body = "This herdr session is empty. Create a space to start a shell or an agent.",
-                        ) {
-                            FilledTonalButton(onClick = { ui.dialog = SessionDialog.NewSpace }) { Text("New space") }
+                        snap.workspaces.isEmpty() -> if (activeCore != null) {
+                            EmptyState(
+                                icon = Icons.Outlined.Workspaces,
+                                title = "No spaces yet",
+                                body = "This herdr-core session has no live terminals yet. Start a terminal to begin.",
+                            ) {
+                                FilledTonalButton(
+                                    enabled = !startingTerminal,
+                                    onClick = {
+                                        if (startingTerminal) return@FilledTonalButton
+                                        startingTerminal = true
+                                        scope.launch {
+                                            try {
+                                                activeCore.newTerminal()
+                                                connection.requestRefresh()
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                Toast.makeText(
+                                                    context,
+                                                    e.message ?: "Could not start terminal",
+                                                    Toast.LENGTH_LONG,
+                                                ).show()
+                                            } finally {
+                                                startingTerminal = false
+                                            }
+                                        }
+                                    },
+                                ) { Text("New terminal") }
+                            }
+                        } else {
+                            EmptyState(
+                                icon = Icons.Outlined.Workspaces,
+                                title = "No spaces yet",
+                                body = "This herdr session is empty. Create a space to start a shell or an agent.",
+                            ) {
+                                FilledTonalButton(onClick = { ui.dialog = SessionDialog.NewSpace }) { Text("New space") }
+                            }
                         }
                         else -> SpacesContent(
                             snapshot = snap,
                             stale = status !is ConnectionStatus.Connected || snapshotHealth.stale,
                             onOpenSpace = onOpenSpace,
-                            onSpaceAction = { ui.dialog = it },
+                            onSpaceAction = if (activeCore == null) { { ui.dialog = it } } else null,
                             details = {
                                 Column {
                                     HostStatsCard(connection)
@@ -180,7 +213,7 @@ fun SessionScreen(
                 }
             }
             ConnectionBanner(status, onRetry = { connection.retryNow() }, onEditHost = onEditHost)
-            if (status == ConnectionStatus.Connected && core == null) {
+            if (status == ConnectionStatus.Connected) {
                 SnapshotBanner(snapshotHealth, onRetry = { connection.requestRefresh() })
             }
         }
@@ -202,11 +235,21 @@ internal fun RefreshBox(connection: HerdrConnection, content: @Composable () -> 
     ) { content() }
 }
 
-private fun subtitle(status: ConnectionStatus, snapshot: SessionSnapshot?, connection: HerdrConnection): String =
+private fun subtitle(
+    status: ConnectionStatus,
+    snapshot: SessionSnapshot?,
+    connection: HerdrConnection,
+    isCore: Boolean = false,
+): String =
     when (status) {
         ConnectionStatus.Connected -> buildString {
             append("Session ").append(connection.profile.session)
-            snapshot?.let { if (it.version.isNotBlank()) append(", herdr ").append(it.version) }
+            if (isCore) {
+                append(", herdr-core")
+                snapshot?.let { if (it.version.isNotBlank()) append(" ").append(it.version) }
+            } else {
+                snapshot?.let { if (it.version.isNotBlank()) append(", herdr ").append(it.version) }
+            }
         }
         is ConnectionStatus.Connecting -> "Connecting…"
         is ConnectionStatus.Reconnecting -> "Offline, showing the last known state"
@@ -235,7 +278,7 @@ internal fun SpacesContent(
     snapshot: SessionSnapshot,
     stale: Boolean,
     onOpenSpace: (String) -> Unit,
-    onSpaceAction: (SessionDialog) -> Unit,
+    onSpaceAction: ((SessionDialog) -> Unit)? = null,
     details: (@Composable () -> Unit)? = null,
 ) {
     LazyColumn(
@@ -247,7 +290,7 @@ internal fun SpacesContent(
         itemsIndexed(snapshot.workspaces, key = { _, it -> "ws-" + it.workspaceId }) { index, workspace ->
             SpaceCard(workspace, snapshot, ListRowPosition.at(index, snapshot.workspaces.size), onOpen = { onOpenSpace(workspace.workspaceId) }, onAction = onSpaceAction)
         }
-        details?.let { item(key = "host-details") { it() } }
+        details?.let { item(key = "host-details") { Box(Modifier.padding(top = 12.dp)) { it() } } }
         item { Spacer(Modifier.height(48.dp)) }
     }
 }
@@ -259,12 +302,12 @@ private fun SpaceCard(
     snapshot: SessionSnapshot,
     position: ListRowPosition,
     onOpen: () -> Unit,
-    onAction: (SessionDialog) -> Unit,
+    onAction: ((SessionDialog) -> Unit)?,
 ) {
     var menu by remember { mutableStateOf(false) }
     SessionListRow(
         onOpen = onOpen,
-        onLongClick = { menu = true },
+        onLongClick = onAction?.let { { menu = true } },
         actionLabel = "Space actions",
         position = position,
         leading = {
@@ -280,12 +323,14 @@ private fun SpaceCard(
         },
         focused = workspace.focused,
         trailing = {
-            Box {
-                IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Outlined.MoreVert, "Actions for ${workspace.label.ifBlank { "Space ${workspace.number}" }}")
-                }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    SpaceMenuItems(workspace, onAction) { menu = false }
+            if (onAction != null) {
+                Box {
+                    IconButton(onClick = { menu = true }) {
+                        Icon(Icons.Outlined.MoreVert, "Actions for ${workspace.label.ifBlank { "Space ${workspace.number}" }}")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        SpaceMenuItems(workspace, onAction) { menu = false }
+                    }
                 }
             }
         },

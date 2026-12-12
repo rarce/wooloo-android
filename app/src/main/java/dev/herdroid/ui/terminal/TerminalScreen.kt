@@ -146,6 +146,7 @@ import dev.herdroid.ui.theme.LocalStatusColors
 import dev.herdroid.ui.theme.Mono
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
@@ -161,7 +162,6 @@ fun TerminalScreen(
     hostId: String,
     initialPaneId: String,
     onBack: () -> Unit,
-    onCoreConnected: () -> Unit,
     onEditHost: () -> Unit,
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
 ) {
@@ -181,7 +181,7 @@ fun TerminalScreen(
     WoolooMobileTheme(darkTheme = true) {
         // Surface resets LocalContentColor, which otherwise leaks in from the app's light theme.
         Surface(color = MaterialTheme.colorScheme.surface) {
-            TerminalScreenContent(hostId, initialPaneId, onBack, onCoreConnected, onEditHost, onOpenInSpace)
+            TerminalScreenContent(hostId, initialPaneId, onBack, onEditHost, onOpenInSpace)
         }
     }
 }
@@ -192,7 +192,6 @@ private fun TerminalScreenContent(
     hostId: String,
     initialPaneId: String,
     onBack: () -> Unit,
-    onCoreConnected: () -> Unit,
     onEditHost: () -> Unit,
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
 ) {
@@ -205,10 +204,7 @@ private fun TerminalScreenContent(
     }
     var paneId by rememberSaveable { mutableStateOf(initialPaneId) }
     val core by connection.core.collectAsState()
-    if (core != null) {
-        LaunchedEffect(core) { onCoreConnected() }
-        return
-    }
+    val isCore = core != null
     val status by connection.status.collectAsState()
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
@@ -231,7 +227,9 @@ private fun TerminalScreenContent(
     // The screen only shows the active prompt while scrolled to the bottom.
     val detectOptions = (pane?.scroll?.offsetFromBottom ?: 0L) == 0L && (claudeAgent || blocked)
     val paneRect = pane?.let { p -> paneRectIn(snapshot?.layout(p.tabId), p.paneId) }
-    LaunchedEffect(controller, paneRect) { controller.setPaneSize(paneRect?.width, paneRect?.height) }
+    LaunchedEffect(controller, paneRect, isCore) {
+        controller.setPaneSize(if (isCore) null else paneRect?.width, if (isCore) null else paneRect?.height)
+    }
     var fitScreen by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(controller) { onDispose { controller.dispose() } }
 
@@ -330,16 +328,16 @@ private fun TerminalScreenContent(
                     Toast.makeText(context, "Screen copied", Toast.LENGTH_SHORT).show()
                 },
                 onRead = { readingTerminal = true },
-                onZoom = { act("Zoom") { zoomPane(paneId) } },
-                onSplit = { dir ->
+                onZoom = if (isCore) null else ({ act("Zoom") { zoomPane(paneId) } }),
+                onSplit = if (isCore) null else { dir ->
                     scope.launch {
                         connection.action { splitPane(paneId, dir) }
                             .onSuccess { created -> created?.paneId?.let { paneId = it } }
                             .onFailure { Toast.makeText(context, "Split failed: ${it.message}", Toast.LENGTH_LONG).show() }
                     }
                 },
-                onRename = { renaming = true },
-                onClosePane = { closing = true },
+                onRename = if (isCore) null else ({ renaming = true }),
+                onClosePane = if (isCore) null else ({ closing = true }),
                 onReconnect = { controller.open() },
                 onSwipeAgent = { step ->
                     val panes = snapshot?.let { snap -> pane?.let { snap.panesInLayoutOrder(it.workspaceId) } }.orEmpty()
@@ -459,7 +457,7 @@ private fun TerminalScreenContent(
     if (readingTerminal) {
         TerminalTextDialog(
             model = controller.model,
-            loadHistory = { connection.action { readPane(paneId) } },
+            loadHistory = { connection.readPane(paneId) },
             onDismiss = { readingTerminal = false },
         )
     }
@@ -479,18 +477,22 @@ private fun TerminalScreenContent(
             onQuickReply = { reply -> answerLock.inputSent(controller.promptOptions); controller.input(reply.input) },
             onSend = { text, images, uploads ->
                 answerLock.inputSent(controller.promptOptions)
-                when {
-                    isAgent -> connection.action {
-                        promptAgent(paneId, ImageAttachments.withPaths(text, ImageAttachments.upload(connection, images, uploads)))
-                        Unit
+                runCatching {
+                    when {
+                        isAgent -> {
+                            val paths = ImageAttachments.upload(connection, images, uploads)
+                            connection.promptAgent(paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
+                        }
+                        else -> {
+                            check(controller.state == PaneState.Live && !controller.readOnly) { "Terminal is not accepting input" }
+                            val paths = ImageAttachments.upload(connection, images, uploads).joinToString(" ") { RemoteCommand.shellQuote(it) }
+                            val input = if (images.isEmpty()) text.replace("\n", "\r") + "\r"
+                            else listOf(text.trim(), paths).filter { it.isNotEmpty() }.joinToString(" ").replace("\n", "\r") + "\r"
+                            check(controller.tryInput(input)) { "Terminal is not accepting input" }
+                        }
                     }
-                    else -> connection.action {
-                        check(controller.state == PaneState.Live && !controller.readOnly) { "Terminal is not accepting input" }
-                        val paths = ImageAttachments.upload(connection, images, uploads).joinToString(" ") { RemoteCommand.shellQuote(it) }
-                        val input = if (images.isEmpty()) text.replace("\n", "\r") + "\r"
-                        else listOf(text.trim(), paths).filter { it.isNotEmpty() }.joinToString(" ").replace("\n", "\r") + "\r"
-                        check(controller.tryInput(input)) { "Terminal is not accepting input" }
-                    }
+                }.also { result ->
+                    if (result.exceptionOrNull() is CancellationException) throw result.exceptionOrNull()!!
                 }
             },
         )
@@ -532,7 +534,7 @@ private fun TerminalScreenContent(
                 SheetItem(Icons.Outlined.ContentCopy, "Copy recent output (400 lines)") {
                     longPress = null
                     scope.launch {
-                        connection.action { readPane(paneId) }
+                        connection.readPane(paneId)
                             .onSuccess {
                                 clipboard.setText(AnnotatedString(it))
                                 Toast.makeText(context, "Copied ${it.lines().size} lines", Toast.LENGTH_SHORT).show()
@@ -578,10 +580,10 @@ internal fun TerminalTopBar(
     onToggleReadOnly: () -> Unit,
     onFont: (Float) -> Unit,
     onCopy: () -> Unit,
-    onZoom: () -> Unit,
-    onSplit: (String) -> Unit,
-    onRename: () -> Unit,
-    onClosePane: () -> Unit,
+    onZoom: (() -> Unit)? = null,
+    onSplit: ((String) -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
+    onClosePane: (() -> Unit)? = null,
     onReconnect: () -> Unit,
     onSwipeAgent: ((Int) -> Unit)? = null,
     fitScreen: Boolean? = null,
@@ -651,12 +653,14 @@ internal fun TerminalTopBar(
                             onMenu(false); onFitScreen()
                         }
                     }
-                    MenuItem(Icons.Outlined.CropFree, "Toggle zoom") { onMenu(false); onZoom() }
-                    MenuItem(Icons.Outlined.ViewColumn, "Split right") { onMenu(false); onSplit("right") }
-                    MenuItem(Icons.Outlined.ViewAgenda, "Split down") { onMenu(false); onSplit("down") }
-                    MenuItem(Icons.Outlined.Edit, "Rename pane") { onMenu(false); onRename() }
+                    onZoom?.let { MenuItem(Icons.Outlined.CropFree, "Toggle zoom") { onMenu(false); it() } }
+                    onSplit?.let {
+                        MenuItem(Icons.Outlined.ViewColumn, "Split right") { onMenu(false); it("right") }
+                        MenuItem(Icons.Outlined.ViewAgenda, "Split down") { onMenu(false); it("down") }
+                    }
+                    onRename?.let { MenuItem(Icons.Outlined.Edit, "Rename pane") { onMenu(false); it() } }
                     MenuItem(Icons.Outlined.Refresh, "Reconnect pane") { onMenu(false); onReconnect() }
-                    MenuItem(Icons.Outlined.Close, "Close pane") { onMenu(false); onClosePane() }
+                    onClosePane?.let { MenuItem(Icons.Outlined.Close, "Close pane") { onMenu(false); it() } }
                 }
             }
         }

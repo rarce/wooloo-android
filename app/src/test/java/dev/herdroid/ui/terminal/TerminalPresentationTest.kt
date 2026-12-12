@@ -201,4 +201,39 @@ class TerminalPresentationTest {
         compose.onNodeWithText("Close").performClick()
         compose.runOnIdle { assertTrue(dismissed) }
     }
+
+    @Test fun coreModeTopBarHidesTuiOnlyLayoutMenuItems() {
+        compose.setContent {
+            WoolooMobileTheme {
+                TerminalTopBar(
+                    pane = PaneInfo("p", workspaceId = "w", tabId = "t"),
+                    snapshot = null,
+                    agentName = "lead",
+                    agentStatus = AgentStatus.WORKING,
+                    agentLabel = "working",
+                    onBack = {},
+                    menu = true,
+                    onMenu = {},
+                    readOnly = false,
+                    onToggleReadOnly = {},
+                    onFont = {},
+                    onCopy = {},
+                    onZoom = null,
+                    onSplit = null,
+                    onRename = null,
+                    onClosePane = null,
+                    onReconnect = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Read terminal text").assertExists()
+        compose.onNodeWithText("Copy screen").assertExists()
+        compose.onNodeWithText("Watch only").assertExists()
+        compose.onNodeWithText("Reconnect pane").assertExists()
+        compose.onNodeWithText("Toggle zoom").assertDoesNotExist()
+        compose.onNodeWithText("Split right").assertDoesNotExist()
+        compose.onNodeWithText("Split down").assertDoesNotExist()
+        compose.onNodeWithText("Rename pane").assertDoesNotExist()
+        compose.onNodeWithText("Close pane").assertDoesNotExist()
+    }
 }
