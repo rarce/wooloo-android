@@ -1,11 +1,13 @@
 package dev.herdroid.ui.terminal
 
+import android.os.Build
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -165,6 +167,7 @@ fun TerminalScreen(
     onBack: () -> Unit,
     onEditHost: () -> Unit,
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
+    onPaneClosed: () -> Unit,
 ) {
     val view = LocalView.current
     val darkTheme = isSystemInDarkTheme()
@@ -181,7 +184,7 @@ fun TerminalScreen(
     WoolooMobileTheme(darkTheme = true) {
         // Surface resets LocalContentColor, which otherwise leaks in from the app's light theme.
         Surface(color = MaterialTheme.colorScheme.surface) {
-            TerminalScreenContent(hostId, initialPaneId, onBack, onEditHost, onOpenInSpace)
+            TerminalScreenContent(hostId, initialPaneId, onBack, onEditHost, onOpenInSpace, onPaneClosed)
         }
     }
 }
@@ -194,6 +197,7 @@ private fun TerminalScreenContent(
     onBack: () -> Unit,
     onEditHost: () -> Unit,
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
+    onPaneClosed: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.app
@@ -295,7 +299,26 @@ private fun TerminalScreenContent(
     fun runAction(label: String, block: suspend dev.herdroid.connection.HerdrConnection.() -> Result<Unit>) {
         scope.launch {
             connection.block().onFailure {
-                Toast.makeText(context, "$label failed: ${it.message}", Toast.LENGTH_LONG).show()
+                snackbar.showSnackbar("$label failed: ${it.message}")
+            }
+        }
+    }
+
+    fun copyRecentOutput(target: String) {
+        scope.launch {
+            val result = connection.readPane(target)
+            if (target != paneId) return@launch
+            result.onSuccess { output ->
+                clipboard.setText(AnnotatedString(output))
+                if (Build.VERSION.SDK_INT < 33) snackbar.showSnackbar("Copied ${output.lines().size} lines")
+            }.onFailure {
+                val action = snackbar.showSnackbar(
+                    message = "Could not copy recent output: ${it.message}",
+                    actionLabel = "Retry",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long,
+                )
+                if (action == SnackbarResult.ActionPerformed && target == paneId) copyRecentOutput(target)
             }
         }
     }
@@ -309,8 +332,9 @@ private fun TerminalScreenContent(
         if (snap.pane(paneId) != null) {
             paneSeen = true
         } else if (paneSeen && status == ConnectionStatus.Connected && !snapshotHealth.stale && !popped && !closingLocally) {
-            Toast.makeText(context, "That pane was closed", Toast.LENGTH_SHORT).show()
-            popOnce()
+            // The root pops this screen and says why, so the message outlives it.
+            popped = true
+            onPaneClosed()
         }
     }
 
@@ -343,7 +367,7 @@ private fun TerminalScreenContent(
                 },
                 onCopy = {
                     clipboard.setText(AnnotatedString(controller.model.screenText()))
-                    Toast.makeText(context, "Screen copied", Toast.LENGTH_SHORT).show()
+                    if (Build.VERSION.SDK_INT < 33) scope.launch { snackbar.showSnackbar("Screen copied") }
                 },
                 onRead = { readingTerminal = true },
                 onZoom = if (isCore) null else ({ runAction("Zoom") { zoomPane(paneId) } }),
@@ -351,11 +375,11 @@ private fun TerminalScreenContent(
                     scope.launch {
                         connection.splitPane(paneId, dir)
                             .onSuccess { created -> created?.let { paneId = it } }
-                            .onFailure { Toast.makeText(context, "Split failed: ${it.message}", Toast.LENGTH_LONG).show() }
+                            .onFailure { snackbar.showSnackbar("Split failed: ${it.message}") }
                     }
                 },
                 onRename = { renaming = true },
-                onClosePane = { closing = true },
+                onClosePane = if (closingLocally) null else ({ closing = true }),
                 onReconnect = { controller.open() },
                 onSwipeAgent = { step ->
                     val panes = snapshot?.let { snap -> pane?.let { snap.panesInLayoutOrder(it.workspaceId) } }.orEmpty()
@@ -548,7 +572,7 @@ private fun TerminalScreenContent(
                         SheetItem(Icons.Outlined.OpenInBrowser, "Open link") {
                             longPress = null
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeWebLink))) }
-                                .onFailure { Toast.makeText(context, "No app available to open this link", Toast.LENGTH_SHORT).show() }
+                                .onFailure { scope.launch { snackbar.showSnackbar("No app available to open this link") } }
                         }
                     }
                     SheetItem(Icons.Outlined.ContentCopy, "Copy link") {
@@ -566,13 +590,7 @@ private fun TerminalScreenContent(
                 }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy recent output (400 lines)") {
                     longPress = null
-                    scope.launch {
-                        connection.readPane(paneId)
-                            .onSuccess {
-                                clipboard.setText(AnnotatedString(it))
-                                Toast.makeText(context, "Copied ${it.lines().size} lines", Toast.LENGTH_SHORT).show()
-                            }
-                    }
+                    copyRecentOutput(paneId)
                 }
             }
         }
@@ -600,7 +618,7 @@ private fun TerminalScreenContent(
                     .onSuccess { popOnce() }
                     .onFailure {
                         closingLocally = false
-                        Toast.makeText(context, "Close pane failed: ${it.message}", Toast.LENGTH_LONG).show()
+                        snackbar.showSnackbar("Close pane failed: ${it.message}")
                     }
             }
         }
@@ -755,8 +773,8 @@ internal fun PaneSwitcher(snapshot: SessionSnapshot, current: PaneInfo, onSelect
     }
     LazyRow(
         state = listState,
-        modifier = Modifier.fadingEdges(listState),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp),
+        modifier = Modifier.selectableGroup().fadingEdges(listState),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -792,14 +810,16 @@ private fun SwitcherChip(snapshot: SessionSnapshot, pane: PaneInfo, selected: Bo
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier
-            .height(40.dp)
+            .widthIn(min = 48.dp)
+            .selectable(selected, role = Role.Tab) { if (!selected) onSelect(pane.paneId) }
+            .padding(vertical = 4.dp)
+            .heightIn(min = 40.dp)
             .clip(shape)
             .background(
                 if (selected) MaterialTheme.colorScheme.surfaceContainerHighest
                 else MaterialTheme.colorScheme.surfaceContainer
             )
             .then(if (selected) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, shape) else Modifier)
-            .clickable(enabled = !selected) { onSelect(pane.paneId) }
             .padding(start = 4.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1007,7 +1027,7 @@ internal fun QuickAnswers(
     )
     val enabled = !pending
     val count = options.size + if (advanceInput != null) 1 else 0
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp)) {
         val fits = count * QuickAnswerMinWidth.value + (count - 1) * spacing.value <= maxWidth.value
         val scroll = rememberScrollState()
         Row(
@@ -1017,10 +1037,11 @@ internal fun QuickAnswers(
             @Composable
             fun answer(solid: Boolean, action: Modifier, content: @Composable (Color) -> Unit) = Row(
                 (if (fits) Modifier.weight(1f) else Modifier.widthIn(min = QuickAnswerMinWidth, max = 168.dp))
-                    .height(44.dp)
+                    .then(action)
+                    .padding(vertical = 2.dp)
+                    .heightIn(min = 44.dp)
                     .clip(shape)
                     .then(if (solid) Modifier.background(blocked) else Modifier.border(1.dp, blocked, shape))
-                    .then(action)
                     .padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,

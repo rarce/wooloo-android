@@ -1,5 +1,10 @@
 package dev.herdroid.ui.terminal
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -8,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
@@ -101,7 +105,7 @@ fun ExtraKeysBar(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            KeyButton("esc", onTap = { buzz(); onSpecial(SpecialKey.ESCAPE) })
+            KeyButton("esc", "Escape", onTap = { buzz(); onSpecial(SpecialKey.ESCAPE) })
             KeyButton("tab", onTap = { buzz(); onSpecial(SpecialKey.TAB) })
             ModifierKey("ctrl", ctrl, ctrlLocked,
                 onTap = {
@@ -131,10 +135,10 @@ fun ExtraKeysBar(
                     modifiers.onChange?.invoke()
                 },
             )
-            KeyButton("←", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.LEFT) })
-            KeyButton("↓", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.DOWN) })
-            KeyButton("↑", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.UP) })
-            KeyButton("→", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.RIGHT) })
+            KeyButton("←", "Left arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.LEFT) })
+            KeyButton("↓", "Down arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.DOWN) })
+            KeyButton("↑", "Up arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.UP) })
+            KeyButton("→", "Right arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.RIGHT) })
             ModifierKey("alt", alt, altLocked,
                 onTap = {
                     buzz(); onModifier()
@@ -149,15 +153,16 @@ fun ExtraKeysBar(
                     modifiers.onChange?.invoke()
                 },
             )
-            KeyButton("^C", onTap = { buzz(); onText("\u0003") })
-            KeyButton("⏎", onTap = { buzz(); onSpecial(SpecialKey.ENTER) })
-            listOf("/", "|", "-", "~", "_", ":").forEach { symbol ->
-                KeyButton(symbol, onTap = { buzz(); onText(symbol) })
+            KeyButton("^C", "Control C", onTap = { buzz(); onText("\u0003") })
+            KeyButton("⏎", "Enter", onTap = { buzz(); onSpecial(SpecialKey.ENTER) })
+            listOf("/" to "Slash", "|" to "Pipe", "-" to "Hyphen", "~" to "Tilde",
+                "_" to "Underscore", ":" to "Colon").forEach { (symbol, description) ->
+                KeyButton(symbol, description, onTap = { buzz(); onText(symbol) })
             }
             KeyButton("home", onTap = { buzz(); onSpecial(SpecialKey.HOME) })
             KeyButton("end", onTap = { buzz(); onSpecial(SpecialKey.END) })
-            KeyButton("pgup", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_UP) })
-            KeyButton("pgdn", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_DOWN) })
+            KeyButton("pgup", "Page up", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_UP) })
+            KeyButton("pgdn", "Page down", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_DOWN) })
             IconKey(Icons.Outlined.ContentPaste, "Paste", onTap = { buzz(); onPaste() })
         }
         InputModeKey(inputMode) { next ->
@@ -194,7 +199,7 @@ private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) 
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.height(38.dp).widthIn(min = 48.dp)
+            Modifier.heightIn(min = 38.dp).widthIn(min = 48.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (command) colors.primaryContainer else colors.surfaceContainerHighest)
                 .padding(horizontal = 5.dp),
@@ -211,7 +216,7 @@ private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) 
 }
 
 @Composable
-private fun KeyButton(label: String, repeat: Boolean = false, onTap: () -> Unit) {
+private fun KeyButton(label: String, description: String = label, repeat: Boolean = false, onTap: () -> Unit) {
     val currentOnTap by rememberUpdatedState(onTap)
     var pressed by remember { mutableStateOf(false) }
     if (repeat && pressed) {
@@ -225,13 +230,17 @@ private fun KeyButton(label: String, repeat: Boolean = false, onTap: () -> Unit)
     }
     Box(
         Modifier
-            .height(38.dp)
-            .widthIn(min = 42.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 if (pressed) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surfaceContainerHighest
             )
+            .clearAndSetSemantics {
+                role = Role.Button
+                contentDescription = description
+                onClick { currentOnTap(); true }
+            }
             .pointerInput(repeat) {
                 detectTapGestures(
                     onPress = {
@@ -256,8 +265,7 @@ private fun ModifierKey(label: String, active: Boolean, locked: Boolean, onTap: 
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     Box(
         Modifier
-            .height(38.dp)
-            .widthIn(min = 46.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 when {
@@ -266,6 +274,20 @@ private fun ModifierKey(label: String, active: Boolean, locked: Boolean, onTap: 
                     else -> colors.surfaceContainerHighest
                 }
             )
+            .clearAndSetSemantics {
+                role = Role.Button
+                contentDescription = if (label == "ctrl") "Control" else label
+                stateDescription = when {
+                    locked -> "Locked"
+                    active -> "On for next key"
+                    else -> "Off"
+                }
+                onClick { currentOnTap(); true }
+                if (!locked) customActions = listOf(CustomAccessibilityAction("Lock modifier") {
+                    currentOnDoubleTap()
+                    true
+                })
+            }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = { currentOnTap() }, onDoubleTap = { currentOnDoubleTap() })
             }
@@ -292,19 +314,23 @@ private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean
     Box(
         Modifier
             .padding(start = 4.dp)
-            .height(38.dp)
-            .widthIn(min = 42.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 if (highlighted) MaterialTheme.colorScheme.tertiaryContainer
                 else MaterialTheme.colorScheme.surfaceContainerHighest
             )
+            .semantics {
+                role = Role.Button
+                contentDescription = description
+                onClick { currentOnTap(); true }
+            }
             .pointerInput(Unit) { detectTapGestures(onTap = { currentOnTap() }) },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
-            description,
+            null,
             tint = if (highlighted) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurface,
         )
     }

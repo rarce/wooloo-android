@@ -1,5 +1,6 @@
 package dev.herdroid.ui.hosts
 
+import androidx.compose.material3.SnackbarHostState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
@@ -62,7 +63,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -101,13 +101,9 @@ fun HostsScreen(
     BackHandler(enabled = edits.busy) { }
     var pendingDelete by remember { mutableStateOf<HostProfile?>(null) }
 
+    val snackbar = remember { SnackbarHostState() }
     Scaffold(
-        snackbarHost = {
-            Column(Modifier.padding(16.dp)) {
-                if (edits.busy) Text("Working…")
-                edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
+        snackbarHost = { EditSnackbarHost(edits, snackbar) },
         topBar = {
             TopAppBar(
                 expandedHeight = maxOf(64.dp, 48.dp * LocalDensity.current.fontScale),
@@ -350,7 +346,7 @@ internal fun HostItem(
             } else {
                 if (!live || snapshotStale) Text(stringResource(R.string.snapshot_cached_agents),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AgentStatusSummary(snapshot.agents, Modifier.alpha(if (live && !snapshotStale) 1f else 0.45f))
+                AgentStatusSummary(snapshot.agents)
             }
         }
     }

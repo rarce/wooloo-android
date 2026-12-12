@@ -41,13 +41,18 @@ import kotlin.math.max
  * symbols are × blocked, ◐ working, ✓ done, ○ idle, · unknown.
  */
 @Composable
-fun StatusDot(status: AgentStatus, modifier: Modifier = Modifier, size: Dp = 10.dp) {
+fun StatusDot(
+    status: AgentStatus,
+    modifier: Modifier = Modifier,
+    size: Dp = 10.dp,
+    description: String? = "Status ${status.name.lowercase()}",
+) {
     val color = LocalStatusColors.current.of(status)
     val style = LocalStatusIndicators.current
     Canvas(
         modifier
             .size(size * 2)
-            .semantics { contentDescription = "Status ${status.name.lowercase()}" },
+            .then(if (description == null) Modifier else Modifier.semantics { contentDescription = description }),
     ) { drawStatusMark(status, style, color, size.toPx()) }
 }
 
@@ -126,7 +131,7 @@ fun StatusPill(status: AgentStatus, label: String, modifier: Modifier = Modifier
 @Composable
 fun StatusLabel(status: AgentStatus, label: String = status.name.lowercase(), modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        StatusDot(status, size = 6.dp)
+        StatusDot(status, size = 6.dp, description = null)
         Text(label, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

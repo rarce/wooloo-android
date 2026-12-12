@@ -1,7 +1,14 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,7 +43,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -135,6 +141,7 @@ fun ComposerSheet(
     watchOnly: Boolean = false,
     canTakeControl: Boolean = true,
     onTakeControl: () -> Unit = {},
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,7 +167,17 @@ fun ComposerSheet(
         scope.launch {
             try { images += ImageAttachments.prepare(context, uri) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { Toast.makeText(context, "Couldn't attach image: ${e.message}", Toast.LENGTH_LONG).show() }
+            catch (e: Exception) {
+                scope.launch {
+                    val result = snackbar.showSnackbar(
+                        message = "Couldn't attach image: ${e.message}",
+                        actionLabel = "Retry",
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) attach(uri)
+                }
+            }
             finally { preparing-- }
         }
         return true
@@ -184,6 +201,7 @@ fun ComposerSheet(
     val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && preparing == 0 && !sending && !shellWatching
 
     ModalBottomSheet(onDismissRequest = { if (!sending) onDismiss() }, sheetState = sheetState) {
+        SnackbarHost(snackbar)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -282,7 +300,7 @@ fun ComposerSheet(
                     else Icon(Icons.AutoMirrored.Outlined.Send, "Send")
                 }
             }
-            sendError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            sendError?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
             Text(
                 when {
                     shellWatching -> "Watching only: take control to run commands here."
@@ -368,13 +386,18 @@ private fun AttachmentThumbnail(file: File, enabled: Boolean, onRemove: () -> Un
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(2.dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f))
-                .clickable(enabled = enabled, onClick = onRemove),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Outlined.Close, "Remove image", tint = Color.White, modifier = Modifier.size(14.dp)) }
+                .size(48.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onRemove)
+                .padding(2.dp),
+            contentAlignment = Alignment.TopEnd,
+        ) {
+            Box(
+                Modifier.size(22.dp).background(MaterialTheme.colorScheme.inverseSurface, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.Close, "Remove image", tint = MaterialTheme.colorScheme.inverseOnSurface, modifier = Modifier.size(14.dp))
+            }
+        }
     }
 }
 

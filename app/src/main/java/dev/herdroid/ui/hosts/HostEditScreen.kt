@@ -1,7 +1,10 @@
 package dev.herdroid.ui.hosts
 
+import android.os.Build
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
@@ -292,13 +295,9 @@ fun HostEditScreen(
         )
     }
 
+    val snackbar = remember { SnackbarHostState() }
     Scaffold(
-        snackbarHost = {
-            Column(Modifier.padding(16.dp)) {
-                if (edits.busy) Text("Working…")
-                edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
+        snackbarHost = { EditSnackbarHost(edits, snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(if (existing == null) "Add machine" else "Edit machine") },
@@ -454,7 +453,7 @@ fun HostEditScreen(
                     focus = keyFocus,
                     intoView = keyIntoView,
                 )
-                keys.firstOrNull { it.id == keyId }?.let { PublicKeyCard(it) }
+                keys.firstOrNull { it.id == keyId }?.let { PublicKeyCard(it) { scope.launch { snackbar.showSnackbar("Public key copied") } } }
             } else {
                 OutlinedTextField(
                     enabled = !edits.busy,
@@ -576,9 +575,13 @@ private fun SectionTitle(text: String) {
 
 @Composable
 private fun ToggleRow(text: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(enabled = enabled, checked = checked, onCheckedChange = onChange)
+        Switch(enabled = enabled, checked = checked, onCheckedChange = null)
     }
 }
 
@@ -654,7 +657,7 @@ private fun KeyPicker(
 
 /** Shares only the public key so wooloo can authorize it on the reviewed SSH destination. */
 @Composable
-fun PublicKeyCard(key: SshKeyInfo) {
+fun PublicKeyCard(key: SshKeyInfo, onCopied: () -> Unit = {}) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     Card(
@@ -675,7 +678,7 @@ fun PublicKeyCard(key: SshKeyInfo) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = {
                     clipboard.setText(AnnotatedString(key.publicKey))
-                    Toast.makeText(context, "Public key copied", Toast.LENGTH_SHORT).show()
+                    if (Build.VERSION.SDK_INT < 33) onCopied()
                 }) {
                     Icon(Icons.Outlined.ContentCopy, null)
                     Text(" Copy public key")

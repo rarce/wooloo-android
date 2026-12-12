@@ -1,6 +1,6 @@
 package dev.herdroid.ui.session
 
-import android.widget.Toast
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentInfo
@@ -65,14 +64,13 @@ internal class SessionUi(val act: (label: String, block: suspend HerdrConnection
 }
 
 @Composable
-internal fun rememberSessionUi(connection: HerdrConnection): SessionUi {
-    val context = LocalContext.current
+internal fun rememberSessionUi(connection: HerdrConnection, snackbar: SnackbarHostState): SessionUi {
     val scope = rememberCoroutineScope()
-    return remember(connection) {
+    return remember(connection, snackbar) {
         SessionUi { label, block ->
             scope.launch {
                 connection.block().onFailure {
-                    Toast.makeText(context, "$label failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    snackbar.showSnackbar("$label failed: ${it.message}")
                 }
             }
         }
@@ -83,12 +81,10 @@ internal fun rememberSessionUi(connection: HerdrConnection): SessionUi {
 internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenPane: (String) -> Unit) {
     val act = ui.act
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val core by connection.core.collectAsState()
     val snapshot by connection.snapshot.collectAsState()
     val isCore = core != null
     val layoutLocked = isCore && snapshot?.layoutUnreadable == true
-
     ui.paneSheet?.let { pane ->
         PaneActionsSheet(
             pane = pane,
@@ -104,7 +100,9 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
     }
 
     ui.composeFor?.let { agent ->
+        val snackbar = remember(agent.paneId) { SnackbarHostState() }
         ComposerSheet(
+            snackbar = snackbar,
             title = "Message ${agent.displayName}",
             agentStatus = agent.agentStatus,
             isAgent = true,
@@ -112,7 +110,7 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
             onQuickReply = { reply ->
                 scope.launch {
                     connection.sendQuickReply(agent.paneId, reply.input).onFailure {
-                        Toast.makeText(context, "Send failed: ${it.message}", Toast.LENGTH_LONG).show()
+                        snackbar.showSnackbar("Send failed: ${it.message}")
                     }
                 }
             },

@@ -1,6 +1,11 @@
 package dev.herdroid.ui.session
 
 import androidx.compose.foundation.background
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.foundation.layout.FlowRow
+import dev.herdroid.herdr.AgentStatus
+import dev.herdroid.herdr.AgentInfo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,8 +39,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -48,7 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -59,7 +61,6 @@ import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
-import android.widget.Toast
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.herdroid.ssh.channelReaper
 import kotlinx.coroutines.CancellationException
@@ -96,14 +97,15 @@ fun SessionScreen(
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
-    val ui = rememberSessionUi(connection)
+    val snackbar = remember { SnackbarHostState() }
+    val ui = rememberSessionUi(connection, snackbar)
     val layoutLocked = core != null && snapshot?.layoutUnreadable == true
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     var startingTerminal by remember { mutableStateOf(false) }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 expandedHeight = maxOf(64.dp, 48.dp * LocalDensity.current.fontScale),
@@ -178,11 +180,7 @@ fun SessionScreen(
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: Exception) {
-                                                Toast.makeText(
-                                                    context,
-                                                    e.message ?: "Could not start terminal",
-                                                    Toast.LENGTH_LONG,
-                                                ).show()
+                                                scope.launch { snackbar.showSnackbar(e.message ?: "Could not start terminal") }
                                             } finally {
                                                 startingTerminal = false
                                             }
@@ -204,7 +202,6 @@ fun SessionScreen(
                         }
                         else -> SpacesContent(
                             snapshot = snap,
-                            stale = status !is ConnectionStatus.Connected || snapshotHealth.stale,
                             onOpenSpace = onOpenSpace,
                             onSpaceAction = if (!layoutLocked) { { ui.dialog = it } } else null,
                             details = {
@@ -303,13 +300,12 @@ internal fun LoadingOrEmpty(status: ConnectionStatus) {
 @Composable
 internal fun SpacesContent(
     snapshot: SessionSnapshot,
-    stale: Boolean,
     onOpenSpace: (String) -> Unit,
     onSpaceAction: ((SessionDialog) -> Unit)? = null,
     details: (@Composable () -> Unit)? = null,
 ) {
     LazyColumn(
-        modifier = Modifier.fillMaxSize().alpha(if (stale) 0.6f else 1f),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
@@ -322,7 +318,7 @@ internal fun SpacesContent(
     }
 }
 
-/** The workspace's server state and order are authoritative, including unknown/idle. */
+/** Keep server order and surface any agent that needs attention in this space. */
 @Composable
 private fun SpaceCard(
     workspace: WorkspaceInfo,
@@ -364,14 +360,31 @@ private fun SpaceCard(
     ) {
         Text(workspace.label.ifBlank { "Space ${workspace.number}" },
             style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        androidx.compose.foundation.layout.Row(Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            StatusLabel(workspace.agentStatus)
-            Text("${count(workspace.tabCount, "tab")}, ${count(workspace.paneCount, "pane")}",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val attention = spaceAttention(snapshot.agentsIn(workspace.workspaceId))
+        if (attention != null) {
+            StatusLabel(attention.first, attention.second)
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatusLabel(workspace.agentStatus)
+                Text("${count(workspace.tabCount, "tab")}, ${count(workspace.paneCount, "pane")}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
+}
+
+/** Name the first agent in server order at the highest attention level. */
+internal fun spaceAttention(agents: List<AgentInfo>): Pair<AgentStatus, String>? {
+    val status = if (agents.any { it.agentStatus == AgentStatus.BLOCKED }) AgentStatus.BLOCKED else AgentStatus.DONE
+    val group = agents.filter { it.agentStatus == status }
+    val first = group.firstOrNull()?.displayName ?: return null
+    val message = when {
+        group.size == 1 && status == AgentStatus.BLOCKED -> "$first needs you"
+        group.size == 1 -> "$first is done"
+        status == AgentStatus.BLOCKED -> "$first + ${group.size - 1} more need you"
+        else -> "$first + ${group.size - 1} more are done"
+    }
+    return status to message
 }
 
 /** New tab, rename and close: the same actions from the spaces list and from inside a space. */

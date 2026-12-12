@@ -1,5 +1,7 @@
 package dev.herdroid.ui.session
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +37,6 @@ import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentProvider
 import dev.herdroid.herdr.HostStats
-import dev.herdroid.ui.theme.LocalStatusColors
 import dev.herdroid.ui.theme.MonoSmall
 import kotlinx.coroutines.delay
 
@@ -71,15 +72,16 @@ internal fun AgentQuotaCard(connection: HerdrConnection, modifier: Modifier = Mo
             value = System.currentTimeMillis()
         }
     }
-    val colors = LocalStatusColors.current
+    val colors = MaterialTheme.colorScheme
 
     StatsCard(
         title = "Agent quotas",
         dot = when {
-            !enabled || states.isEmpty() -> MaterialTheme.colorScheme.outline
-            states.values.any { it.quota == null } -> MaterialTheme.colorScheme.error
-            states.values.any { it.failure != null } -> colors.working
-            else -> colors.idle
+            !enabled -> colors.outline to "Quotas off"
+            states.isEmpty() -> colors.outline to "No quota data"
+            states.values.any { it.quota == null } -> colors.error to "Quota unavailable"
+            states.values.any { it.failure != null } -> colors.tertiary to "Showing last known quota"
+            else -> colors.primary to "Quota available"
         },
         collapsed = collapsed,
         onToggle = { collapsed = !collapsed },
@@ -142,24 +144,24 @@ private fun Hint(text: String, maxLines: Int = 2) {
 
 @Composable
 private fun Provider(provider: AgentProvider, state: AgentQuotaMonitor.State, now: Long) {
-    val colors = LocalStatusColors.current
+    val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val dot = when {
-                state.failure == null -> colors.idle
-                state.quota == null -> MaterialTheme.colorScheme.error
-                else -> colors.working
+            val (dot, health) = when {
+                state.failure == null -> colors.primary to "Quota available"
+                state.quota == null -> colors.error to "Quota unavailable"
+                else -> colors.tertiary to "Showing last known quota"
             }
             Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
-            Text(provider.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(provider.title, Modifier.semantics { stateDescription = health }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             state.quota?.plan?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, maxLines = 1)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1)
             }
             Box(Modifier.weight(1f))
             val quota = state.quota
             if (quota != null && (state.failure != null || quota.fromLog) && now - quota.capturedAt >= 60_000) {
                 Text("${HostStats.uptimeText((now - quota.capturedAt) / 1000.0)} ago", style = MonoSmall,
-                    color = MaterialTheme.colorScheme.outline)
+                    color = colors.onSurfaceVariant)
             }
         }
         val quota = state.quota

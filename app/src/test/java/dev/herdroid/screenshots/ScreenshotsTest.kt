@@ -109,7 +109,7 @@ class ScreenshotsTest {
     @Test
     fun spacesOverview() = capture("session") {
         Screen("devbox", "Session default, herdr 0.9.3") {
-            SpacesContent(snapshot = snapshot, stale = false, onOpenSpace = {}, onSpaceAction = {})
+            SpacesContent(snapshot = snapshot, onOpenSpace = {}, onSpaceAction = {})
         }
     }
 

@@ -1,5 +1,7 @@
 package dev.herdroid.ui.hosts
 
+import kotlinx.coroutines.launch
+import androidx.compose.material3.SnackbarHostState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,13 +71,9 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
     var deleting by remember { mutableStateOf<SshKeyInfo?>(null) }
     LaunchedEffect(startWithImport) { if (startWithImport) importing = true }
 
+    val snackbar = remember { SnackbarHostState() }
     Scaffold(
-        snackbarHost = {
-            Column(Modifier.padding(16.dp)) {
-                if (edits.busy) Text("Working…")
-                edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
+        snackbarHost = { EditSnackbarHost(edits, snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("SSH keys") },
@@ -117,7 +115,7 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
                                 }
                                 IconButton(enabled = !edits.busy, onClick = { if (!edits.busy) deleting = key }) { Icon(Icons.Outlined.Delete, "Delete key") }
                             }
-                            PublicKeyCard(key)
+                            PublicKeyCard(key) { scope.launch { snackbar.showSnackbar("Public key copied") } }
                         }
                     }
                 }

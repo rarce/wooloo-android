@@ -1,5 +1,15 @@
 package dev.herdroid.ui.hosts
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,5 +44,18 @@ internal class BackgroundEdit {
                 busy = false
             }
         }
+    }
+}
+
+@Composable
+internal fun EditSnackbarHost(edits: BackgroundEdit, snackbar: SnackbarHostState) {
+    LaunchedEffect(edits.error) {
+        edits.error?.let { snackbar.showSnackbar(it) }
+    }
+    Column {
+        if (edits.busy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Working…" })
+        }
+        SnackbarHost(snackbar)
     }
 }

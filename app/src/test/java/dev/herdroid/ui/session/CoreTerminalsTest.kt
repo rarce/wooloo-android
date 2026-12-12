@@ -283,7 +283,6 @@ class CoreTerminalsTest {
             WoolooMobileTheme {
                 SpacesContent(
                     snapshot = snapshot,
-                    stale = false,
                     onOpenSpace = { opened = it },
                     onSpaceAction = null,
                     details = { Box(Modifier.fillMaxWidth()) { Text("HostDetails") } },
@@ -292,7 +291,7 @@ class CoreTerminalsTest {
         }
 
         compose.onNodeWithText("contaflow").assertIsDisplayed()
-        compose.onNodeWithText("1 tab, 2 panes").assertIsDisplayed()
+        compose.onNodeWithText("claude-code is done").assertIsDisplayed()
         compose.onNodeWithContentDescription("Active tab layout of contaflow").assertExists()
         compose.onNodeWithContentDescription("Actions for contaflow").assertDoesNotExist()
         val spaceRowBottom = compose.onNode(hasClickAction() and hasText("contaflow"))

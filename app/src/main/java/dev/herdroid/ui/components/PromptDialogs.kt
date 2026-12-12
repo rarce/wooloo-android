@@ -1,6 +1,8 @@
 package dev.herdroid.ui.components
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -144,10 +146,12 @@ private fun PasswordDialog(prompt: UserPrompt.Password, onResult: (PasswordAnswe
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { remember = !remember },
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .toggleable(remember, role = Role.Checkbox) { remember = it },
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Checkbox(checked = remember, onCheckedChange = { remember = it })
+                    Checkbox(checked = remember, onCheckedChange = null)
                     Text("Remember (encrypted on this device)", style = MaterialTheme.typography.bodySmall)
                 }
             }

@@ -44,7 +44,7 @@ class SessionSelectionTest {
         var opened: String? = null
         val spaces = snapshot.copy(workspaces = listOf(workspace, workspace.copy(workspaceId = "w2", label = "web")))
         compose.setContent { WoolooMobileTheme {
-            SpacesContent(spaces, false, { opened = it }, {}) {
+            SpacesContent(spaces, { opened = it }, {}) {
                 androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(if (loaded.value) 180.dp else 12.dp))
             }
         } }
@@ -77,8 +77,10 @@ class SessionSelectionTest {
     @Test fun spacesOpenOnlySelectedWorkspaceAndExposeActions() {
         var opened: String? = null
         compose.setContent { WoolooMobileTheme {
-            SpacesContent(snapshot, false, { opened = it }, {})
+            SpacesContent(snapshot, { opened = it }, {})
         } }
+        compose.onNode(hasText("api") and hasText("reviewer needs you")).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Status blocked").assertDoesNotExist()
         compose.onNodeWithText("api").performClick()
         assertEquals("w1", opened)
         compose.onNodeWithContentDescription("Actions for api").performClick()
@@ -187,6 +189,8 @@ class SessionSelectionTest {
             PaneSwitcher(snap, snap.pane("w1:p1")!!) { selected = it }
         } }
         compose.onNodeWithText("main").assertIsDisplayed()
+        compose.onNodeWithText("auth-refactor").assertIsSelected().assertIsEnabled().performClick()
+        assertNull(selected)
         compose.onNodeWithText("server").performClick()
         assertEquals("w1:p3", selected)
         compose.onNode(hasScrollAction()).performScrollToKey("tab-w1:t2")
