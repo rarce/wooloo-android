@@ -11,5 +11,16 @@ build/
 *.apk
 *.aab
 
+# DevFlow worktrees
+.devflow/worktrees/
+
 # Python release tooling
 __pycache__/
+
+# Generated crew files
+/.herdr/status.json
+/.herdr/status.json.tmp
+/.herdr/.herdr-crew-*.tmp
+/.herdr/status.schema.json
+/.herdr/prompts/
+/.herdr/codex/
