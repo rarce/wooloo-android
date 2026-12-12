@@ -1,0 +1,756 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T18:19:52Z",
+  "title": "Design System: wooloo mobile",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Ink",
+        "canonical": "#16212A",
+        "tonalRamp": [
+          "oklch(15% 0.0088 243.62)",
+          "oklch(27% 0.0135 243.62)",
+          "oklch(39% 0.0186 243.62)",
+          "oklch(51% 0.0223 243.62)",
+          "oklch(63% 0.0232 243.62)",
+          "oklch(75% 0.0200 243.62)",
+          "oklch(86% 0.0144 243.62)",
+          "oklch(95% 0.0058 243.62)"
+        ]
+      },
+      "on-primary": {
+        "role": "primary",
+        "displayName": "On primary",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.00)",
+          "oklch(27% 0.0000 0.00)",
+          "oklch(39% 0.0000 0.00)",
+          "oklch(51% 0.0000 0.00)",
+          "oklch(63% 0.0000 0.00)",
+          "oklch(75% 0.0000 0.00)",
+          "oklch(86% 0.0000 0.00)",
+          "oklch(95% 0.0000 0.00)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Meadow",
+        "canonical": "#E9EEEA",
+        "tonalRamp": [
+          "oklch(15% 0.0028 151.89)",
+          "oklch(27% 0.0043 151.89)",
+          "oklch(39% 0.0060 151.89)",
+          "oklch(51% 0.0072 151.89)",
+          "oklch(63% 0.0075 151.89)",
+          "oklch(75% 0.0064 151.89)",
+          "oklch(86% 0.0046 151.89)",
+          "oklch(95% 0.0018 151.89)"
+        ]
+      },
+      "surface-container": {
+        "role": "neutral",
+        "displayName": "Surface container",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.00)",
+          "oklch(27% 0.0000 0.00)",
+          "oklch(39% 0.0000 0.00)",
+          "oklch(51% 0.0000 0.00)",
+          "oklch(63% 0.0000 0.00)",
+          "oklch(75% 0.0000 0.00)",
+          "oklch(86% 0.0000 0.00)",
+          "oklch(95% 0.0000 0.00)"
+        ]
+      },
+      "surface-container-high": {
+        "role": "neutral",
+        "displayName": "Surface container high",
+        "canonical": "#F3F6F4",
+        "tonalRamp": [
+          "oklch(15% 0.0015 157.18)",
+          "oklch(27% 0.0023 157.18)",
+          "oklch(39% 0.0033 157.18)",
+          "oklch(51% 0.0039 157.18)",
+          "oklch(63% 0.0041 157.18)",
+          "oklch(75% 0.0035 157.18)",
+          "oklch(86% 0.0025 157.18)",
+          "oklch(95% 0.0010 157.18)"
+        ]
+      },
+      "surface-container-highest": {
+        "role": "neutral",
+        "displayName": "Surface container highest",
+        "canonical": "#E2E8E4",
+        "tonalRamp": [
+          "oklch(15% 0.0031 157.08)",
+          "oklch(27% 0.0048 157.08)",
+          "oklch(39% 0.0066 157.08)",
+          "oklch(51% 0.0080 157.08)",
+          "oklch(63% 0.0083 157.08)",
+          "oklch(75% 0.0071 157.08)",
+          "oklch(86% 0.0051 157.08)",
+          "oklch(95% 0.0020 157.08)"
+        ]
+      },
+      "on-surface-variant": {
+        "role": "neutral",
+        "displayName": "Moss",
+        "canonical": "#55655F",
+        "tonalRamp": [
+          "oklch(15% 0.0082 170.74)",
+          "oklch(27% 0.0125 170.74)",
+          "oklch(39% 0.0173 170.74)",
+          "oklch(51% 0.0208 170.74)",
+          "oklch(63% 0.0216 170.74)",
+          "oklch(75% 0.0186 170.74)",
+          "oklch(86% 0.0134 170.74)",
+          "oklch(95% 0.0054 170.74)"
+        ]
+      },
+      "outline": {
+        "role": "neutral",
+        "displayName": "Outline",
+        "canonical": "#A9B6B0",
+        "tonalRamp": [
+          "oklch(15% 0.0063 166.57)",
+          "oklch(27% 0.0097 166.57)",
+          "oklch(39% 0.0133 166.57)",
+          "oklch(51% 0.0160 166.57)",
+          "oklch(63% 0.0167 166.57)",
+          "oklch(75% 0.0143 166.57)",
+          "oklch(86% 0.0103 166.57)",
+          "oklch(95% 0.0041 166.57)"
+        ]
+      },
+      "outline-variant": {
+        "role": "neutral",
+        "displayName": "Hedge",
+        "canonical": "#CBD5D0",
+        "tonalRamp": [
+          "oklch(15% 0.0048 164.75)",
+          "oklch(27% 0.0074 164.75)",
+          "oklch(39% 0.0102 164.75)",
+          "oklch(51% 0.0122 164.75)",
+          "oklch(63% 0.0127 164.75)",
+          "oklch(75% 0.0110 164.75)",
+          "oklch(86% 0.0079 164.75)",
+          "oklch(95% 0.0031 164.75)"
+        ]
+      },
+      "secondary": {
+        "role": "secondary",
+        "displayName": "Sky Day",
+        "canonical": "#1C69B4",
+        "tonalRamp": [
+          "oklch(15% 0.0451 252.18)",
+          "oklch(27% 0.0804 252.18)",
+          "oklch(39% 0.1109 252.18)",
+          "oklch(51% 0.1331 252.18)",
+          "oklch(63% 0.1386 252.18)",
+          "oklch(75% 0.1192 252.18)",
+          "oklch(86% 0.0709 252.18)",
+          "oklch(95% 0.0244 252.18)"
+        ]
+      },
+      "tertiary": {
+        "role": "tertiary",
+        "displayName": "Lantern Day",
+        "canonical": "#B85A00",
+        "tonalRamp": [
+          "oklch(15% 0.0382 52.69)",
+          "oklch(27% 0.0688 52.69)",
+          "oklch(39% 0.0993 52.69)",
+          "oklch(51% 0.1299 52.69)",
+          "oklch(63% 0.1457 52.69)",
+          "oklch(75% 0.1253 52.69)",
+          "oklch(86% 0.0862 52.69)",
+          "oklch(95% 0.0286 52.69)"
+        ]
+      },
+      "tertiary-container": {
+        "role": "tertiary",
+        "displayName": "Tertiary container",
+        "canonical": "#FBE1C8",
+        "tonalRamp": [
+          "oklch(15% 0.0166 66.13)",
+          "oklch(27% 0.0254 66.13)",
+          "oklch(39% 0.0350 66.13)",
+          "oklch(51% 0.0420 66.13)",
+          "oklch(63% 0.0438 66.13)",
+          "oklch(75% 0.0377 66.13)",
+          "oklch(86% 0.0271 66.13)",
+          "oklch(95% 0.0109 66.13)"
+        ]
+      },
+      "on-tertiary-container": {
+        "role": "tertiary",
+        "displayName": "On tertiary container",
+        "canonical": "#4A2400",
+        "tonalRamp": [
+          "oklch(15% 0.0279 57.76)",
+          "oklch(27% 0.0426 57.76)",
+          "oklch(39% 0.0588 57.76)",
+          "oklch(51% 0.0705 57.76)",
+          "oklch(63% 0.0735 57.76)",
+          "oklch(75% 0.0632 57.76)",
+          "oklch(86% 0.0455 57.76)",
+          "oklch(95% 0.0183 57.76)"
+        ]
+      },
+      "error-container": {
+        "role": "error",
+        "displayName": "Error container",
+        "canonical": "#F9DEDC",
+        "tonalRamp": [
+          "oklch(15% 0.0114 22.79)",
+          "oklch(27% 0.0174 22.79)",
+          "oklch(39% 0.0240 22.79)",
+          "oklch(51% 0.0288 22.79)",
+          "oklch(63% 0.0300 22.79)",
+          "oklch(75% 0.0258 22.79)",
+          "oklch(86% 0.0186 22.79)",
+          "oklch(95% 0.0075 22.79)"
+        ]
+      },
+      "on-error-container": {
+        "role": "error",
+        "displayName": "On error container",
+        "canonical": "#410E0B",
+        "tonalRamp": [
+          "oklch(15% 0.0301 27.61)",
+          "oklch(27% 0.0460 27.61)",
+          "oklch(39% 0.0634 27.61)",
+          "oklch(51% 0.0761 27.61)",
+          "oklch(63% 0.0793 27.61)",
+          "oklch(75% 0.0682 27.61)",
+          "oklch(86% 0.0492 27.61)",
+          "oklch(95% 0.0198 27.61)"
+        ]
+      },
+      "blocked": {
+        "role": "status",
+        "displayName": "Blocked",
+        "canonical": "#D20F39",
+        "tonalRamp": [
+          "oklch(15% 0.0602 19.81)",
+          "oklch(27% 0.1083 19.81)",
+          "oklch(39% 0.1565 19.81)",
+          "oklch(51% 0.2047 19.81)",
+          "oklch(63% 0.2155 19.81)",
+          "oklch(75% 0.1510 19.81)",
+          "oklch(86% 0.0755 19.81)",
+          "oklch(95% 0.0248 19.81)"
+        ]
+      },
+      "done": {
+        "role": "status",
+        "displayName": "Done",
+        "canonical": "#137C83",
+        "tonalRamp": [
+          "oklch(15% 0.0255 202.13)",
+          "oklch(27% 0.0459 202.13)",
+          "oklch(39% 0.0663 202.13)",
+          "oklch(51% 0.0835 202.13)",
+          "oklch(63% 0.0869 202.13)",
+          "oklch(75% 0.0748 202.13)",
+          "oklch(86% 0.0539 202.13)",
+          "oklch(95% 0.0217 202.13)"
+        ]
+      },
+      "working": {
+        "role": "status",
+        "displayName": "Working",
+        "canonical": "#DF8E1D",
+        "tonalRamp": [
+          "oklch(15% 0.0329 67.78)",
+          "oklch(27% 0.0593 67.78)",
+          "oklch(39% 0.0857 67.78)",
+          "oklch(51% 0.1120 67.78)",
+          "oklch(63% 0.1384 67.78)",
+          "oklch(75% 0.1285 67.78)",
+          "oklch(86% 0.0926 67.78)",
+          "oklch(95% 0.0351 67.78)"
+        ]
+      },
+      "idle": {
+        "role": "status",
+        "displayName": "Idle",
+        "canonical": "#40A02B",
+        "tonalRamp": [
+          "oklch(15% 0.0487 140.44)",
+          "oklch(27% 0.0877 140.44)",
+          "oklch(39% 0.1267 140.44)",
+          "oklch(51% 0.1657 140.44)",
+          "oklch(63% 0.1771 140.44)",
+          "oklch(75% 0.1523 140.44)",
+          "oklch(86% 0.1098 140.44)",
+          "oklch(95% 0.0442 140.44)"
+        ]
+      },
+      "unknown": {
+        "role": "status",
+        "displayName": "Unknown",
+        "canonical": "#9CA0B0",
+        "tonalRamp": [
+          "oklch(15% 0.0089 274.60)",
+          "oklch(27% 0.0137 274.60)",
+          "oklch(39% 0.0189 274.60)",
+          "oklch(51% 0.0227 274.60)",
+          "oklch(63% 0.0236 274.60)",
+          "oklch(75% 0.0203 274.60)",
+          "oklch(86% 0.0146 274.60)",
+          "oklch(95% 0.0059 274.60)"
+        ]
+      },
+      "dark-primary": {
+        "role": "primary",
+        "displayName": "Wool",
+        "canonical": "#E9EDE8",
+        "tonalRamp": [
+          "oklch(15% 0.0029 139.44)",
+          "oklch(27% 0.0045 139.44)",
+          "oklch(39% 0.0063 139.44)",
+          "oklch(51% 0.0075 139.44)",
+          "oklch(63% 0.0078 139.44)",
+          "oklch(75% 0.0067 139.44)",
+          "oklch(86% 0.0048 139.44)",
+          "oklch(95% 0.0019 139.44)"
+        ]
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Pasture Night",
+        "canonical": "#141D21",
+        "tonalRamp": [
+          "oklch(15% 0.0057 226.93)",
+          "oklch(27% 0.0088 226.93)",
+          "oklch(39% 0.0121 226.93)",
+          "oklch(51% 0.0145 226.93)",
+          "oklch(63% 0.0152 226.93)",
+          "oklch(75% 0.0130 226.93)",
+          "oklch(86% 0.0094 226.93)",
+          "oklch(95% 0.0038 226.93)"
+        ]
+      },
+      "dark-surface-container": {
+        "role": "neutral",
+        "displayName": "Corral",
+        "canonical": "#1D292E",
+        "tonalRamp": [
+          "oklch(15% 0.0071 225.40)",
+          "oklch(27% 0.0109 225.40)",
+          "oklch(39% 0.0151 225.40)",
+          "oklch(51% 0.0181 225.40)",
+          "oklch(63% 0.0189 225.40)",
+          "oklch(75% 0.0162 225.40)",
+          "oklch(86% 0.0117 225.40)",
+          "oklch(95% 0.0047 225.40)"
+        ]
+      },
+      "dark-surface-container-high": {
+        "role": "neutral",
+        "displayName": "Corral High",
+        "canonical": "#24323A",
+        "tonalRamp": [
+          "oklch(15% 0.0089 233.58)",
+          "oklch(27% 0.0137 233.58)",
+          "oklch(39% 0.0189 233.58)",
+          "oklch(51% 0.0226 233.58)",
+          "oklch(63% 0.0236 233.58)",
+          "oklch(75% 0.0203 233.58)",
+          "oklch(86% 0.0146 233.58)",
+          "oklch(95% 0.0059 233.58)"
+        ]
+      },
+      "dark-surface-container-highest": {
+        "role": "neutral",
+        "displayName": "Fence",
+        "canonical": "#2C3A40",
+        "tonalRamp": [
+          "oklch(15% 0.0080 225.93)",
+          "oklch(27% 0.0123 225.93)",
+          "oklch(39% 0.0169 225.93)",
+          "oklch(51% 0.0203 225.93)",
+          "oklch(63% 0.0212 225.93)",
+          "oklch(75% 0.0182 225.93)",
+          "oklch(86% 0.0131 225.93)",
+          "oklch(95% 0.0053 225.93)"
+        ]
+      },
+      "dark-on-surface-variant": {
+        "role": "neutral",
+        "displayName": "Mist",
+        "canonical": "#8FA09A",
+        "tonalRamp": [
+          "oklch(15% 0.0080 172.48)",
+          "oklch(27% 0.0122 172.48)",
+          "oklch(39% 0.0168 172.48)",
+          "oklch(51% 0.0202 172.48)",
+          "oklch(63% 0.0211 172.48)",
+          "oklch(75% 0.0181 172.48)",
+          "oklch(86% 0.0130 172.48)",
+          "oklch(95% 0.0052 172.48)"
+        ]
+      },
+      "dark-outline": {
+        "role": "neutral",
+        "displayName": "Dark outline",
+        "canonical": "#3A4A51",
+        "tonalRamp": [
+          "oklch(15% 0.0089 226.35)",
+          "oklch(27% 0.0136 226.35)",
+          "oklch(39% 0.0187 226.35)",
+          "oklch(51% 0.0225 226.35)",
+          "oklch(63% 0.0234 226.35)",
+          "oklch(75% 0.0201 226.35)",
+          "oklch(86% 0.0145 226.35)",
+          "oklch(95% 0.0058 226.35)"
+        ]
+      },
+      "dark-secondary": {
+        "role": "secondary",
+        "displayName": "Sky",
+        "canonical": "#67B0F0",
+        "tonalRamp": [
+          "oklch(15% 0.0391 246.71)",
+          "oklch(27% 0.0688 246.71)",
+          "oklch(39% 0.0949 246.71)",
+          "oklch(51% 0.1139 246.71)",
+          "oklch(63% 0.1187 246.71)",
+          "oklch(75% 0.1021 246.71)",
+          "oklch(86% 0.0732 246.71)",
+          "oklch(95% 0.0252 246.71)"
+        ]
+      },
+      "dark-tertiary": {
+        "role": "tertiary",
+        "displayName": "Lantern",
+        "canonical": "#F59A3C",
+        "tonalRamp": [
+          "oklch(15% 0.0343 62.39)",
+          "oklch(27% 0.0619 62.39)",
+          "oklch(39% 0.0894 62.39)",
+          "oklch(51% 0.1169 62.39)",
+          "oklch(63% 0.1444 62.39)",
+          "oklch(75% 0.1297 62.39)",
+          "oklch(86% 0.0935 62.39)",
+          "oklch(95% 0.0322 62.39)"
+        ]
+      },
+      "dark-tertiary-container": {
+        "role": "tertiary",
+        "displayName": "Dark tertiary container",
+        "canonical": "#4A3216",
+        "tonalRamp": [
+          "oklch(15% 0.0206 68.34)",
+          "oklch(27% 0.0314 68.34)",
+          "oklch(39% 0.0434 68.34)",
+          "oklch(51% 0.0521 68.34)",
+          "oklch(63% 0.0543 68.34)",
+          "oklch(75% 0.0467 68.34)",
+          "oklch(86% 0.0336 68.34)",
+          "oklch(95% 0.0135 68.34)"
+        ]
+      },
+      "dark-on-tertiary-container": {
+        "role": "tertiary",
+        "displayName": "Dark on tertiary container",
+        "canonical": "#FFDDB8",
+        "tonalRamp": [
+          "oklch(15% 0.0233 69.31)",
+          "oklch(27% 0.0356 69.31)",
+          "oklch(39% 0.0491 69.31)",
+          "oklch(51% 0.0589 69.31)",
+          "oklch(63% 0.0614 69.31)",
+          "oklch(75% 0.0528 69.31)",
+          "oklch(86% 0.0380 69.31)",
+          "oklch(95% 0.0153 69.31)"
+        ]
+      },
+      "dark-error-container": {
+        "role": "error",
+        "displayName": "Dark error container",
+        "canonical": "#4A1C17",
+        "tonalRamp": [
+          "oklch(15% 0.0271 28.42)",
+          "oklch(27% 0.0414 28.42)",
+          "oklch(39% 0.0571 28.42)",
+          "oklch(51% 0.0685 28.42)",
+          "oklch(63% 0.0714 28.42)",
+          "oklch(75% 0.0614 28.42)",
+          "oklch(86% 0.0442 28.42)",
+          "oklch(95% 0.0178 28.42)"
+        ]
+      },
+      "dark-on-error-container": {
+        "role": "error",
+        "displayName": "Dark on error container",
+        "canonical": "#FFDAD4",
+        "tonalRamp": [
+          "oklch(15% 0.0160 28.78)",
+          "oklch(27% 0.0245 28.78)",
+          "oklch(39% 0.0337 28.78)",
+          "oklch(51% 0.0405 28.78)",
+          "oklch(63% 0.0422 28.78)",
+          "oklch(75% 0.0363 28.78)",
+          "oklch(86% 0.0261 28.78)",
+          "oklch(95% 0.0105 28.78)"
+        ]
+      },
+      "dark-blocked": {
+        "role": "status",
+        "displayName": "Dark blocked",
+        "canonical": "#F38BA8",
+        "tonalRamp": [
+          "oklch(15% 0.0492 2.76)",
+          "oklch(27% 0.0752 2.76)",
+          "oklch(39% 0.1037 2.76)",
+          "oklch(51% 0.1245 2.76)",
+          "oklch(63% 0.1297 2.76)",
+          "oklch(75% 0.1115 2.76)",
+          "oklch(86% 0.0803 2.76)",
+          "oklch(95% 0.0263 2.76)"
+        ]
+      },
+      "dark-done": {
+        "role": "status",
+        "displayName": "Dark done",
+        "canonical": "#94E2D5",
+        "tonalRamp": [
+          "oklch(15% 0.0267 182.75)",
+          "oklch(27% 0.0459 182.75)",
+          "oklch(39% 0.0633 182.75)",
+          "oklch(51% 0.0760 182.75)",
+          "oklch(63% 0.0792 182.75)",
+          "oklch(75% 0.0681 182.75)",
+          "oklch(86% 0.0491 182.75)",
+          "oklch(95% 0.0198 182.75)"
+        ]
+      },
+      "dark-working": {
+        "role": "status",
+        "displayName": "Dark working",
+        "canonical": "#F9E2AF",
+        "tonalRamp": [
+          "oklch(15% 0.0267 86.53)",
+          "oklch(27% 0.0408 86.53)",
+          "oklch(39% 0.0563 86.53)",
+          "oklch(51% 0.0675 86.53)",
+          "oklch(63% 0.0704 86.53)",
+          "oklch(75% 0.0605 86.53)",
+          "oklch(86% 0.0436 86.53)",
+          "oklch(95% 0.0176 86.53)"
+        ]
+      },
+      "dark-idle": {
+        "role": "status",
+        "displayName": "Dark idle",
+        "canonical": "#A6E3A1",
+        "tonalRamp": [
+          "oklch(15% 0.0415 142.72)",
+          "oklch(27% 0.0633 142.72)",
+          "oklch(39% 0.0873 142.72)",
+          "oklch(51% 0.1048 142.72)",
+          "oklch(63% 0.1092 142.72)",
+          "oklch(75% 0.0939 142.72)",
+          "oklch(86% 0.0677 142.72)",
+          "oklch(95% 0.0273 142.72)"
+        ]
+      },
+      "dark-unknown": {
+        "role": "status",
+        "displayName": "Dark unknown",
+        "canonical": "#6C7086",
+        "tonalRamp": [
+          "oklch(15% 0.0131 277.10)",
+          "oklch(27% 0.0200 277.10)",
+          "oklch(39% 0.0275 277.10)",
+          "oklch(51% 0.0331 277.10)",
+          "oklch(63% 0.0344 277.10)",
+          "oklch(75% 0.0296 277.10)",
+          "oklch(86% 0.0213 277.10)",
+          "oklch(95% 0.0086 277.10)"
+        ]
+      },
+      "terminal-background": {
+        "role": "terminal",
+        "displayName": "Terminal background",
+        "canonical": "#0F171B",
+        "tonalRamp": [
+          "oklch(15% 0.0054 229.99)",
+          "oklch(27% 0.0083 229.99)",
+          "oklch(39% 0.0115 229.99)",
+          "oklch(51% 0.0138 229.99)",
+          "oklch(63% 0.0143 229.99)",
+          "oklch(75% 0.0123 229.99)",
+          "oklch(86% 0.0089 229.99)",
+          "oklch(95% 0.0035 229.99)"
+        ]
+      },
+      "terminal-selection": {
+        "role": "terminal",
+        "displayName": "Terminal selection",
+        "canonical": "#67B0F066",
+        "tonalRamp": [
+          "oklch(15% 0.0391 246.71)",
+          "oklch(27% 0.0688 246.71)",
+          "oklch(39% 0.0949 246.71)",
+          "oklch(51% 0.1139 246.71)",
+          "oklch(63% 0.1187 246.71)",
+          "oklch(75% 0.1021 246.71)",
+          "oklch(86% 0.0732 246.71)",
+          "oklch(95% 0.0252 246.71)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline-medium": {
+        "displayName": "Headline medium",
+        "purpose": "Large Material heading."
+      },
+      "title-large": {
+        "displayName": "Title large",
+        "purpose": "Screen title."
+      },
+      "title-medium": {
+        "displayName": "Title medium",
+        "purpose": "Machine, space, agent, and composer titles."
+      },
+      "title-small": {
+        "displayName": "Title small",
+        "purpose": "Section labels and tab headings."
+      },
+      "body-large": {
+        "displayName": "Body large",
+        "purpose": "Longer Material body text."
+      },
+      "body-medium": {
+        "displayName": "Body medium",
+        "purpose": "Descriptions and standard secondary copy."
+      },
+      "body-small": {
+        "displayName": "Body small",
+        "purpose": "Task snippets and connection details."
+      },
+      "label-large": {
+        "displayName": "Label large",
+        "purpose": "Actions and prominent labels."
+      },
+      "label-medium": {
+        "displayName": "Label medium",
+        "purpose": "Status pills, preview labels, and supporting copy."
+      },
+      "label-small": {
+        "displayName": "Label small",
+        "purpose": "Tab context and metadata."
+      },
+      "mono-small": {
+        "displayName": "Mono small",
+        "purpose": "Machine metrics and quota timestamps."
+      }
+    },
+    "motion": [
+      {
+        "name": "quick-answer-pending",
+        "value": "150ms",
+        "purpose": "Fade pending quick answers to 38% opacity after a 300 ms delay."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "terminal-header-narrow",
+        "value": "360px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Focused agent row",
+      "kind": "nav",
+      "refersTo": "session-list-row-focused",
+      "description": "The neutral focus rail sits alongside the agent’s independent state and reply action.",
+      "html": "<div class=\"ds-agent-row\"><button class=\"ds-agent-open\" type=\"button\" aria-label=\"Open auth-refactor, blocked, focused in herdr\"><i class=\"ds-agent-mark\" aria-hidden=\"true\"></i><span class=\"ds-agent-name\">auth-refactor<small>Waiting for permission</small></span><small>blocked</small></button><button class=\"ds-agent-reply\" type=\"button\" aria-label=\"Reply to auth-refactor\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M3 3h18v14H7l-4 4zM7 8h10M7 12h7\"/></svg></button></div>",
+      "css": ".ds-agent-row { position: relative; display: flex; align-items: center; min-height: 64px; padding: 0 4px 0 14px; border-radius: 14px; overflow: hidden; background: #24323A; color: #E9EDE8; font: 500 17px \"Atkinson Hyperlegible Next\", system-ui, sans-serif; }\n.ds-agent-row::before { content: \"\"; position: absolute; inset: 10px auto 10px 0; width: 2px; background: #8FA09A; }\n.ds-agent-open, .ds-agent-reply { color: inherit; background: transparent; border: 0; cursor: pointer; }\n.ds-agent-open { flex: 1; display: flex; align-items: center; gap: 10px; padding: 8px 0; text-align: start; font: inherit; }\n.ds-agent-mark { width: 8px; height: 8px; border-radius: 50%; background: #F38BA8; }\n.ds-agent-name { flex: 1; display: grid; gap: 3px; }\n.ds-agent-row small { font-size: 13px; color: #8FA09A; }\n.ds-agent-reply { width: 48px; height: 48px; border-radius: 50%; }\n.ds-agent-open:hover:not(:disabled), .ds-agent-reply:hover:not(:disabled) { filter: brightness(1.12); }\n.ds-agent-open:active:not(:disabled), .ds-agent-reply:active:not(:disabled) { filter: brightness(.88); }\n.ds-agent-open:focus-visible, .ds-agent-reply:focus-visible { outline: 2px solid #E9EDE8; outline-offset: -2px; }"
+    },
+    {
+      "name": "Blocked status pill",
+      "kind": "chip",
+      "refersTo": "status-pill-blocked",
+      "description": "A solid pill with a drawn mark and explicit agent state.",
+      "html": "<span class=\"ds-pill\"><i class=\"ds-pill-mark\" aria-hidden=\"true\"></i>blocked</span>",
+      "css": ".ds-pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 100px; color: #141D21; background: #F38BA8; font: 700 13px \"Atkinson Hyperlegible Next\", system-ui, sans-serif; }\n.ds-pill-mark { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }"
+    },
+    {
+      "name": "Pane preview",
+      "kind": "nav",
+      "refersTo": "pane-preview-tile",
+      "description": "The tab’s remote split geometry uses a neutral outline to identify the focused pane.",
+      "html": "<div class=\"ds-preview\" aria-label=\"Tab layout\"><button class=\"ds-tile ds-blocked\" type=\"button\" aria-label=\"Open auth-refactor, blocked, focused\">auth-refactor</button><button class=\"ds-tile ds-working\" type=\"button\" aria-label=\"Open Codex, working\">Codex</button><button class=\"ds-tile ds-shell\" type=\"button\" aria-label=\"Open server terminal\">server</button></div>",
+      "css": ".ds-preview { display: grid; grid-template-columns: 1.25fr 1fr; grid-template-rows: 1.65fr 1fr; gap: 4px; aspect-ratio: 2; background: #141D21; }\n.ds-tile { display: block; align-content: start; padding: 6px 8px; border: 1px solid #6C7086; border-radius: 10px; text-align: start; color: #E9EDE8; background: transparent; cursor: pointer; font: 500 13px \"Atkinson Hyperlegible Next\", system-ui, sans-serif; }\n.ds-blocked { grid-row: span 2; border: 2px solid #E9EDE8; background: #F38BA8; color: #141D21; font-weight: 700; }\n.ds-working { border-color: rgba(249,226,175,.7); background: rgba(249,226,175,.12); }\n.ds-shell { color: #8FA09A; font-family: \"Atkinson Hyperlegible Mono\", monospace; }\n.ds-tile:hover:not(:disabled) { filter: brightness(1.12); }\n.ds-tile:active:not(:disabled) { filter: brightness(.88); }\n.ds-tile:focus-visible { outline: 2px solid #E9EDE8; outline-offset: -2px; }"
+    },
+    {
+      "name": "Pane switcher",
+      "kind": "nav",
+      "refersTo": "pane-switcher-chip",
+      "description": "The current pane uses a neutral surface and outline and keeps the agent’s status mark.",
+      "html": "<div class=\"ds-switcher\" aria-label=\"Panes in main\"><button class=\"ds-pane ds-current\" type=\"button\" aria-current=\"true\" disabled=\"\"><i class=\"ds-pane-mark\" aria-hidden=\"true\"></i>auth-refactor</button><button class=\"ds-pane\" type=\"button\"><i class=\"ds-pane-mark\" aria-hidden=\"true\"></i>Codex</button></div>",
+      "css": ".ds-switcher { display: flex; gap: 8px; background: #141D21; }\n.ds-pane { display: inline-flex; align-items: center; gap: 4px; height: 40px; border: 1px solid transparent; border-radius: 12px; padding: 0 12px 0 4px; background: #1D292E; color: #E9EDE8; cursor: pointer; font: 500 15px \"Atkinson Hyperlegible Next\", system-ui, sans-serif; }\n.ds-current { border-color: #3A4A51; background: #2C3A40; font-weight: 700; cursor: default; }\n.ds-pane-mark { display: grid; place-items: center; width: 18px; }\n.ds-pane-mark::before { content: \"\"; width: 9px; height: 9px; border-radius: 50%; background: #F9E2AF; }\n.ds-current .ds-pane-mark::before { background: #F38BA8; }\n.ds-pane:hover:not(:disabled) { filter: brightness(1.12); }\n.ds-pane:active:not(:disabled) { filter: brightness(.88); }\n.ds-pane:focus-visible { outline: 2px solid #E9EDE8; outline-offset: -2px; }"
+    },
+    {
+      "name": "Numbered quick answers",
+      "kind": "button",
+      "refersTo": "quick-answer-focused",
+      "description": "The highlighted remote answer is filled in blocked color and its peers are outlined.",
+      "html": "<div class=\"ds-answers\" aria-label=\"Quick answers\"><button class=\"ds-answer ds-highlight\" type=\"button\" aria-label=\"Answer 1, highlighted\">1</button><button class=\"ds-answer\" type=\"button\" aria-label=\"Answer 2\">2</button><button class=\"ds-answer\" type=\"button\" aria-label=\"Answer 3\">3</button></div>",
+      "css": ".ds-answers { display: flex; gap: 6px; overflow-x: auto; background: #141D21; }\n.ds-answer { flex: 1 0 0; min-width: 84px; height: 44px; border: 1px solid #F38BA8; border-radius: 12px; padding: 0 10px; background: transparent; color: #E9EDE8; cursor: pointer; font: 700 15px \"Atkinson Hyperlegible Next\", system-ui, sans-serif; }\n.ds-highlight { background: #F38BA8; color: #141D21; }\n.ds-answer:disabled { opacity: .38; cursor: default; }\n.ds-answer:hover:not(:disabled) { filter: brightness(1.12); }\n.ds-answer:active:not(:disabled) { filter: brightness(.88); }\n.ds-answer:focus-visible { outline: 2px solid #E9EDE8; outline-offset: -2px; }"
+    },
+    {
+      "name": "Reply field",
+      "kind": "input",
+      "refersTo": "composer-field",
+      "description": "A multiline outlined field with a leading attachment action.",
+      "html": "<div class=\"ds-field\"><button class=\"ds-attach\" type=\"button\" aria-label=\"Attach image\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M21 11v9H3V4h10M3 17l5-5 4 4 3-3 6 6M19 2v8m-4-4h8\"/></svg></button><textarea class=\"ds-draft\" rows=\"2\" aria-label=\"Message to agent\" placeholder=\"Ask or instruct the agent…\"></textarea></div>",
+      "css": ".ds-field { display: flex; align-items: center; min-height: 56px; max-height: 220px; border: 1px solid #A9B6B0; border-radius: 20px; color: #16212A; background: #E9EEEA; }\n.ds-field:focus-within { outline: 2px solid #16212A; outline-offset: -2px; }\n.ds-draft { flex: 1; min-width: 0; outline: 0; border: 0; padding: 12px 12px 12px 0; resize: vertical; color: inherit; background: transparent; font: 400 15px/21px \"Atkinson Hyperlegible Next\", system-ui, sans-serif; }\n.ds-draft::placeholder { color: #55655F; }\n.ds-attach { flex: 0 0 48px; height: 48px; border: 0; border-radius: 50%; background: transparent; color: #55655F; cursor: pointer; }\n.ds-attach:hover { background: rgba(22,33,42,.08); }\n.ds-attach:active { background: rgba(22,33,42,.12); }\n.ds-attach:focus-visible { outline: 2px solid #16212A; outline-offset: -4px; }\n.ds-attach:disabled, .ds-draft:disabled { opacity: .38; }"
+    },
+    {
+      "name": "Composer send button",
+      "kind": "button",
+      "refersTo": "composer-send",
+      "description": "The filled Material send action beside the reply field.",
+      "html": "<button class=\"ds-send\" type=\"button\" aria-label=\"Send\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"m3 4 18 8-18 8 3-8zM6 12h15\"/></svg></button>",
+      "css": ".ds-send { display: inline-grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; padding: 0; background: #16212A; color: #FFFFFF; cursor: pointer; }\n.ds-send:disabled { background: rgba(22,33,42,.12); color: rgba(22,33,42,.38); cursor: default; }\n.ds-send:hover:not(:disabled) { filter: brightness(1.12); }\n.ds-send:active:not(:disabled) { filter: brightness(.88); }\n.ds-send:focus-visible { outline: 2px solid #FFFFFF; outline-offset: -2px; }"
+    },
+    {
+      "name": "Offline connection banner",
+      "kind": "custom",
+      "refersTo": "connection-banner-offline",
+      "description": "A retry countdown and clear recovery action on the tertiary container.",
+      "html": "<div class=\"ds-offline\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M3 3l18 18M6 7c-3 1-5 3-5 6 0 3 2 5 5 5h11M8 5c1-1 2-1 4-1 4 0 7 3 7 6 3 0 4 2 4 4 0 1-1 3-2 3\"/></svg><span class=\"ds-offline-copy\"><strong>Offline · retrying in 7s</strong><small>Timed out reaching devbox.</small></span><button class=\"ds-retry\" type=\"button\">Retry now</button></div>",
+      "css": ".ds-offline { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: #4A3216; color: #FFDDB8; font: 400 15px/21px \"Atkinson Hyperlegible Next\", system-ui, sans-serif; }\n.ds-offline-copy { flex: 1; display: grid; }\n.ds-offline-copy small { font-size: 13px; line-height: 18px; opacity: .8; }\n.ds-retry { min-height: 48px; padding: 0 12px; border: 0; border-radius: 50px; background: transparent; color: inherit; cursor: pointer; font: 700 15px \"Atkinson Hyperlegible Next\", system-ui, sans-serif; }\n.ds-retry:hover { background: rgba(255,221,184,.08); }\n.ds-retry:active { background: rgba(255,221,184,.12); }\n.ds-retry:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Herdr’s sidebar on a phone",
+    "overview": "The interface carries the order and state marks of herdr’s sidebar into a touch-first Android hierarchy. Machine, space, and agent names keep their place as remote work changes. Rows let users scan for an agent’s status and reply from the list, with a larger pane preview where the arrangement of terminals matters.\n\nThe app uses neutral Material 3 surfaces, clearly labeled actions, and legible technical text. Herdr’s status colors carry attention across lists, pane previews, and the terminal header. In a live pane, the remote text grid gets the available space between the pane switcher and terminal controls.",
+    "keyCharacteristics": [
+      "Server-ordered lists with a neutral focus rail.",
+      "Status marks and words that remain recognizable across screens.",
+      "Pane previews whose proportions come from the remote tab layout.",
+      "Light and dark Material schemes, with a dedicated dark terminal screen."
+    ],
+    "rules": [],
+    "dos": [
+      "Do keep the server’s order and use the 2 dp neutral rail for focus.",
+      "Do pair agent state color with a label or state semantics.",
+      "Do share rounding across a row group and let rows grow from their 64 dp minimum for large text.",
+      "Do match pane geometry to the server’s layout and identify the active pane with its neutral outline."
+    ],
+    "donts": [
+      "Don't use agent state colors for machine connection health or neutral selection.",
+      "Don't apply solid attention fills to working, idle, or unknown statuses.",
+      "Don't hard-code one app palette onto the terminal’s ANSI cells."
+    ]
+  }
+}
