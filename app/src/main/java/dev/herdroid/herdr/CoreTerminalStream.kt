@@ -129,7 +129,7 @@ class CoreTerminalStream private constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                closedReason = closedReason ?: t.message
+                if (!explicitClose) closedReason = closedReason ?: t.message
             } finally {
                 isClosed = true
                 channel.closeBounded()
@@ -182,6 +182,7 @@ class CoreTerminalStream private constructor(
     override fun click(column: Int, row: Int) = Unit
 
     override fun close() {
+        explicitClose = true
         isClosed = true
         readerJob?.cancel()
         scope.launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {

@@ -27,12 +27,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentInfo
-import dev.herdroid.herdr.HerdrApi
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.WorkspaceInfo
@@ -56,9 +56,9 @@ internal sealed interface SessionDialog {
     data class ClosePane(val pane: PaneInfo) : SessionDialog
 }
 
-/** Dialogs and sheets the spaces and space screens share, plus how they run herdr actions. */
+/** Dialogs and sheets the spaces and space screens share, plus how they run connection actions. */
 @Stable
-internal class SessionUi(val act: (label: String, block: suspend HerdrApi.() -> Unit) -> Unit) {
+internal class SessionUi(val act: (label: String, block: suspend HerdrConnection.() -> Result<Unit>) -> Unit) {
     var dialog by mutableStateOf<SessionDialog?>(null)
     var paneSheet by mutableStateOf<PaneInfo?>(null)
     var composeFor by mutableStateOf<AgentInfo?>(null)
@@ -71,7 +71,7 @@ internal fun rememberSessionUi(connection: HerdrConnection): SessionUi {
     return remember(connection) {
         SessionUi { label, block ->
             scope.launch {
-                connection.action(block).onFailure {
+                connection.block().onFailure {
                     Toast.makeText(context, "$label failed: ${it.message}", Toast.LENGTH_LONG).show()
                 }
             }
@@ -84,14 +84,21 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
     val act = ui.act
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val core by connection.core.collectAsState()
+    val snapshot by connection.snapshot.collectAsState()
+    val isCore = core != null
+    val layoutLocked = isCore && snapshot?.layoutUnreadable == true
+
     ui.paneSheet?.let { pane ->
         PaneActionsSheet(
             pane = pane,
+            canSplit = !layoutLocked,
+            canZoom = !isCore,
             onDismiss = { ui.paneSheet = null },
             onOpen = { ui.paneSheet = null; onOpenPane(pane.paneId) },
             onRename = { ui.paneSheet = null; ui.dialog = SessionDialog.RenamePane(pane) },
             onZoom = { ui.paneSheet = null; act("Zoom") { zoomPane(pane.paneId) } },
-            onSplit = { dir -> ui.paneSheet = null; act("Split") { splitPane(pane.paneId, dir) } },
+            onSplit = { dir -> ui.paneSheet = null; act("Split") { splitPane(pane.paneId, dir).map { } } },
             onClose = { ui.paneSheet = null; ui.dialog = SessionDialog.ClosePane(pane) },
         )
     }
@@ -125,19 +132,25 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
         null -> Unit
         SessionDialog.NewSpace -> NewSpaceDialog(connection, onDismiss = dismiss) { label, cwd ->
             dismiss()
-            act("Create space") { createWorkspace(label, cwd?.let(connection::expandPath)) }
+            act("Create space") { createWorkspace(label, cwd) }
         }
         is SessionDialog.NewTab -> FormDialog(
             title = "New tab in ${d.workspace.label}",
-            fields = listOf(FieldSpec("Name", placeholder = "logs")),
+            fields = listOf(FieldSpec("Name", placeholder = if (isCore) "Automatic" else "logs")),
             confirm = "Create",
             onDismiss = dismiss,
         ) { (label) -> dismiss(); act("Create tab") { createTab(d.workspace.workspaceId, label) } }
         is SessionDialog.RenameSpace -> FormDialog(
             title = "Rename space",
-            fields = listOf(FieldSpec("Name", d.workspace.label)),
+            fields = listOf(
+                FieldSpec(
+                    label = "Name",
+                    initial = if (isCore && d.workspace.automaticName) "" else d.workspace.label,
+                    placeholder = if (isCore) "Automatic (${d.workspace.label})" else "",
+                ),
+            ),
             confirm = "Rename",
-            requireFirst = true,
+            requireFirst = !isCore,
             onDismiss = dismiss,
         ) { (label) -> dismiss(); act("Rename") { renameWorkspace(d.workspace.workspaceId, label) } }
         is SessionDialog.CloseSpace -> ConfirmDialog(
@@ -148,9 +161,16 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
         ) { act("Close space") { closeWorkspace(d.workspace.workspaceId) } }
         is SessionDialog.RenameTab -> FormDialog(
             title = "Rename tab",
-            fields = listOf(FieldSpec("Name", d.tab.label.takeIf { d.tab.hasCustomLabel }.orEmpty())),
+            fields = listOf(
+                FieldSpec(
+                    label = "Name",
+                    initial = if (isCore) d.tab.label.takeIf { d.tab.hasStoredLabel }.orEmpty()
+                    else d.tab.label.takeIf { d.tab.hasCustomLabel }.orEmpty(),
+                    placeholder = if (isCore) "Automatic (${d.tab.displayLabel})" else "",
+                ),
+            ),
             confirm = "Rename",
-            requireFirst = true,
+            requireFirst = !isCore,
             onDismiss = dismiss,
         ) { (label) -> dismiss(); act("Rename") { renameTab(d.tab.tabId, label) } }
         is SessionDialog.CloseTab -> ConfirmDialog(
@@ -178,6 +198,8 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
 @Composable
 private fun PaneActionsSheet(
     pane: PaneInfo,
+    canSplit: Boolean = true,
+    canZoom: Boolean = true,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onRename: () -> Unit,
@@ -194,9 +216,11 @@ private fun PaneActionsSheet(
             )
             SheetItem(Icons.Outlined.Terminal, "Open terminal", onOpen)
             SheetItem(Icons.Outlined.Edit, "Rename", onRename)
-            SheetItem(Icons.Outlined.CropFree, "Toggle zoom", onZoom)
-            SheetItem(Icons.Outlined.ViewColumn, "Split right") { onSplit("right") }
-            SheetItem(Icons.Outlined.ViewAgenda, "Split down") { onSplit("down") }
+            if (canZoom) SheetItem(Icons.Outlined.CropFree, "Toggle zoom", onZoom)
+            if (canSplit) {
+                SheetItem(Icons.Outlined.ViewColumn, "Split right") { onSplit("right") }
+                SheetItem(Icons.Outlined.ViewAgenda, "Split down") { onSplit("down") }
+            }
             SheetItem(Icons.Outlined.Close, "Close pane", onClose)
         }
     }

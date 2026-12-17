@@ -148,7 +148,7 @@ class CoreStructureTest {
         )
 
         val arrangement = CoreStructure.reconcileShared(doc, meta, terminals)
-        assertEquals(listOf("live-project", "API Server", "wt-folder"), arrangement.spaces.map { it.name })
+        assertEquals(listOf("live-project", "API Server", "wt-sub"), arrangement.spaces.map { it.name })
     }
 
     @Test fun reconcilesLooseTerminalsCrewClaimsEmptyAppSpacesAndFiltersNonLocalOrFinished() {
@@ -190,20 +190,22 @@ class CoreStructureTest {
             CoreSession.Terminal("t2", 80, 24),
             CoreSession.Terminal("t3", 80, 24, labels = mapOf("herdr.space" to "s2")),
             CoreSession.Terminal("t4", 80, 24, labels = mapOf("wooloo.space" to "s1")),
-            CoreSession.Terminal("t5", 80, 24, labels = mapOf("crew.core" to "lead", "herdr.space" to "crew-x")),
+            CoreSession.Terminal("t5", 80, 24, labels = mapOf("crew.core" to "lead", "crew.project" to "crew-x", "herdr.space" to "crew-x")),
             CoreSession.Terminal("t6", 80, 24, labels = mapOf("herdr.space" to "s-pending")),
-            CoreSession.Terminal("t7", 80, 24, labels = mapOf("herdr.space" to "unknown-space")),
+            CoreSession.Terminal("t7", 80, 24, cwd = "/src/adopted", labels = mapOf("herdr.space" to "unknown-space", "herdr.tab" to "tb-custom")),
+            CoreSession.Terminal("t10", 80, 24),
             CoreSession.Terminal("t8", 80, 24, state = "finished"),
             CoreSession.Terminal("box/t9", 80, 24),
         )
 
         val arrangement = CoreStructure.reconcileShared(doc, meta, terminals)
-        assertEquals(listOf("s1", "s2", "s-pending", "unfiled"), arrangement.spaces.map { it.id })
-        assertEquals(listOf("web", "notes", "Pending App Space", "Unfiled"), arrangement.spaces.map { it.name })
+        assertEquals(listOf("s1", "s2", "s-pending", "unknown-space", "unfiled"), arrangement.spaces.map { it.id })
+        assertEquals(listOf("web", "notes", "Pending App Space", "adopted", "Unfiled"), arrangement.spaces.map { it.name })
         assertEquals(listOf("t1", "t4"), arrangement.spaces[0].terminals)
         assertEquals(listOf("t2", "t3", "t5"), arrangement.spaces[1].terminals)
         assertEquals(listOf("t6"), arrangement.spaces[2].terminals)
         assertEquals(listOf("t7"), arrangement.spaces[3].terminals)
+        assertEquals(listOf("t10"), arrangement.spaces[4].terminals)
         assertEquals(mapOf("s1" to "/src/web-wt"), arrangement.worktrees)
         assertEquals(mapOf("crew-x" to "s2"), arrangement.crewSpaces)
     }
@@ -369,5 +371,99 @@ class CoreStructureTest {
         assertEquals("lead", dev.herdroid.ui.terminal.paneSwitcherLabel(agent.displayName, "ridium"))
         val shell = snap.pane("t2")!!
         assertEquals("zsh", shell.displayTitle)
+    }
+
+    @Test fun readsBlockTitleHiddenPanesUnfiledMetadataPinnedAndSplitsAdoptedTabs() {
+        val doc = json(
+            """
+            {
+              "spaces": [
+                {
+                  "id": "sp1",
+                  "name": "app",
+                  "tabs": [
+                    {
+                      "id": "tb1",
+                      "root": {
+                        "type": "row",
+                        "children": [
+                          {"id": "p1", "type": "block", "title": "Auth Lead", "closable": false, "content": {"terminal": "t1"}},
+                          {"id": "p2", "type": "block", "hidden": true, "content": {"terminal": "t2"}},
+                          {"id": "p3", "type": "block", "hidden": true, "content": {"terminal": "t3"}}
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val meta = json(
+            """
+            {
+              "schema": 1,
+              "unfiled": {
+                "name": "Inbox",
+                "tabs": [
+                  {"id": "u1", "name": "Scratch", "root": {"terminal": "t4"}, "explicitlyFiled": true}
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val terminals = listOf(
+            CoreSession.Terminal(
+                "t1", 80, 24,
+                labels = mapOf("herdr.pinned" to "1", "wooloo.name" to "OldName", "herdr.seen" to "2"),
+                status = CoreSession.Status(state = "done", app = "claude-code"),
+                turn = 2,
+            ),
+            CoreSession.Terminal("t2", 80, 24, argv = listOf("zsh")),
+            CoreSession.Terminal("t3", 80, 24, status = CoreSession.Status(state = "working", app = "codex")),
+            CoreSession.Terminal("t4", 80, 24),
+            CoreSession.Terminal("t5", 80, 24, labels = mapOf("herdr.space" to "sp1", "herdr.tab" to "tb1")),
+        )
+
+        val arrangement = CoreStructure.reconcileShared(doc, meta, terminals)
+        assertFalse(CoreStructure.isClosable("t1", doc))
+        assertTrue(CoreStructure.isClosable("t2", doc))
+        assertFalse(arrangement.layoutUnreadable)
+
+        // Hidden shell t2 is omitted; hidden agent t3 is revealed; t5 adopts as split into tb1.
+        assertEquals(listOf("t1", "t3", "t5"), arrangement.spaces[0].terminals)
+        assertEquals("Inbox", arrangement.spaces[1].name)
+        assertEquals(listOf("t4"), arrangement.spaces[1].terminals)
+
+        val snap = arrangement.toSessionSnapshot("0.1.23")
+        val t1Agent = snap.agentFor("t1")!!
+        assertEquals("Auth Lead", t1Agent.name)
+        assertEquals("Auth Lead", t1Agent.displayName)
+        assertTrue(t1Agent.pinned)
+        assertEquals(AgentStatus.IDLE, t1Agent.agentStatus)
+        assertTrue(snap.layoutUnreadable.not())
+        assertTrue(CoreStructure.isReadable(doc))
+        assertFalse(CoreStructure.isReadable(json("""{"spaces":"bad"}""")))
+    }
+
+    @Test fun updatesCrewClaimFromOldestLabelledTerminal() {
+        val doc = json("""{"spaces":[{"id":"sp-owner","name":"Owner","tabs":[{"id":"tb1","root":{"type":"block","content":{"terminal":"t1"}}}]}]}""")
+        val meta = json("""{"schema":1,"crewSpaces":{"my-crew":"unfiled"}}""")
+        val terminals = listOf(
+            CoreSession.Terminal("t1", 80, 24),
+            CoreSession.Terminal(
+                "t2", 80, 24,
+                labels = mapOf("crew.core" to "1", "crew.project" to "my-crew", "herdr.space" to "sp-owner"),
+                createdMs = 100L,
+            ),
+            CoreSession.Terminal(
+                "t3", 80, 24,
+                labels = mapOf("crew.core" to "1", "crew.project" to "my-crew"),
+                createdMs = 200L,
+            ),
+        )
+        val arrangement = CoreStructure.reconcileShared(doc, meta, terminals)
+        assertEquals("sp-owner", arrangement.crewSpaces["my-crew"])
+        assertEquals(listOf("t1", "t2", "t3"), arrangement.spaces.first { it.id == "sp-owner" }.terminals)
     }
 }

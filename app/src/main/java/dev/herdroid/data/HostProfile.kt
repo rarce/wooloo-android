@@ -10,6 +10,10 @@ enum class AuthMethod { KEY, PASSWORD }
 @Serializable
 enum class Transport { SSH, CLOUDFLARE }
 
+/** Which backend to connect to on the host; null auto-detects. */
+@Serializable
+enum class SessionMode { CORE, TUI }
+
 /**
  * A saved SSH machine running a herdr server.
  *
@@ -36,6 +40,8 @@ data class HostProfile(
     val session: String = "default",
     /** Optional absolute path to the herdr binary on the remote machine. */
     val herdrPath: String? = null,
+    /** Preferred backend mode (`CORE` or `TUI`), or null to auto-detect. */
+    val sessionMode: SessionMode? = null,
     val lastConnectedAt: Long? = null,
     val notifyWhenBlocked: Boolean = true,
     val notifyWhenDone: Boolean = true,

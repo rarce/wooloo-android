@@ -237,4 +237,15 @@ class AgentQuotaTest {
         assertTrue(first, first.contains("Keychain"))
         assertTrue(second, second.contains("Keychain"))
     }
+
+    @Test
+    fun normalizesAgentProviderNamesFromCoreAndTui() {
+        assertEquals(AgentProvider.CLAUDE, AgentProvider.fromAgentKind("claude-code"))
+        assertEquals(AgentProvider.CLAUDE, AgentProvider.fromAgentKind(" /usr/local/bin/Claude_Code "))
+        assertEquals(AgentProvider.CODEX, AgentProvider.fromAgentKind("codex-cli"))
+        assertNull(AgentProvider.fromAgentKind("gemini"))
+        assertEquals("claude", AgentProvider.canonicalKind("claude-code"))
+        assertEquals("codex", AgentProvider.canonicalKind("codex"))
+        assertEquals("gemini", AgentProvider.canonicalKind("Gemini"))
+    }
 }

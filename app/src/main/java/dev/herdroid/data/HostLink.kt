@@ -19,6 +19,7 @@ data class HostLink(
     val session: String = "default",
     val label: String = "",
     val herdrPath: String? = null,
+    val sessionMode: SessionMode? = null,
     val fingerprints: List<String> = emptyList(),
 ) {
     /** [base] with this link's machine applied; sign-in settings and notifications are kept. */
@@ -30,6 +31,7 @@ data class HostLink(
         transport = transport,
         session = session,
         herdrPath = herdrPath ?: base.herdrPath,
+        sessionMode = sessionMode ?: base.sessionMode,
         hostKeyFingerprints = fingerprints.ifEmpty { base.hostKeyFingerprints },
     )
 
@@ -79,6 +81,11 @@ data class HostLink(
             } else {
                 22
             }
+            val sessionMode = when (first("backend")?.lowercase()) {
+                "core" -> SessionMode.CORE
+                "tui" -> SessionMode.TUI
+                else -> null
+            }
             return HostLink(
                 transport = transport,
                 hostname = hostname,
@@ -87,6 +94,7 @@ data class HostLink(
                 session = first("session") ?: "default",
                 label = first("label").orEmpty(),
                 herdrPath = first("herdr")?.takeIf { it.startsWith("/") },
+                sessionMode = sessionMode,
                 fingerprints = params["fp"].orEmpty().map { it.trim() }.filter { FINGERPRINT.matches(it) }.distinct(),
             )
         }

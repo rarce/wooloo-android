@@ -5,6 +5,7 @@ import dev.herdroid.data.HostProfile
 import dev.herdroid.data.KnownHost
 import dev.herdroid.data.SecretStore
 import dev.herdroid.data.SecretReadException
+import dev.herdroid.data.SessionMode
 import dev.herdroid.data.Transport
 import dev.herdroid.data.RemoteContextKey
 import dev.herdroid.data.remoteContextKey
@@ -87,8 +88,6 @@ data class SnapshotHealth(
     val refreshing: Boolean = false,
     val error: String? = null,
 )
-
-enum class SessionMode { CORE, TUI }
 
 sealed interface UserPrompt {
     data class Mode(val available: Set<SessionMode>, val answer: CompletableDeferred<SessionMode?>) : UserPrompt
@@ -175,6 +174,7 @@ class HerdrConnection(
         private set
 
     private var refreshJob: Job? = null
+    @Volatile private var forceModePrompt = false
     private val lifecycle = RestartableJob(scope, interrupt = {
         _prompt.value?.let { cancelPrompt(it) }
         closeTransport()
@@ -198,6 +198,12 @@ class HerdrConnection(
 
     /** Retry immediately, after the previous connection loop has released its resources. */
     fun retryNow() { lifecycle.restart() }
+
+    /** Reconnect and prompt the user to pick between Herdr TUI and herdr-core. */
+    fun switchSessionMode() {
+        forceModePrompt = true
+        lifecycle.restart()
+    }
 
     fun updateProfile(updated: HostProfile) {
         profile = updated
@@ -232,6 +238,55 @@ class HerdrConnection(
         return result
     }
 
+    private suspend fun <T> coreAction(block: suspend CoreSession.() -> T): Result<T> {
+        val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
+        val result = runCatching { coreSession.block() }
+        if (result.exceptionOrNull() is CancellationException) throw result.exceptionOrNull()!!
+        requestRefresh()
+        return result
+    }
+
+    suspend fun createWorkspace(label: String, cwd: String?): Result<Unit> {
+        val expanded = cwd?.let(::expandPath)
+        return if (api != null) action { createWorkspace(label, expanded); Unit }
+        else coreAction { createSpace(label, expanded); Unit }
+    }
+
+    suspend fun createTab(workspaceId: String, label: String): Result<Unit> =
+        if (api != null) action { createTab(workspaceId, label); Unit }
+        else coreAction { createTab(workspaceId, label); Unit }
+
+    suspend fun renameWorkspace(workspaceId: String, label: String): Result<Unit> =
+        if (api != null) action { renameWorkspace(workspaceId, label); Unit }
+        else coreAction { renameSpace(workspaceId, label) }
+
+    suspend fun closeWorkspace(workspaceId: String): Result<Unit> =
+        if (api != null) action { closeWorkspace(workspaceId); Unit }
+        else coreAction { closeSpace(workspaceId) }
+
+    suspend fun renameTab(tabId: String, label: String): Result<Unit> =
+        if (api != null) action { renameTab(tabId, label); Unit }
+        else coreAction { renameTab(tabId, label) }
+
+    suspend fun closeTab(tabId: String): Result<Unit> =
+        if (api != null) action { closeTab(tabId); Unit }
+        else coreAction { closeTab(tabId) }
+
+    suspend fun renamePane(paneId: String, label: String): Result<Unit> =
+        if (api != null) action { renamePane(paneId, label); Unit }
+        else coreAction { renamePane(paneId, label) }
+
+    suspend fun closePane(paneId: String): Result<Unit> =
+        if (api != null) action { closePane(paneId); Unit }
+        else coreAction { closePane(paneId) }
+
+    suspend fun splitPane(paneId: String, direction: String): Result<String?> =
+        if (api != null) action { splitPane(paneId, direction)?.paneId }
+        else coreAction { splitPane(paneId, direction) }
+
+    suspend fun zoomPane(paneId: String): Result<Unit> =
+        action { zoomPane(paneId); Unit }
+
     suspend fun readPane(paneId: String, lines: Int = 400): Result<String> {
         if (api != null) return action { readPane(paneId, lines = lines) }
         val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
@@ -256,6 +311,14 @@ class HerdrConnection(
         result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         requestRefresh()
         return result
+    }
+
+    suspend fun markPaneSeen(paneId: String) {
+        val coreSession = _core.value ?: return
+        val updated = runCatching { coreSession.markSeen(paneId) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(false)
+        if (updated) requestRefresh()
     }
 
     suspend fun openTerminal(
@@ -301,7 +364,32 @@ class HerdrConnection(
         Result.failure(e)
     }
 
-    private suspend fun chooseMode(tui: HerdrApi, core: CoreSession, previous: SessionMode?): SessionMode? {
+    private suspend fun chooseMode(
+        tui: HerdrApi,
+        core: CoreSession,
+        preferred: SessionMode?,
+        previous: SessionMode?,
+        forcePrompt: Boolean,
+    ): SessionMode? {
+        if (!forcePrompt && preferred != null) {
+            _status.value = ConnectionStatus.Connecting(
+                if (preferred == SessionMode.CORE) "Checking herdr-core…" else "Checking Herdr TUI…",
+            )
+            when (preferred) {
+                SessionMode.CORE -> {
+                    val result = probe { core.terminals() }
+                    if (result.isSuccess) return SessionMode.CORE
+                    throw HerdrNotFoundException(
+                        "No herdr-core session available: ${result.exceptionOrNull()?.message}.",
+                    )
+                }
+                SessionMode.TUI -> {
+                    val result = probe { tui.snapshot() }
+                    if (result.isSuccess) return SessionMode.TUI
+                    throw checkNotNull(result.exceptionOrNull())
+                }
+            }
+        }
         _status.value = ConnectionStatus.Connecting("Checking Herdr TUI and herdr-core…")
         val (tuiResult, coreResult) = coroutineScope {
             val tuiCheck = async { probe { tui.snapshot() } }
@@ -319,7 +407,11 @@ class HerdrConnection(
                 "No session available. Herdr TUI: ${tuiFailure.message} Core: ${coreResult.exceptionOrNull()?.message}.",
             )
         }
-        return previous?.takeIf { it in available } ?: ask<SessionMode> {
+        if (!forcePrompt) {
+            previous?.takeIf { it in available }?.let { return it }
+            available.singleOrNull()?.let { return it }
+        }
+        return ask<SessionMode> {
             UserPrompt.Mode(available, CompletableDeferred())
         }
     }
@@ -351,8 +443,10 @@ class HerdrConnection(
                 val session = if (cycleProfile.demo) openDemo(cycleProfile) else openSsh(cycleProfile)
                 val api = HerdrApi(session, cycleProfile.session, cycleProfile.herdrPath)
                 val coreSession = CoreSession(session, cycleProfile.session)
+                val forcePrompt = forceModePrompt
+                forceModePrompt = false
                 val mode = if (cycleProfile.demo) SessionMode.TUI else {
-                    chooseMode(api, coreSession, chosen) ?: run {
+                    chooseMode(api, coreSession, cycleProfile.sessionMode, chosen, forcePrompt) ?: run {
                         _status.value = ConnectionStatus.Failed(FailureKind.OTHER, "Session selection cancelled.")
                         return
                     }
@@ -366,7 +460,7 @@ class HerdrConnection(
                     remoteHome = probe { readRemoteHome(session) }.getOrNull()
                     coreVersion = probe { coreSession.version() }.getOrNull().orEmpty()
                     snapshotRefreshLock.withLock {
-                        applyCoreSnapshot(coreSession, coreSession.arrangement().toSessionSnapshot(coreVersion))
+                        applyCoreSnapshot(coreSession, coreSession.arrangement(remoteHome = remoteHome).toSessionSnapshot(coreVersion))
                     }
                     quotas.resume()
                 } else {
@@ -593,21 +687,24 @@ class HerdrConnection(
                 requestRefresh()
             }
         }
+        val disconnect = launch {
+            if (session is SshSession) session.awaitDisconnect()
+            else while (session.isConnected && isActive) delay(2_000)
+        }
         val events = launch {
-            while (isActive && session.isConnected) {
-                runCatching {
-                    core.changes().collect { requestRefresh() }
-                }
-                requestRefresh()
-                delay(1_000)
+            try {
+                core.changes().collect { requestRefresh() }
+            } finally {
+                // Core event stream ending (even while SSH stays up) means Core went away: reconnect.
+                disconnect.cancel()
             }
         }
         try {
-            if (session is SshSession) session.awaitDisconnect()
-            else while (session.isConnected && isActive) delay(2_000)
+            disconnect.join()
         } finally {
             poller.cancel()
             events.cancel()
+            disconnect.cancel()
         }
     }
 
@@ -633,7 +730,7 @@ class HerdrConnection(
                 currentCoroutineContext().ensureActive()
                 applySnapshot(tuiSource, next)
             } else if (coreSource != null) {
-                val next = coreSource.arrangement().toSessionSnapshot(coreVersion)
+                val next = coreSource.arrangement(remoteHome = remoteHome).toSessionSnapshot(coreVersion)
                 currentCoroutineContext().ensureActive()
                 applyCoreSnapshot(coreSource, next)
             }
@@ -802,15 +899,17 @@ class HerdrConnection(
 
     private fun closeTransport() {
         quotas.invalidate()
-        val old = synchronized(remoteStateLock) {
+        val (old, oldCore) = synchronized(remoteStateLock) {
+            val prevCore = _core.value
             _core.value = null
             coreVersion = ""
             api = null
             _snapshotHealth.value = SnapshotHealth(stale = true)
             val old = transport
             transport = null
-            old
+            old to prevCore
         }
+        oldCore?.close()
         old?.ssh?.close()
     }
 

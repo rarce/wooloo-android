@@ -34,7 +34,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import dev.herdroid.connection.HerdrConnection
-import dev.herdroid.connection.SessionMode
+import dev.herdroid.data.SessionMode
 import dev.herdroid.connection.PasswordAnswer
 import dev.herdroid.connection.UserPrompt
 import dev.herdroid.ui.theme.Mono

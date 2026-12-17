@@ -1,5 +1,6 @@
 package dev.herdroid.ui.session
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,6 +96,7 @@ fun SessionScreen(
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
     val ui = rememberSessionUi(connection)
+    val layoutLocked = core != null && snapshot?.layoutUnreadable == true
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
@@ -120,7 +122,7 @@ fun SessionScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
                 },
                 actions = {
-                    if (core == null) IconButton(onClick = { ui.dialog = SessionDialog.NewSpace }, enabled = status == ConnectionStatus.Connected) {
+                    if (!layoutLocked) IconButton(onClick = { ui.dialog = SessionDialog.NewSpace }, enabled = status == ConnectionStatus.Connected) {
                         Icon(Icons.Outlined.DashboardCustomize, "New space")
                     }
                     Box {
@@ -128,7 +130,7 @@ fun SessionScreen(
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             if (!connection.profile.demo && status == ConnectionStatus.Connected) DropdownMenuItem(
                                 text = { Text("Change session mode") },
-                                onClick = { menu = false; connection.retryNow() },
+                                onClick = { menu = false; connection.switchSessionMode() },
                             )
                             if (!connection.profile.demo) DropdownMenuItem(
                                 text = { Text("Edit machine") },
@@ -157,7 +159,7 @@ fun SessionScreen(
                     val snap = snapshot
                     when {
                         snap == null -> LoadingOrEmpty(status)
-                        snap.workspaces.isEmpty() -> if (activeCore != null) {
+                        snap.workspaces.isEmpty() -> if (activeCore != null && layoutLocked) {
                             EmptyState(
                                 icon = Icons.Outlined.Workspaces,
                                 title = "No spaces yet",
@@ -200,7 +202,7 @@ fun SessionScreen(
                             snapshot = snap,
                             stale = status !is ConnectionStatus.Connected || snapshotHealth.stale,
                             onOpenSpace = onOpenSpace,
-                            onSpaceAction = if (activeCore == null) { { ui.dialog = it } } else null,
+                            onSpaceAction = if (!layoutLocked) { { ui.dialog = it } } else null,
                             details = {
                                 Column {
                                     HostStatsCard(connection)
@@ -212,6 +214,7 @@ fun SessionScreen(
                     }
                 }
             }
+            if (layoutLocked) LayoutLockedBanner()
             ConnectionBanner(status, onRetry = { connection.retryNow() }, onEditHost = onEditHost)
             if (status == ConnectionStatus.Connected) {
                 SnapshotBanner(snapshotHealth, onRetry = { connection.requestRefresh() })
@@ -221,6 +224,26 @@ fun SessionScreen(
 
     ConnectionPrompts(connection, prompt)
     SessionOverlays(ui, connection, onOpenPane = {})
+}
+
+@Composable
+internal fun LayoutLockedBanner() {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().background(colors.tertiaryContainer)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Text(
+            "Space layout locked",
+            color = colors.onTertiaryContainer,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Text(
+            "This machine's Space layout can't be read, so structural changes are turned off.",
+            color = colors.onTertiaryContainer,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
 }
 
 /** Pull to re-read the snapshot from herdr. */

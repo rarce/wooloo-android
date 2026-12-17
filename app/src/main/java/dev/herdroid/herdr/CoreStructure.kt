@@ -2,8 +2,10 @@ package dev.herdroid.herdr
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlin.math.roundToInt
@@ -24,6 +26,27 @@ sealed interface CoreNode {
         is Terminal -> listOf(address)
         is Split -> first.terminals() + second.terminals()
     }
+
+    fun filtered(keep: (String) -> Boolean): CoreNode? = when (this) {
+        is Terminal -> if (keep(address)) this else null
+        is Split -> {
+            val a = first.filtered(keep)
+            val b = second.filtered(keep)
+            when {
+                a != null && b != null -> copy(first = a, second = b)
+                a != null -> a
+                else -> b
+            }
+        }
+    }
+
+    fun splitting(target: String, with: String, direction: SplitDirection): CoreNode = when (this) {
+        is Terminal -> if (address == target) Split(direction, 0.5, this, Terminal(with)) else this
+        is Split -> copy(
+            first = first.splitting(target, with, direction),
+            second = second.splitting(target, with, direction),
+        )
+    }
 }
 
 data class CoreTab(
@@ -31,7 +54,11 @@ data class CoreTab(
     val name: String?,
     val terminals: List<String>,
     val root: CoreNode? = null,
-)
+    val explicitlyFiled: Boolean = false,
+) {
+    val isUntouchedLoose: Boolean
+        get() = root is CoreNode.Terminal && !explicitlyFiled && name == null && id == "tab-${root.address}"
+}
 
 data class CoreSpace(
     val id: String,
@@ -51,6 +78,15 @@ data class CoreArrangement(
     val terminals: List<CoreSession.Terminal>,
     val worktrees: Map<String, String> = emptyMap(),
     val crewSpaces: Map<String, String> = emptyMap(),
+    val appDoc: JsonElement? = null,
+    val appVersion: Int = 0,
+    val metadataDoc: JsonElement? = null,
+    val metadataVersion: Int = 0,
+    val visibleAppSpaces: List<CoreSpace> = emptyList(),
+    val baseDoc: JsonElement? = null,
+    val adopted: List<String> = emptyList(),
+    val paneTitles: Map<String, String> = emptyMap(),
+    val layoutUnreadable: Boolean = false,
 )
 
 /** Lays out a pane tree in a grid of cells with a one-cell border between sides. */
@@ -77,7 +113,7 @@ object CoreLayout {
 }
 
 /**
- * Defensive read-only parser and reconciler for the official `herdr-app` layout document and
+ * Defensive parser and reconciler for the official `herdr-app` layout document and
  * companion `wooloo-shared` metadata stored in `herdr-core`.
  */
 object CoreStructure {
@@ -85,6 +121,7 @@ object CoreStructure {
     const val WOOLOO_SHARED_DOC = "wooloo-shared"
     const val SHARED_SCHEMA = 1
     const val HERDR_SPACE_LABEL = "herdr.space"
+    const val HERDR_TAB_LABEL = "herdr.tab"
     const val WOOLOO_SPACE_LABEL = "wooloo.space"
     const val CREW_CORE_LABEL = "crew.core"
     const val UNFILED_ID = "unfiled"
@@ -117,15 +154,20 @@ object CoreStructure {
         val tabs: MutableList<CoreTab>,
     )
 
-    internal fun lastPathComponent(path: String): String {
-        val trimmed = path.trimEnd('/')
-        return if (trimmed.isEmpty()) "/" else trimmed.substringAfterLast('/')
+    internal fun lastPathComponent(path: String): String =
+        CoreNaming.folderName(path, home = null)
+
+    fun isReadable(document: JsonElement?): Boolean {
+        if (document == null || document is JsonNull) return true
+        val obj = obj(document) ?: return false
+        val spaces = obj["spaces"] ?: return true
+        return spaces is JsonNull || spaces is JsonArray
     }
 
     fun spaceMetadata(spaceObj: JsonObject): SpaceMeta {
         val folder = string(spaceObj["folder"])?.takeIf { it.startsWith("/") && it.length <= MAX_PATH_LENGTH }
         val explicitName = string(spaceObj["name"])?.takeIf { it.isNotEmpty() && it.length <= MAX_NAME_LENGTH }
-        val fallback = folder?.let(::lastPathComponent) ?: "Herdr"
+        val fallback = folder?.let { CoreNaming.folderName(it, home = null) } ?: "Herdr"
         return SpaceMeta(
             name = explicitName ?: fallback,
             folder = folder,
@@ -133,7 +175,56 @@ object CoreStructure {
         )
     }
 
-    fun parseHerdrAppSpaces(document: JsonElement?, live: Set<String>): List<CoreSpace> {
+    fun hasSpace(id: String, document: JsonElement?): Boolean {
+        val spaces = arr(obj(document)?.get("spaces")) ?: return false
+        return spaces.any { string(obj(it)?.get("id")) == id }
+    }
+
+    fun addresses(document: JsonElement?): Set<String> =
+        collectAddresses(spaceEntries(document).flatMap { tabEntries(it) })
+
+    fun addressesOfTab(tabId: String, document: JsonElement?): Set<String> =
+        collectAddresses(spaceEntries(document).flatMap { tabEntries(it) }.filter { string(it["id"]) == tabId })
+
+    fun addressesOfSpace(spaceId: String, document: JsonElement?): Set<String> =
+        collectAddresses(spaceEntries(document).filter { string(it["id"]) == spaceId }.flatMap { tabEntries(it) })
+
+    /** Non-floating pane titles (`block["title"]`), set by `herdr-app` or `wooloo` `pane.rename`. */
+    fun paneTitles(document: JsonElement?): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        fun visit(element: JsonElement?) {
+            val node = obj(element) ?: return
+            val addr = blockTerminal(node)
+            val title = string(node["title"])
+            if (addr != null && !title.isNullOrEmpty() && title.length <= MAX_NAME_LENGTH) {
+                result[addr] = title
+            }
+            arr(node["children"])?.forEach(::visit)
+        }
+        for (space in spaceEntries(document)) {
+            for (tab in tabEntries(space)) {
+                visit(tab["root"])
+            }
+        }
+        return result
+    }
+
+    /** Whether the app allows closing `terminal`'s pane (`closable != false`). */
+    fun isClosable(terminal: String, document: JsonElement?): Boolean {
+        fun refuses(element: JsonElement?): Boolean {
+            val node = obj(element) ?: return false
+            if (nodeTerminal(node) == terminal && boolValue(node["closable"]) == false) return true
+            return arr(node["children"])?.any(::refuses) == true ||
+                arr(node["floating"])?.any(::refuses) == true
+        }
+        return spaceEntries(document).flatMap { tabEntries(it) }.none { refuses(it["root"]) }
+    }
+
+    fun parseHerdrAppSpaces(
+        document: JsonElement?,
+        live: Set<String>,
+        reveal: Set<String> = emptySet(),
+    ): List<CoreSpace> {
         val rootObj = obj(document) ?: return emptyList()
         val entries = arr(rootObj["spaces"]) ?: return emptyList()
         val used = HashSet<String>()
@@ -151,7 +242,7 @@ object CoreStructure {
                 val tabObj = obj(tabEntry) ?: continue
                 val tabId = string(tabObj["id"])?.takeIf { it.isNotEmpty() && it.length <= MAX_ID_LENGTH } ?: continue
                 if (!tabIds.add(tabId)) continue
-                val root = parseNode(tabObj["root"], live, used, 0) ?: continue
+                val root = parseNode(tabObj["root"], live, reveal, used, 0) ?: continue
                 val tabTerminals = root.terminals()
                 if (tabTerminals.isEmpty()) continue
                 val tabName = string(tabObj["name"])?.takeIf { it.isNotEmpty() && it.length <= MAX_NAME_LENGTH }
@@ -173,11 +264,13 @@ object CoreStructure {
     private fun parseNode(
         node: JsonElement?,
         live: Set<String>,
+        reveal: Set<String>,
         used: MutableSet<String>,
         depth: Int,
     ): CoreNode? {
         if (depth >= MAX_DEPTH || used.size >= MAX_TERMINALS) return null
         val nodeObj = obj(node) ?: return null
+        if (isHidden(nodeObj, reveal)) return null
         val parts = ArrayList<CoreNode>()
         if (string(nodeObj["type"]) == "block") {
             val terminal = string(obj(nodeObj["content"])?.get("terminal"))
@@ -190,7 +283,7 @@ object CoreStructure {
                 val weighted = ArrayList<Pair<CoreNode, Double>>()
                 for (child in children.take(MAX_CHILDREN)) {
                     val childObj = obj(child) ?: continue
-                    val tree = parseNode(childObj, live, used, depth + 1) ?: continue
+                    val tree = parseNode(childObj, live, reveal, used, depth + 1) ?: continue
                     val weight = doubleValue(obj(childObj["size"])?.get("weight"))
                         ?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
                     weighted += tree to weight
@@ -200,7 +293,9 @@ object CoreStructure {
             }
         }
         arr(nodeObj["floating"])?.take(MAX_CHILDREN)?.forEach { floatEntry ->
-            val terminal = string(obj(obj(floatEntry)?.get("content"))?.get("terminal"))
+            val floatObj = obj(floatEntry) ?: return@forEach
+            if (isHidden(floatObj, reveal)) return@forEach
+            val terminal = string(obj(floatObj["content"])?.get("terminal"))
             if (terminal != null && terminal in live && used.add(terminal)) {
                 parts += CoreNode.Terminal(terminal)
             }
@@ -210,6 +305,11 @@ object CoreStructure {
             root = CoreNode.Split(SplitDirection.RIGHT, 0.5, root, parts[i])
         }
         return root
+    }
+
+    private fun isHidden(nodeObj: JsonObject, reveal: Set<String>): Boolean {
+        if (boolValue(nodeObj["hidden"]) != true) return false
+        return reveal.isEmpty() || collectNodeTerminals(nodeObj).none { it in reveal }
     }
 
     private fun combine(
@@ -259,43 +359,330 @@ object CoreStructure {
         return SharedMetadata(worktrees = worktrees, crewSpaces = crewSpaces)
     }
 
+    /** Decodes `wooloo-shared["unfiled"]`, where wooloo stores Unfiled tabs and name in shared mode. */
+    fun decodeUnfiled(metadata: JsonElement?): Pair<String?, List<CoreTab>> {
+        val rootObj = obj(metadata) ?: return null to emptyList()
+        if (intValue(rootObj["schema"]) != SHARED_SCHEMA) return null to emptyList()
+        val unfiled = obj(rootObj["unfiled"]) ?: return null to emptyList()
+        val name = string(unfiled["name"])?.takeIf { it.isNotEmpty() && it.length <= MAX_NAME_LENGTH }
+        val tabs = arr(unfiled["tabs"])?.take(MAX_TABS)?.mapNotNull { entry ->
+            val tabObj = obj(entry) ?: return@mapNotNull null
+            val id = string(tabObj["id"])?.takeIf { it.isNotEmpty() && it.length <= MAX_ID_LENGTH } ?: return@mapNotNull null
+            val node = decodeWoolooNode(tabObj["root"], 0) ?: return@mapNotNull null
+            val tabName = string(tabObj["name"])?.takeIf { it.isNotEmpty() && it.length <= MAX_NAME_LENGTH }
+            val explicit = boolValue(tabObj["explicitlyFiled"]) == true
+            CoreTab(id = id, name = tabName, terminals = node.terminals(), root = node, explicitlyFiled = explicit)
+        }.orEmpty()
+        return name to tabs
+    }
+
+    private fun decodeWoolooNode(element: JsonElement?, depth: Int): CoreNode? {
+        if (depth >= MAX_DEPTH) return null
+        val node = obj(element) ?: return null
+        string(node["terminal"])?.takeIf { it.isNotEmpty() && it.length <= 64 }?.let {
+            return CoreNode.Terminal(it)
+        }
+        val dir = when (string(node["split"])) {
+            "right" -> SplitDirection.RIGHT
+            "down" -> SplitDirection.DOWN
+            else -> return null
+        }
+        val first = decodeWoolooNode(node["first"], depth + 1) ?: return null
+        val second = decodeWoolooNode(node["second"], depth + 1) ?: return null
+        val ratio = (doubleValue(node["ratio"]) ?: 0.5).coerceIn(0.05, 0.95)
+        return CoreNode.Split(dir, ratio, first, second)
+    }
+
+    /**
+     * Adopts live local terminals labelled with `herdr.space` (and optional `herdr.tab`) into a
+     * `herdr-app`-shaped JSON document following `herdr-app`'s `adopt_layout` rules.
+     */
+    fun adoptLabelledTerminals(
+        document: JsonElement?,
+        terminals: List<CoreSession.Terminal>,
+        excluding: Set<String> = emptySet(),
+    ): Pair<JsonElement?, List<String>> {
+        if (!isReadable(document)) return document to emptyList()
+        fun label(key: String, t: CoreSession.Terminal): String? =
+            t.labels[key]?.takeIf { it.isNotEmpty() && it.length <= MAX_ID_LENGTH }
+
+        val held = addresses(document).toMutableSet()
+        val loose = terminals.filter {
+            it.state == "live" && !it.address.contains("/") && it.address !in excluding
+        }.sortedBy { it.address }
+
+        val rootObj = obj(document)?.toMutableMap() ?: LinkedHashMap()
+        val spaces = arr(rootObj["spaces"])?.toMutableList() ?: ArrayList()
+        val adopted = ArrayList<String>()
+
+        for (terminal in loose) {
+            val spaceId = label(HERDR_SPACE_LABEL, terminal)?.takeIf { it != UNFILED_ID } ?: continue
+            if (!held.add(terminal.address)) continue
+            val taken = allIds(spaces)
+            fun adoptionId(prefix: String): String {
+                val base = "adopt:$prefix:${terminal.address}"
+                var id = base
+                var suffix = 1
+                while (id in taken) {
+                    id = "$base:$suffix"
+                    suffix += 1
+                }
+                return id
+            }
+
+            val block = JsonObject(
+                mapOf(
+                    "id" to JsonPrimitive(adoptionId("p")),
+                    "type" to JsonPrimitive("block"),
+                    "content" to JsonObject(mapOf("terminal" to JsonPrimitive(terminal.address))),
+                ),
+            )
+            var tabId = label(HERDR_TAB_LABEL, terminal) ?: adoptionId("tb")
+            fun newTab(): JsonObject = JsonObject(
+                mapOf(
+                    "id" to JsonPrimitive(tabId),
+                    "name" to JsonPrimitive(""),
+                    "root" to JsonObject(
+                        mapOf(
+                            "id" to JsonPrimitive(tabId),
+                            "type" to JsonPrimitive("row"),
+                            "children" to JsonArray(listOf(block)),
+                        ),
+                    ),
+                ),
+            )
+
+            val targetSpaceIndex = spaces.indexOfFirst { string(obj(it)?.get("id")) == spaceId }
+            var labelledPos: Pair<Int, Int>? = null
+            for (sIdx in spaces.indices) {
+                val tabs = arr(obj(spaces[sIdx])?.get("tabs")) ?: continue
+                val tIdx = tabs.indexOfFirst { string(obj(it)?.get("id")) == tabId }
+                if (tIdx >= 0) {
+                    labelledPos = sIdx to tIdx
+                    break
+                }
+            }
+
+            val splitApplied = if (targetSpaceIndex >= 0 && labelledPos != null) {
+                val spaceMap = obj(spaces[labelledPos.first])?.toMutableMap()
+                val tabsList = arr(spaceMap?.get("tabs"))?.toMutableList()
+                val tabMap = tabsList?.getOrNull(labelledPos.second)?.let(::obj)?.toMutableMap()
+                val root = tabMap?.get("root")?.let(::obj)
+                val split = if (root != null) {
+                    splittingLastPane(root, block, containerId = adoptionId("s"), depth = 0)
+                } else {
+                    null
+                }
+                if (spaceMap != null && tabsList != null && tabMap != null && split != null) {
+                    tabMap["root"] = split
+                    tabsList[labelledPos.second] = JsonObject(tabMap)
+                    spaceMap["tabs"] = JsonArray(tabsList)
+                    spaces[labelledPos.first] = JsonObject(spaceMap)
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+
+            if (!splitApplied) {
+                if (labelledPos != null) tabId = adoptionId("tb")
+                if (targetSpaceIndex >= 0) {
+                    val spaceMap = obj(spaces[targetSpaceIndex])?.toMutableMap() ?: LinkedHashMap()
+                    val prevTabs = arr(spaceMap["tabs"]).orEmpty()
+                    spaceMap["tabs"] = JsonArray(prevTabs + newTab())
+                    spaces[targetSpaceIndex] = JsonObject(spaceMap)
+                } else {
+                    val folder = terminal.currentDirectory.orEmpty()
+                    spaces.add(
+                        JsonObject(
+                            mapOf(
+                                "id" to JsonPrimitive(spaceId),
+                                "name" to JsonPrimitive(""),
+                                "folder" to JsonPrimitive(if (folder.startsWith("/")) folder else ""),
+                                "tabs" to JsonArray(listOf(newTab())),
+                            ),
+                        ),
+                    )
+                }
+            }
+            adopted += terminal.address
+        }
+
+        if (adopted.isEmpty()) return document to emptyList()
+        rootObj["spaces"] = JsonArray(spaces)
+        return JsonObject(rootObj) to adopted
+    }
+
+    private fun isPaneNode(node: JsonObject): Boolean {
+        val content = obj(node["content"]) ?: return false
+        return string(node["type"]) == "block" && (content["terminal"] != null || content["mod"] != null)
+    }
+
+    private fun splittingLastPane(
+        node: JsonObject,
+        block: JsonObject,
+        containerId: String,
+        depth: Int,
+    ): JsonObject? {
+        if (depth >= MAX_DEPTH) return null
+        if (isPaneNode(node)) {
+            val old = node.toMutableMap().apply { remove("size") }
+            val row = LinkedHashMap<String, JsonElement>()
+            row["id"] = JsonPrimitive(containerId)
+            row["type"] = JsonPrimitive("row")
+            row["children"] = JsonArray(listOf(JsonObject(old), block))
+            node["size"]?.let { row["size"] = it }
+            return JsonObject(row)
+        }
+        val children = arr(node["children"])?.toMutableList() ?: return null
+        for (index in children.indices.reversed()) {
+            val child = obj(children[index]) ?: continue
+            if (isPaneNode(child) && string(node["type"]) == "row") {
+                val childMap = child.toMutableMap()
+                val sizeObj = obj(child["size"])
+                val fixed = sizeObj?.get("px") != null
+                val half = (doubleValue(sizeObj?.get("weight")) ?: 1.0) / 2.0
+                if (!fixed) {
+                    childMap["size"] = JsonObject(mapOf("weight" to JsonPrimitive(half)))
+                }
+                val addedMap = block.toMutableMap()
+                addedMap["size"] = JsonObject(mapOf("weight" to JsonPrimitive(half)))
+                children[index] = JsonObject(childMap)
+                children.add(index + 1, JsonObject(addedMap))
+            } else {
+                val split = splittingLastPane(child, block, containerId, depth + 1) ?: continue
+                children[index] = split
+            }
+            val updated = node.toMutableMap()
+            updated["children"] = JsonArray(children)
+            return JsonObject(updated)
+        }
+        return null
+    }
+
+    private fun allIds(spaces: List<JsonElement>): Set<String> {
+        val result = HashSet<String>()
+        fun walk(node: JsonObject) {
+            string(node["id"])?.let(result::add)
+            arr(node["children"])?.forEach { obj(it)?.let(::walk) }
+            arr(node["floating"])?.forEach { obj(it)?.let(::walk) }
+        }
+        for (space in spaces) {
+            val spaceObj = obj(space) ?: continue
+            string(spaceObj["id"])?.let(result::add)
+            for (tab in tabEntries(spaceObj)) {
+                string(tab["id"])?.let(result::add)
+                obj(tab["root"])?.let(::walk)
+            }
+        }
+        return result
+    }
+
     fun reconcileShared(
         appDoc: JsonElement?,
         metadataDoc: JsonElement?,
         terminals: List<CoreSession.Terminal>,
+        appVersion: Int = 0,
+        metadataVersion: Int = 0,
+        remoteHome: String? = null,
+        checkoutTop: (String) -> String? = { null },
+        excluding: Set<String> = emptySet(),
     ): CoreArrangement {
+        val unreadable = !isReadable(appDoc)
         val live = terminals.filter { it.state == "live" && !it.address.contains("/") }
         val alive = live.mapTo(HashSet()) { it.address }
         val byAddress = live.associateBy { it.address }
 
-        val spaces = parseHerdrAppSpaces(appDoc, alive).mapTo(ArrayList()) { space ->
+        val held = addresses(appDoc).toMutableSet()
+        val (unfiledName, rawOwnTabs) = if (hasSpace(UNFILED_ID, appDoc)) {
+            null to emptyList()
+        } else {
+            decodeUnfiled(metadataDoc)
+        }
+        val ownTabs = rawOwnTabs.mapNotNull { tab ->
+            val filtered = tab.root?.filtered { it in alive && it !in held } ?: return@mapNotNull null
+            tab.copy(root = filtered, terminals = filtered.terminals())
+        }
+        ownTabs.forEach { held.addAll(it.terminals) }
+
+        val claims = decodeSharedMetadata(metadataDoc, validSpaceIds = null).crewSpaces.toMutableMap()
+        for (crew in claims.keys.toList()) {
+            val oldest = live.filter {
+                CREW_CORE_LABEL in it.labels && it.crewId == crew && !it.labels[HERDR_SPACE_LABEL].isNullOrEmpty()
+            }.minByOrNull { it.createdMs ?: Long.MAX_VALUE }
+            val space = oldest?.labels?.get(HERDR_SPACE_LABEL)
+            if (space != null && space != crew && hasSpace(space, appDoc)) {
+                claims[crew] = space
+            }
+        }
+
+        val incomingCrew = HashMap<String, String>()
+        for (terminal in live) {
+            if (terminal.address in held) continue
+            if (CREW_CORE_LABEL in terminal.labels) {
+                val crew = terminal.crewId ?: continue
+                val owner = claims[crew] ?: continue
+                incomingCrew[terminal.address] = owner
+            }
+        }
+
+        val (baseDoc, adopted) = adoptLabelledTerminals(
+            document = appDoc,
+            terminals = terminals,
+            excluding = excluding + held + incomingCrew.keys,
+        )
+        held.addAll(adopted)
+
+        val agentAddresses = live.filter { it.status != null }.mapTo(HashSet()) { it.address }
+        val visibleAppSpaces = parseHerdrAppSpaces(baseDoc, alive, reveal = agentAddresses)
+        val spaces = visibleAppSpaces.mapTo(ArrayList()) { space ->
             MutableSpace(space.id, space.name, space.folder, space.automaticName, space.tabs.toMutableList())
         }
-        val rawCrewSpaces = decodeSharedMetadata(metadataDoc, validSpaceIds = null).crewSpaces
 
         val rawAppSpacesById = LinkedHashMap<String, JsonObject>()
-        arr(obj(appDoc)?.get("spaces"))?.take(MAX_SPACES)?.forEach { entry ->
+        arr(obj(baseDoc)?.get("spaces"))?.take(MAX_SPACES)?.forEach { entry ->
             val spaceObj = obj(entry) ?: return@forEach
             val id = string(spaceObj["id"])?.takeIf { it.isNotEmpty() && it.length <= MAX_ID_LENGTH } ?: return@forEach
             rawAppSpacesById.putIfAbsent(id, spaceObj)
         }
 
-        val filedInApp = spaces.flatMapTo(HashSet()) { s -> s.tabs.flatMap { it.terminals } }
-        val incomingCrew = HashMap<String, String>()
-        for (terminal in live) {
-            if (terminal.address in filedInApp) continue
-            if (CREW_CORE_LABEL in terminal.labels) {
-                val crew = terminal.labels[HERDR_SPACE_LABEL] ?: continue
-                val owner = rawCrewSpaces[crew] ?: continue
-                incomingCrew[terminal.address] = owner
-            }
+        for (owner in incomingCrew.values.toSet()) {
+            if (owner == UNFILED_ID || spaces.any { it.id == owner }) continue
+            val spaceObj = rawAppSpacesById[owner] ?: continue
+            val meta = spaceMetadata(spaceObj)
+            spaces += MutableSpace(
+                id = owner,
+                name = meta.name,
+                folder = meta.folder,
+                automaticName = meta.automaticName,
+                tabs = mutableListOf(),
+            )
+        }
+
+        fun ensureUnfiled(): MutableSpace {
+            spaces.firstOrNull { it.id == UNFILED_ID }?.let { return it }
+            return MutableSpace(
+                id = UNFILED_ID,
+                name = unfiledName ?: "Unfiled",
+                folder = null,
+                automaticName = false,
+                tabs = mutableListOf(),
+            ).also { spaces += it }
+        }
+
+        if (ownTabs.isNotEmpty()) {
+            ensureUnfiled().tabs += ownTabs
+        }
+        if (claims.values.contains(UNFILED_ID)) {
+            ensureUnfiled()
         }
 
         for (terminal in live) {
-            if (terminal.address in filedInApp) continue
+            if (terminal.address in held || terminal.address in excluding) continue
             val wanted = incomingCrew[terminal.address]
-                ?: terminal.labels[HERDR_SPACE_LABEL]
-                ?: terminal.labels[WOOLOO_SPACE_LABEL]
+                ?: terminal.labels[WOOLOO_SPACE_LABEL]?.takeIf { it.isNotEmpty() }
             val tab = CoreTab(
                 id = "tab-${terminal.address}",
                 name = null,
@@ -315,30 +702,19 @@ object CoreStructure {
                         tabs = mutableListOf(tab),
                     )
                 }
-                else -> {
-                    val unfiled = spaces.firstOrNull { it.id == UNFILED_ID }
-                    if (unfiled != null) {
-                        unfiled.tabs += tab
-                    } else {
-                        spaces += MutableSpace(
-                            id = UNFILED_ID,
-                            name = "Unfiled",
-                            folder = null,
-                            automaticName = false,
-                            tabs = mutableListOf(tab),
-                        )
-                    }
-                }
+                else -> ensureUnfiled().tabs += tab
             }
         }
 
         val survivingIds = spaces.mapTo(HashSet()) { it.id }
         val metadata = decodeSharedMetadata(metadataDoc, validSpaceIds = survivingIds)
+        val resolvedCrewSpaces = claims.filterValues { it in survivingIds }
+        val paneTitles = paneTitles(baseDoc)
 
         val resolvedSpaces = spaces.map { space ->
-            val resolvedName = if (space.automaticName && space.id !in metadata.worktrees) {
-                val firstDir = space.tabs.firstOrNull()?.terminals?.firstOrNull()?.let { byAddress[it]?.currentDirectory }
-                firstDir?.let(::lastPathComponent) ?: space.name
+            val resolvedName = if (space.automaticName) {
+                val first = space.tabs.firstOrNull()?.terminals?.firstOrNull()?.let { byAddress[it] }
+                CoreNaming.spaceName(first, space.folder, remoteHome, checkoutTop)
             } else {
                 space.name
             }
@@ -355,7 +731,16 @@ object CoreStructure {
             spaces = resolvedSpaces,
             terminals = live,
             worktrees = metadata.worktrees,
-            crewSpaces = metadata.crewSpaces,
+            crewSpaces = resolvedCrewSpaces,
+            appDoc = appDoc,
+            appVersion = appVersion,
+            metadataDoc = metadataDoc,
+            metadataVersion = metadataVersion,
+            visibleAppSpaces = visibleAppSpaces,
+            baseDoc = baseDoc,
+            adopted = adopted,
+            paneTitles = paneTitles,
+            layoutUnreadable = unreadable,
         )
     }
 
@@ -378,6 +763,39 @@ object CoreStructure {
         }
     }
 
+    private fun spaceEntries(document: JsonElement?): List<JsonObject> =
+        arr(obj(document)?.get("spaces"))?.mapNotNull(::obj).orEmpty()
+
+    private fun tabEntries(space: JsonObject): List<JsonObject> =
+        arr(space["tabs"])?.mapNotNull(::obj).orEmpty()
+
+    private fun blockTerminal(node: JsonObject): String? {
+        if (string(node["type"]) != "block") return null
+        return string(obj(node["content"])?.get("terminal"))
+    }
+
+    private fun nodeTerminal(node: JsonObject): String? =
+        string(obj(node["content"])?.get("terminal"))
+
+    private fun collectNodeTerminals(node: JsonObject): Set<String> {
+        val result = HashSet<String>()
+        fun walk(n: JsonObject) {
+            nodeTerminal(n)?.let(result::add)
+            arr(n["children"])?.forEach { obj(it)?.let(::walk) }
+            arr(n["floating"])?.forEach { obj(it)?.let(::walk) }
+        }
+        walk(node)
+        return result
+    }
+
+    private fun collectAddresses(tabs: List<JsonObject>): Set<String> {
+        val result = HashSet<String>()
+        for (tab in tabs) {
+            obj(tab["root"])?.let { result.addAll(collectNodeTerminals(it)) }
+        }
+        return result
+    }
+
     private fun obj(element: JsonElement?): JsonObject? = element as? JsonObject
 
     private fun arr(element: JsonElement?): JsonArray? = element as? JsonArray
@@ -390,6 +808,9 @@ object CoreStructure {
 
     private fun doubleValue(element: JsonElement?): Double? =
         (element as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+
+    private fun boolValue(element: JsonElement?): Boolean? =
+        (element as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
 }
 
 fun CoreArrangement.toSessionSnapshot(version: String = ""): SessionSnapshot {
@@ -416,18 +837,21 @@ fun CoreArrangement.toSessionSnapshot(version: String = ""): SessionSnapshot {
             tabCount = space.tabs.size,
             activeTabId = space.tabs.firstOrNull()?.id.orEmpty(),
             agentStatus = rollup(space.terminals),
+            automaticName = space.automaticName,
         )
         for ((tabIndex, tab) in space.tabs.withIndex()) {
             val addresses = tab.terminals
-            val first = addresses.firstOrNull()?.let { byAddress[it] }
+            val tabTerminals = addresses.mapNotNull { byAddress[it] }
+            val first = tabTerminals.firstOrNull()
             tabs += TabInfo(
                 tabId = tab.id,
                 workspaceId = space.id,
                 number = tabIndex + 1,
-                label = tab.name ?: "${tabIndex + 1}",
+                label = CoreNaming.tabLabel(tab.name, tabTerminals),
                 focused = tabIndex == 0,
                 paneCount = addresses.size,
                 agentStatus = rollup(addresses),
+                automaticName = tab.name == null,
             )
             val area = PaneLayoutRect(0, 0, maxOf(first?.cols ?: 80, 1), maxOf(first?.rows ?: 24, 1))
             val rootNode = tab.root ?: addresses.firstOrNull()?.let(CoreNode::Terminal)
@@ -445,10 +869,16 @@ fun CoreArrangement.toSessionSnapshot(version: String = ""): SessionSnapshot {
             for (address in addresses) {
                 val terminal = byAddress[address]
                 val status = terminal?.let(CoreStructure::agentStatus) ?: AgentStatus.UNKNOWN
-                val explicitName = terminal?.name?.takeIf { it.isNotBlank() }
-                    ?: terminal?.labels?.get("wooloo.name")?.takeIf { it.isNotBlank() }
-                    ?: terminal?.labels?.get("crew.agent")?.takeIf { it.isNotBlank() }
-                val displayAgent = terminal?.labels?.get("wooloo.name")?.takeIf { it.isNotEmpty() } ?: terminal?.status?.app
+                val paneTitle = paneTitles[address]?.takeIf { it.isNotBlank() }
+                val woolooName = terminal?.labels?.get("wooloo.name")?.takeIf { it.isNotBlank() }
+                val crewAgent = terminal?.labels?.get("crew.agent")?.takeIf { it.isNotBlank() }
+                val explicitName = paneTitle
+                    ?: terminal?.name?.takeIf { it.isNotBlank() }
+                    ?: woolooName
+                    ?: crewAgent
+                val resolvedApp = terminal?.status?.app?.takeIf { it.isNotBlank() }
+                    ?.let { CoreProgram.resolve(it, emptyList()).name }
+                val displayAgent = paneTitle ?: woolooName ?: resolvedApp
                 val statusTitle = terminal?.status?.msg?.takeIf { it.isNotBlank() }
                     ?: terminal?.status?.title?.takeIf { it.isNotBlank() }
                 val rawTitle = terminal?.title?.takeIf { it.isNotBlank() }
@@ -482,6 +912,7 @@ fun CoreArrangement.toSessionSnapshot(version: String = ""): SessionSnapshot {
                         foregroundCwd = terminal.foregroundCwd,
                         terminalTitleStripped = rawTitle,
                         stateChangeSeq = terminal.turn ?: 0L,
+                        pinned = terminal.labels["herdr.pinned"] == "1",
                     )
                 }
             }
@@ -495,5 +926,6 @@ fun CoreArrangement.toSessionSnapshot(version: String = ""): SessionSnapshot {
         panes = panes,
         layouts = layouts,
         agents = agents,
+        layoutUnreadable = layoutUnreadable,
     )
 }

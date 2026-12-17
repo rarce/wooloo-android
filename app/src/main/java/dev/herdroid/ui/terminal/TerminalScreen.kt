@@ -207,6 +207,7 @@ private fun TerminalScreenContent(
     val isCore = core != null
     val status by connection.status.collectAsState()
     val snapshot by connection.snapshot.collectAsState()
+    val layoutLocked = isCore && snapshot?.layoutUnreadable == true
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
     val fontSize by app.preferences.fontSize.collectAsState()
@@ -232,6 +233,11 @@ private fun TerminalScreenContent(
     }
     var fitScreen by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(controller) { onDispose { controller.dispose() } }
+    LaunchedEffect(isCore, paneId, controller.state, agent?.agentStatus, agent?.stateChangeSeq) {
+        if (isCore && controller.state == PaneState.Live && agent?.agentStatus == AgentStatus.DONE) {
+            connection.markPaneSeen(paneId)
+        }
+    }
 
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
     var composer by remember { mutableStateOf(false) }
@@ -275,9 +281,9 @@ private fun TerminalScreenContent(
         }
     }
 
-    fun act(label: String, block: suspend dev.herdroid.herdr.HerdrApi.() -> Unit) {
+    fun runAction(label: String, block: suspend dev.herdroid.connection.HerdrConnection.() -> Result<Unit>) {
         scope.launch {
-            connection.action(block).onFailure {
+            connection.block().onFailure {
                 Toast.makeText(context, "$label failed: ${it.message}", Toast.LENGTH_LONG).show()
             }
         }
@@ -328,16 +334,16 @@ private fun TerminalScreenContent(
                     Toast.makeText(context, "Screen copied", Toast.LENGTH_SHORT).show()
                 },
                 onRead = { readingTerminal = true },
-                onZoom = if (isCore) null else ({ act("Zoom") { zoomPane(paneId) } }),
-                onSplit = if (isCore) null else { dir ->
+                onZoom = if (isCore) null else ({ runAction("Zoom") { zoomPane(paneId) } }),
+                onSplit = if (layoutLocked) null else { dir ->
                     scope.launch {
-                        connection.action { splitPane(paneId, dir) }
-                            .onSuccess { created -> created?.paneId?.let { paneId = it } }
+                        connection.splitPane(paneId, dir)
+                            .onSuccess { created -> created?.let { paneId = it } }
                             .onFailure { Toast.makeText(context, "Split failed: ${it.message}", Toast.LENGTH_LONG).show() }
                     }
                 },
-                onRename = if (isCore) null else ({ renaming = true }),
-                onClosePane = if (isCore) null else ({ closing = true }),
+                onRename = { renaming = true },
+                onClosePane = { closing = true },
                 onReconnect = { controller.open() },
                 onSwipeAgent = { step ->
                     val panes = snapshot?.let { snap -> pane?.let { snap.panesInLayoutOrder(it.workspaceId) } }.orEmpty()
@@ -551,7 +557,7 @@ private fun TerminalScreenContent(
             fields = listOf(FieldSpec("Label", pane?.label.orEmpty())),
             confirm = "Rename",
             onDismiss = { renaming = false },
-        ) { (label) -> renaming = false; act("Rename") { renamePane(paneId, label) } }
+        ) { (label) -> renaming = false; runAction("Rename") { renamePane(paneId, label) } }
     }
     if (closing) {
         ConfirmDialog(
@@ -560,8 +566,11 @@ private fun TerminalScreenContent(
             confirm = "Close pane",
             onDismiss = { closing = false },
         ) {
-            act("Close pane") { closePane(paneId) }
-            onBack()
+            scope.launch {
+                connection.closePane(paneId)
+                    .onSuccess { onBack() }
+                    .onFailure { Toast.makeText(context, "Close pane failed: ${it.message}", Toast.LENGTH_LONG).show() }
+            }
         }
     }
 }

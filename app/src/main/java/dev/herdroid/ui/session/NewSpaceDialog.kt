@@ -73,6 +73,8 @@ internal fun NewSpaceDialog(
     var dir by rememberSaveable { mutableStateOf("") }
     var nameIsAuto by rememberSaveable { mutableStateOf(true) }
     var browsing by rememberSaveable { mutableStateOf(false) }
+    val core by connection.core.collectAsState()
+    val isCore = core != null
     val snapshot by connection.snapshot.collectAsState()
     val status by connection.status.collectAsState()
     val recent = remember(snapshot) {
@@ -91,7 +93,7 @@ internal fun NewSpaceDialog(
 
     fun choose(path: String) {
         dir = path
-        if (nameIsAuto || name.isBlank()) {
+        if (!isCore && (nameIsAuto || name.isBlank())) {
             name = dirName(path)
             nameIsAuto = true
         }
@@ -133,14 +135,15 @@ internal fun NewSpaceDialog(
                     value = name,
                     onValueChange = { name = it; nameIsAuto = it.isBlank() },
                     label = { Text("Name (optional)") },
-                    placeholder = { Text(defaultName.ifEmpty { "Directory name" }) },
+                    placeholder = { Text(defaultName.ifEmpty { if (isCore) "Automatic" else "Directory name" }) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            Button(onClick = { onCreate(name.trim().ifEmpty { defaultName }, dir.trim().takeIf { it.isNotEmpty() }) }) { Text("Create") }
+            val resolvedName = if (isCore) name.trim() else name.trim().ifEmpty { defaultName }
+            Button(onClick = { onCreate(resolvedName, dir.trim().takeIf { it.isNotEmpty() }) }) { Text("Create") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

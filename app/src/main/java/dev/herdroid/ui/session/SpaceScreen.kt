@@ -87,6 +87,7 @@ fun SpaceScreen(
     val ui = rememberSessionUi(connection)
     var menu by remember { mutableStateOf(false) }
     val isCore = core != null
+    val layoutLocked = isCore && snapshot?.layoutUnreadable == true
     val workspace = snapshot?.workspace(workspaceId)
 
     // The space was closed (here or on the desktop): go back up to the spaces.
@@ -115,7 +116,7 @@ fun SpaceScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to spaces") }
                 },
                 actions = {
-                    if (workspace != null && !isCore) {
+                    if (workspace != null && !layoutLocked) {
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Space actions") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -139,14 +140,15 @@ fun SpaceScreen(
                             workspaceId = workspaceId,
                             stale = status !is ConnectionStatus.Connected || snapshotHealth.stale,
                             onOpenPane = onOpenPane,
-                            onPaneMenu = if (isCore) null else ({ ui.paneSheet = it }),
+                            onPaneMenu = { ui.paneSheet = it },
                             onCompose = { ui.composeFor = it },
-                            onAction = if (isCore) null else ({ ui.dialog = it }),
-                            onSplit = if (isCore) null else ({ pane, dir -> ui.act("Split") { splitPane(pane.paneId, dir) } }),
+                            onAction = if (layoutLocked) null else ({ ui.dialog = it }),
+                            onSplit = if (layoutLocked) null else ({ pane, dir -> ui.act("Split") { splitPane(pane.paneId, dir).map { } } }),
                         )
                     }
                 }
             }
+            if (layoutLocked) LayoutLockedBanner()
             ConnectionBanner(status, onRetry = { connection.retryNow() }, onEditHost = onEditHost)
             if (status == ConnectionStatus.Connected) {
                 SnapshotBanner(snapshotHealth, onRetry = { connection.requestRefresh() })
@@ -170,8 +172,8 @@ internal fun SpaceContent(
     onSplit: ((PaneInfo, String) -> Unit)? = null,
 ) {
     val groups = snapshot.tabGroupsIn(workspaceId)
-    // A lone tab without a name of its own is just the space: a plain list of its panes.
-    val plain = groups.size == 1 && !groups[0].tab.hasCustomLabel
+    // A lone tab without a stored name of its own is just the space: a plain list of its panes.
+    val plain = groups.size == 1 && !groups[0].tab.hasStoredLabel
     LazyColumn(
         modifier = Modifier.fillMaxSize().alpha(if (stale) 0.6f else 1f),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),

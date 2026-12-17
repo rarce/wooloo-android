@@ -11,7 +11,31 @@ import java.util.Base64
 import kotlin.math.roundToInt
 
 /** A coding agent whose subscription limits the spaces screen shows. */
-enum class AgentProvider(val title: String) { CLAUDE("Claude"), CODEX("Codex") }
+enum class AgentProvider(val title: String) {
+    CLAUDE("Claude"),
+    CODEX("Codex");
+
+    companion object {
+        /** Normalizes backend agent names (e.g. Core's `claude-code`) to known providers. */
+        fun fromAgentKind(kind: String?): AgentProvider? {
+            var name = kind?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+            val slash = name.lastIndexOf('/')
+            if (slash >= 0) name = name.substring(slash + 1)
+            name = name.replace('_', '-').replace(' ', '-')
+            return when (name) {
+                "claude", "claude-code" -> CLAUDE
+                "codex", "codex-cli" -> CODEX
+                else -> null
+            }
+        }
+
+        fun canonicalKind(kind: String): String = when (fromAgentKind(kind)) {
+            CLAUDE -> "claude"
+            CODEX -> "codex"
+            null -> kind.lowercase()
+        }
+    }
+}
 
 /** One usage limit of a subscription, for example Claude's five-hour session. Times are epoch milliseconds. */
 data class QuotaWindow(

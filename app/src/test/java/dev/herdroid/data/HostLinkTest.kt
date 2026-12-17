@@ -131,6 +131,21 @@ class HostLinkTest {
         ).single()
         assertEquals(Transport.SSH, profile.transport)
         assertNull(profile.accessClientId)
+        assertNull(profile.sessionMode)
         assertEquals(emptyList<String>(), profile.hostKeyFingerprints)
+    }
+
+    @Test
+    fun parsesOptionalBackendModeAndAppliesWithoutOverwritingExistingWhenOmitted() {
+        val coreLink = HostLink.parse("herdroid://add-host?host=x&backend=core")!!
+        assertEquals(SessionMode.CORE, coreLink.sessionMode)
+        val tuiLink = HostLink.parse("herdroid://add-host?host=x&backend=tui")!!
+        assertEquals(SessionMode.TUI, tuiLink.sessionMode)
+        val unknownLink = HostLink.parse("herdroid://add-host?host=x&backend=other")!!
+        assertNull(unknownLink.sessionMode)
+
+        val savedCore = HostProfile(hostname = "x", sessionMode = SessionMode.CORE)
+        assertEquals(SessionMode.CORE, unknownLink.applyTo(savedCore).sessionMode)
+        assertEquals(SessionMode.TUI, tuiLink.applyTo(savedCore).sessionMode)
     }
 }

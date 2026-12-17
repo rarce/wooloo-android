@@ -14,6 +14,7 @@ class RemoteContextKeyTest {
             profile.copy(herdrPath = "/opt/herdr"), profile.copy(transport = Transport.CLOUDFLARE),
             profile.copy(keyId = "other-key"), profile.copy(auth = AuthMethod.PASSWORD),
             profile.copy(hostKeyFingerprints = listOf("new-key")), profile.copy(accessClientId = "new-client"),
+            profile.copy(sessionMode = SessionMode.CORE),
         )) assertNotEquals(before, changed.remoteContextKey())
     }
 

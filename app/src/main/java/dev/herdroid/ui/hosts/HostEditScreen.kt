@@ -86,6 +86,7 @@ import dev.herdroid.data.AuthMethod
 import dev.herdroid.data.HostLink
 import dev.herdroid.data.HostProfile
 import dev.herdroid.data.SecretStore
+import dev.herdroid.data.SessionMode
 import dev.herdroid.data.SshKeyInfo
 import dev.herdroid.data.Transport
 import dev.herdroid.ui.theme.Mono
@@ -131,6 +132,7 @@ fun HostEditScreen(
     var keyId by rememberSaveable { mutableStateOf(existing?.keyId ?: keys.lastOrNull()?.id) }
     var password by remember(hostId, link) { mutableStateOf("") }
     var session by rememberSaveable { mutableStateOf(initial.session) }
+    var sessionModeName by rememberSaveable { mutableStateOf(initial.sessionMode?.name.orEmpty()) }
     var herdrPath by rememberSaveable { mutableStateOf(initial.herdrPath.orEmpty()) }
     var notifyBlocked by rememberSaveable { mutableStateOf(initial.notifyWhenBlocked) }
     var notifyDone by rememberSaveable { mutableStateOf(initial.notifyWhenDone) }
@@ -228,6 +230,7 @@ fun HostEditScreen(
             keyId = keyId,
             session = session.trim().ifEmpty { "default" },
             herdrPath = herdrPath.trim().ifEmpty { null },
+            sessionMode = SessionMode.entries.firstOrNull { it.name == sessionModeName },
             notifyWhenBlocked = notifyBlocked,
             notifyWhenDone = notifyDone,
         )
@@ -475,6 +478,27 @@ fun HostEditScreen(
                 singleLine = true,
                 supportingText = { Text("Use the session name from your machine. Usually \"default\".") },
                 modifier = Modifier.fillMaxWidth(),
+            )
+            val modeChoices = listOf(
+                "" to "Auto",
+                SessionMode.TUI.name to "TUI",
+                SessionMode.CORE.name to "Core",
+            )
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                modeChoices.forEachIndexed { index, (value, title) ->
+                    SegmentedButton(
+                        enabled = !edits.busy,
+                        selected = sessionModeName == value,
+                        onClick = { sessionModeName = value },
+                        shape = SegmentedButtonDefaults.itemShape(index, modeChoices.size),
+                        modifier = Modifier.fillMaxHeight(),
+                    ) { Text(title, textAlign = TextAlign.Center) }
+                }
+            }
+            Text(
+                "Auto detects Herdr TUI or herdr-core on the host.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             TextButton(enabled = !edits.busy, onClick = { advanced = !advanced }) {

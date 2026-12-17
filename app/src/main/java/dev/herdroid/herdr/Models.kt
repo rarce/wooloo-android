@@ -34,6 +34,7 @@ data class WorkspaceInfo(
     @SerialName("active_tab_id") val activeTabId: String = "",
     @SerialName("agent_status") val agentStatus: AgentStatus = AgentStatus.UNKNOWN,
     val tokens: Map<String, String> = emptyMap(),
+    val automaticName: Boolean = false,
 )
 
 @Serializable
@@ -45,9 +46,13 @@ data class TabInfo(
     val focused: Boolean = false,
     @SerialName("pane_count") val paneCount: Int = 0,
     @SerialName("agent_status") val agentStatus: AgentStatus = AgentStatus.UNKNOWN,
+    val automaticName: Boolean = false,
 ) {
     /** herdr labels unnamed tabs with their position ("1", "2"); `number` is an internal id, not shown. */
     val hasCustomLabel: Boolean get() = label.isNotBlank() && label.toIntOrNull() == null
+
+    /** True when the user gave this tab an explicit name (distinct from Core's automatic tab labels). */
+    val hasStoredLabel: Boolean get() = hasCustomLabel && !automaticName
 
     val displayLabel: String
         get() = if (hasCustomLabel) label else "Tab ${label.ifBlank { number.toString() }}"
@@ -118,6 +123,7 @@ data class AgentInfo(
     @SerialName("state_change_seq") val stateChangeSeq: Long = 0,
     val focused: Boolean = false,
     val revision: Long = 0,
+    val pinned: Boolean = false,
 ) {
     val displayName: String
         get() = name?.takeIf { it.isNotBlank() }
@@ -165,6 +171,7 @@ data class SessionSnapshot(
     val panes: List<PaneInfo> = emptyList(),
     val layouts: List<PaneLayoutSnapshot> = emptyList(),
     val agents: List<AgentInfo> = emptyList(),
+    val layoutUnreadable: Boolean = false,
 ) {
     fun tabsOf(workspaceId: String) = tabs.filter { it.workspaceId == workspaceId }
     fun panesOf(tabId: String): List<PaneInfo> {

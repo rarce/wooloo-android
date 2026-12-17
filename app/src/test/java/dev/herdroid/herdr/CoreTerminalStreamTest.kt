@@ -256,4 +256,47 @@ class CoreTerminalStreamTest {
             scope.cancel()
         }
     }
+
+    @Test(timeout = 5000)
+    fun explicitCloseEndsStreamWithoutInterruptedError(): Unit = runBlocking {
+        val serverToClientOut = PipedOutputStream()
+        val serverToClientIn = PipedInputStream(serverToClientOut)
+        val clientToServerIn = PipedInputStream()
+        val clientToServerOut = PipedOutputStream(clientToServerIn)
+        val channel = object : CommandChannel {
+            @Volatile var closed = false
+            override val stdout: InputStream = serverToClientIn
+            override val stdin: OutputStream = clientToServerOut
+            override val stderr: InputStream = ByteArray(0).inputStream()
+            override val isOpen: Boolean get() = !closed
+            override fun close() {
+                closed = true
+                runCatching { serverToClientOut.close() }
+                runCatching { clientToServerIn.close() }
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val stream = CoreTerminalStream.fromChannel(channel, scope, "t1", 80, 24, readOnly = true)
+            val fromClient = DataInputStream(clientToServerIn)
+            while (fromClient.readUnsignedByte() != 10) { }
+            val toClient = DataOutputStream(serverToClientOut)
+            toClient.writeBytes("""{"id":1,"result":{"generation":1,"framed":true}}""" + "\n")
+            toClient.flush()
+            assertEquals(0, Integer.reverseBytes(fromClient.readInt()))
+            fromClient.readUnsignedByte()
+            ByteArray(Integer.reverseBytes(fromClient.readInt())).also(fromClient::readFully)
+            toClient.writeFrame(0, 0, """{"id":2,"result":{"channel":5,"terminal":{"cols":80,"rows":24}}}""".toByteArray())
+            toClient.flush()
+
+            // Wait until initial frame arrives, then explicitly close while reader is blocked.
+            assertTrue(stream.events.first() is TerminalEvent.Frame)
+            stream.close()
+            val closed = stream.events.toList().last() as TerminalEvent.Closed
+            assertFalse(closed.interrupted)
+            assertEquals(null, closed.reason)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

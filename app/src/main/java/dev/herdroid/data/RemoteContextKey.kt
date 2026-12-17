@@ -8,6 +8,7 @@ internal data class RemoteContextKey(
     val username: String,
     val session: String,
     val herdrPath: String?,
+    val sessionMode: SessionMode?,
     val auth: AuthMethod,
     val keyId: String?,
     val fingerprints: List<String>,
@@ -16,5 +17,5 @@ internal data class RemoteContextKey(
 
 internal fun HostProfile.remoteContextKey() = RemoteContextKey(
     transport, hostname.lowercase(), if (transport == Transport.CLOUDFLARE) 443 else port,
-    username, session, herdrPath, auth, keyId, hostKeyFingerprints.sorted(), accessClientId,
+    username, session, herdrPath, sessionMode, auth, keyId, hostKeyFingerprints.sorted(), accessClientId,
 )
