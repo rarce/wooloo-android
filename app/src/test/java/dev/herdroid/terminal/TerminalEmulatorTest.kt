@@ -171,4 +171,28 @@ class TerminalEmulatorTest {
         emu.feed("\u001b[M")
         assertEquals("second", emu.rowText(1))
     }
+
+    @Test
+    fun `invalid four byte utf8 and surrogate sequences emit replacement char without crashing`() {
+        val emu = TerminalEmulator(12, 2)
+        // Normal output: > U+10FFFF (F4 90 80 80, F5 80 80 80) and UTF-8 surrogate (ED A0 80).
+        emu.feed(
+            byteArrayOf(
+                'a'.code.toByte(),
+                0xF4.toByte(), 0x90.toByte(), 0x80.toByte(), 0x80.toByte(),
+                0xF5.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(),
+                0xED.toByte(), 0xA0.toByte(), 0x80.toByte(),
+                'b'.code.toByte(),
+            ),
+        )
+        assertEquals("a\uFFFD\uFFFD\uFFFDb", emu.rowText(0))
+
+        // Inside OSC 8 sequence: must not throw IllegalArgumentException in appendCodePoint.
+        emu.feed(
+            "\r\n\u001b]8;;https://example.com/".toByteArray(Charsets.UTF_8) +
+                byteArrayOf(0xF4.toByte(), 0x90.toByte(), 0x80.toByte(), 0x80.toByte(), 0x07) +
+                "L\u001b]8;;\u0007".toByteArray(Charsets.UTF_8),
+        )
+        assertEquals("https://example.com/\uFFFD", emu.linkAt(0, 1))
+    }
 }

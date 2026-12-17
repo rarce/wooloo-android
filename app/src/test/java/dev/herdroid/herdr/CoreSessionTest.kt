@@ -6,11 +6,16 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -109,7 +114,7 @@ class CoreSessionTest {
             herdrJson.parseToJsonElement(it).jsonObject["method"]!!.jsonPrimitive.content
         }
         assertEquals(listOf("terminal.list", "terminal.list"), methods)
-        core.close()
+        core.closeBounded()
         assertTrue(shell.closedFlags[0])
     }
 
@@ -140,9 +145,9 @@ class CoreSessionTest {
         val sendCore = CoreSession(sendShell, "mobile")
         assertEquals(listOf("t1"), sendCore.terminals())
         // Mutation fails on reused channel EOF and must NOT retry on a second channel.
-        assertTrue(runCatching { sendCore.send("t1", "hi") }.isFailure)
+        assertTrue(runCatching { sendCore.newTerminal() }.isFailure)
         assertEquals(1, sendShell.execCount)
-        sendCore.close()
+        sendCore.closeBounded()
     }
 
     @Test fun readsOfficialDocumentsAndTerminalsOverSingleChannel() = runBlocking {
@@ -155,7 +160,7 @@ class CoreSessionTest {
         val core = CoreSession(shell, "mobile")
 
         val arrangement = core.arrangement()
-        core.close()
+        core.closeBounded()
 
         assertEquals(1, shell.execCount)
         assertTrue(shell.closedFlags[0])
@@ -183,7 +188,7 @@ class CoreSessionTest {
         val core = CoreSession(shell, "mobile")
 
         val arrangement = core.arrangement()
-        core.close()
+        core.closeBounded()
 
         assertEquals(listOf("unfiled"), arrangement.spaces.map { it.id })
         assertEquals("Unfiled", arrangement.spaces[0].name)
@@ -241,7 +246,7 @@ class CoreSessionTest {
         val helloShell = Shell("""{"jsonrpc":"2.0","id":1,"result":{"version":"0.1.23","generation":1,"framed":true}}""")
         val helloCore = CoreSession(helloShell, "mobile")
         assertEquals("0.1.23", helloCore.version())
-        helloCore.close()
+        helloCore.closeBounded()
         assertTrue(helloShell.closedFlags[0])
 
         val replies = listOf(
@@ -252,7 +257,7 @@ class CoreSessionTest {
         val shell = Shell(replies)
         val core = CoreSession(shell, "mobile")
         val arrangement = core.arrangement()
-        core.close()
+        core.closeBounded()
         assertEquals(CoreSession.Status("working", app = "claude-code", msg = "Running tests"), arrangement.terminals[0].status)
         assertEquals(9L, arrangement.terminals[0].turn)
         assertEquals(CoreSession.Status("blocked", app = "codex"), arrangement.terminals[1].status)
@@ -410,6 +415,130 @@ class CoreSessionTest {
         val closedErr = runCatching { core.createTab("sp1", "tab") }.exceptionOrNull()
         assertTrue(closedErr is CoreLayoutRefusalException)
         assertEquals(listOf("t-orphan"), killed)
-        core.close()
+        core.closeBounded()
+    }
+
+    @Test fun sendDoesNotBlockConcurrentTerminalsOnRpcMutex() = runBlocking {
+        val sendStarted = CountDownLatch(1)
+        val releaseSend = CountDownLatch(1)
+        val shell = InteractiveShell { method, _, id ->
+            when (method) {
+                "terminal.send" -> {
+                    sendStarted.countDown()
+                    releaseSend.await(5, TimeUnit.SECONDS)
+                    """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+                }
+                "terminal.list" -> """{"jsonrpc":"2.0","id":$id,"result":{"terminals":[{"address":"t1"}]}}"""
+                else -> """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        val core = CoreSession(shell, "mobile")
+        val sending = launch(Dispatchers.IO) { core.send("t1", "hello") }
+        assertTrue(sendStarted.await(5, TimeUnit.SECONDS))
+        val listed = withTimeout(2_000) { core.terminals() }
+        assertEquals(listOf("t1"), listed)
+        releaseSend.countDown()
+        sending.join()
+        core.closeBounded()
+    }
+
+    @Test fun closesRemotelyClosedCachedRpcChannelBeforeOpeningReplacement() = runBlocking {
+        var openChannel0 = true
+        val closedFlags = mutableListOf<Boolean>()
+        var execCount = 0
+        val replies = listOf(
+            """{"id":1,"result":{"terminals":[{"address":"t1"}]}}""" + "\n",
+            """{"id":1,"result":{"terminals":[{"address":"t2"}]}}""" + "\n",
+        )
+        val shell = object : RemoteShell {
+            override val isConnected = true
+            override fun close() = Unit
+            override suspend fun exec(command: String): CommandChannel {
+                val idx = execCount++
+                closedFlags += false
+                val input = replies[idx].byteInputStream()
+                return object : CommandChannel {
+                    override val stdin = ByteArrayOutputStream()
+                    override val stdout = input
+                    override val stderr = "".byteInputStream()
+                    override val isOpen get() = if (idx == 0) openChannel0 && !closedFlags[idx] else !closedFlags[idx]
+                    override fun close() { closedFlags[idx] = true }
+                }
+            }
+        }
+        val core = CoreSession(shell, "mobile")
+        assertEquals(listOf("t1"), core.terminals())
+        openChannel0 = false
+        assertEquals(listOf("t2"), core.terminals())
+        assertEquals(2, execCount)
+        assertTrue(closedFlags[0])
+        core.closeBounded()
+    }
+
+    @Test fun coreNotFoundStderrThrowsHerdrNotFoundException() = runBlocking {
+        val stderrMessages = listOf(RemoteCommand.CORE_NOT_FOUND_MESSAGE + "\n", "")
+        var idx = 0
+        val shell = object : RemoteShell {
+            override val isConnected = true
+            override fun close() = Unit
+            override suspend fun exec(command: String): CommandChannel {
+                val err = stderrMessages[idx++]
+                return object : CommandChannel {
+                    override val stdin = ByteArrayOutputStream()
+                    override val stdout = "".byteInputStream()
+                    override val stderr = err.byteInputStream()
+                    override val isOpen = true
+                    override fun close() = Unit
+                }
+            }
+        }
+        val core = CoreSession(shell, "mobile")
+        val missingErr = runCatching { core.terminals() }.exceptionOrNull()
+        assertTrue(missingErr is HerdrNotFoundException)
+        val plainEof = runCatching { core.terminals() }.exceptionOrNull()
+        assertTrue(plainEof is IOException)
+        core.closeBounded()
+    }
+
+    @Test fun closeTabConflictRetryDoesNotKillTerminalMovedElsewhere() = runBlocking {
+        val killed = mutableListOf<String>()
+        var appVersion = 1
+        var appDoc = """{"spaces":[{"id":"sp1","name":"Work","tabs":[{"id":"tb1","root":{"type":"block","content":{"terminal":"t1"}}},{"id":"tb2","root":{"type":"block","content":{"terminal":"t2"}}}]}]}"""
+        var conflictedOnce = false
+        val shell = InteractiveShell { method, params, id ->
+            when (method) {
+                "doc.get" -> {
+                    val name = params["name"]!!.jsonPrimitive.content
+                    if (name == CoreStructure.HERDR_APP_DOC) {
+                        """{"jsonrpc":"2.0","id":$id,"result":{"version":$appVersion,"value":$appDoc}}"""
+                    } else {
+                        """{"jsonrpc":"2.0","id":$id,"result":{"version":0,"value":null}}"""
+                    }
+                }
+                "doc.set" -> {
+                    if (!conflictedOnce) {
+                        conflictedOnce = true
+                        // Simulate another client moving t1 into tb2 and dropping tb1 before our retry.
+                        appVersion = 2
+                        appDoc = """{"spaces":[{"id":"sp1","name":"Work","tabs":[{"id":"tb2","root":{"type":"row","children":[{"type":"block","content":{"terminal":"t2"}},{"type":"block","content":{"terminal":"t1"}}]}}]}]}"""
+                        """{"jsonrpc":"2.0","id":$id,"error":{"code":-32000,"message":"conflict","data":{"kind":"conflict"}}}"""
+                    } else {
+                        appDoc = params["value"]!!.toString()
+                        appVersion++
+                        """{"jsonrpc":"2.0","id":$id,"result":{"version":$appVersion}}"""
+                    }
+                }
+                "terminal.list" -> """{"jsonrpc":"2.0","id":$id,"result":{"terminals":[{"address":"t1","state":"live"},{"address":"t2","state":"live"}]}}"""
+                "terminal.kill" -> {
+                    killed += params["terminal"]!!.jsonPrimitive.content
+                    """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+                }
+                else -> """{"jsonrpc":"2.0","id":$id,"result":{}}"""
+            }
+        }
+        val core = CoreSession(shell, "mobile")
+        core.closeTab("tb1")
+        assertTrue(killed.isEmpty())
+        core.closeBounded()
     }
 }

@@ -274,6 +274,22 @@ class CoreLayoutEditorTest {
         assertEquals("t2", only["content"]!!.jsonObject["terminal"]?.jsonPrimitive?.content)
         assertNull(only["size"]?.jsonObject?.get("px"))
     }
+
+    @Test fun preservesUnsupportedFutureWoolooSharedSchemaWithoutDowngrading() {
+        val doc = json("""{"spaces":[{"id":"sp1","name":"s","tabs":[{"id":"tb1","root":{"type":"block","content":{"terminal":"t1"}}}]}]}""")
+        val futureMeta = json("""{"schema":2,"crewSpaces":{"c":"sp1"},"extra":{"keep":true}}""")
+        val encoded = CoreLayoutEditor.encodeSharedDocuments(
+            spacesInput = CoreStructure.reconcileShared(doc, futureMeta, listOf(CoreSession.Terminal("t1", 80, 24))).spaces,
+            visibleBefore = CoreStructure.reconcileShared(doc, futureMeta, listOf(CoreSession.Terminal("t1", 80, 24))).visibleAppSpaces,
+            previousAppDoc = doc,
+            previousMetadataDoc = futureMeta,
+            worktrees = emptyMap(),
+            crewSpaces = emptyMap(),
+            openTerminals = setOf("t1"),
+        )
+        assertFalse(encoded.writeMetadata)
+        assertEquals(futureMeta, encoded.metadataDoc)
+    }
 }
 
 private val kotlinx.serialization.json.JsonPrimitive.intOrNull: Int?

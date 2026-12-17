@@ -2,6 +2,7 @@ package dev.herdroid.data
 
 import java.net.URI
 import java.net.URLDecoder
+import java.util.Locale
 
 /**
  * A machine shared as `herdroid://add-host?...`, e.g. from the QR code wooloo shows:
@@ -70,7 +71,7 @@ data class HostLink(
             val params = queryParams(uri.rawQuery.orEmpty())
             fun first(name: String) = params[name]?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
-            val transport = when (first("transport")?.lowercase()) {
+            val transport = when (first("transport")?.lowercase(Locale.ROOT)) {
                 null, "ssh" -> Transport.SSH
                 "cloudflare" -> Transport.CLOUDFLARE
                 else -> return null
@@ -81,7 +82,7 @@ data class HostLink(
             } else {
                 22
             }
-            val sessionMode = when (first("backend")?.lowercase()) {
+            val sessionMode = when (first("backend")?.lowercase(Locale.ROOT)) {
                 "core" -> SessionMode.CORE
                 "tui" -> SessionMode.TUI
                 else -> null

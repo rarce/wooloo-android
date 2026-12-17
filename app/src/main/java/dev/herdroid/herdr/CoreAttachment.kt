@@ -30,8 +30,10 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
     private data class Frame(val channel: Int, val kind: Int, val bytes: ByteArray)
     private val outgoing = Channel<Frame>(64)
     private val sizes = Channel<Frame>(Channel.CONFLATED)
+    @Volatile
     var reportsResize = false
         private set
+    @Volatile
     private var stream = 0
 
     fun type(text: String): Boolean = writeBytes(text.toByteArray())

@@ -10,6 +10,7 @@ package dev.herdroid.herdr
 object RemoteCommand {
     const val NOT_FOUND_EXIT = 127
     const val NOT_FOUND_MESSAGE = "herdroid: herdr executable not found"
+    const val CORE_NOT_FOUND_MESSAGE = "herdroid: herdr-core executable not found"
 
     private val CANDIDATES = listOf(
         "\$(command -v herdr 2>/dev/null)",
@@ -49,6 +50,7 @@ object RemoteCommand {
                     "hc "[0-9]*) exec "${'$'}c" connect --session ${shellQuote(session)} ;;
                 esac
             done
+            echo ${shellQuote(CORE_NOT_FOUND_MESSAGE)} >&2
             exit 127
         """.trimIndent()
         return "/bin/sh -c " + shellQuote(script)

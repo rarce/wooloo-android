@@ -103,7 +103,9 @@ sealed interface UserPrompt {
     ) : UserPrompt
 }
 
-data class PasswordAnswer(val password: String, val remember: Boolean)
+data class PasswordAnswer(val password: String, val remember: Boolean) {
+    override fun toString() = "PasswordAnswer(remember=$remember)"
+}
 
 /** An agent that changed into a state the user probably cares about. */
 data class AgentAlert(
@@ -175,6 +177,7 @@ class HerdrConnection(
 
     private var refreshJob: Job? = null
     @Volatile private var forceModePrompt = false
+    @Volatile private var sessionModeOverride: SessionMode? = null
     private val lifecycle = RestartableJob(scope, interrupt = {
         _prompt.value?.let { cancelPrompt(it) }
         closeTransport()
@@ -206,10 +209,12 @@ class HerdrConnection(
     }
 
     fun updateProfile(updated: HostProfile) {
+        if (updated.sessionMode != profile.sessionMode) sessionModeOverride = null
         profile = updated
     }
 
     fun shutdown() {
+        sessionModeOverride = null
         _prompt.value?.let { cancelPrompt(it) }
         scope.cancel()
         closeTransport()
@@ -371,17 +376,16 @@ class HerdrConnection(
         previous: SessionMode?,
         forcePrompt: Boolean,
     ): SessionMode? {
-        if (!forcePrompt && preferred != null) {
+        val effectivePreferred = if (forcePrompt) null else (sessionModeOverride ?: preferred)
+        if (!forcePrompt && effectivePreferred != null) {
             _status.value = ConnectionStatus.Connecting(
-                if (preferred == SessionMode.CORE) "Checking herdr-core…" else "Checking Herdr TUI…",
+                if (effectivePreferred == SessionMode.CORE) "Checking herdr-core…" else "Checking Herdr TUI…",
             )
-            when (preferred) {
+            when (effectivePreferred) {
                 SessionMode.CORE -> {
                     val result = probe { core.terminals() }
                     if (result.isSuccess) return SessionMode.CORE
-                    throw HerdrNotFoundException(
-                        "No herdr-core session available: ${result.exceptionOrNull()?.message}.",
-                    )
+                    throw checkNotNull(result.exceptionOrNull())
                 }
                 SessionMode.TUI -> {
                     val result = probe { tui.snapshot() }
@@ -402,9 +406,11 @@ class HerdrConnection(
         }
         if (available.isEmpty()) {
             val tuiFailure = checkNotNull(tuiResult.exceptionOrNull())
+            val coreFailure = checkNotNull(coreResult.exceptionOrNull())
             if (tuiFailure !is HerdrNotFoundException) throw tuiFailure
+            if (coreFailure !is HerdrNotFoundException) throw coreFailure
             throw HerdrNotFoundException(
-                "No session available. Herdr TUI: ${tuiFailure.message} Core: ${coreResult.exceptionOrNull()?.message}.",
+                "No session available. Herdr TUI: ${tuiFailure.message} Core: ${coreFailure.message}.",
             )
         }
         if (!forcePrompt) {
@@ -418,6 +424,7 @@ class HerdrConnection(
 
     private suspend fun connectionLoop() {
         var chosen: SessionMode? = null
+        var lastMode: SessionMode? = null
         var attempt = 0
         while (currentCoroutineContext().isActive) {
             try {
@@ -445,13 +452,33 @@ class HerdrConnection(
                 val coreSession = CoreSession(session, cycleProfile.session)
                 val forcePrompt = forceModePrompt
                 forceModePrompt = false
-                val mode = if (cycleProfile.demo) SessionMode.TUI else {
-                    chooseMode(api, coreSession, cycleProfile.sessionMode, chosen, forcePrompt) ?: run {
+                var adoptedCore = false
+                val mode = try {
+                    val picked = if (cycleProfile.demo) SessionMode.TUI else {
+                        chooseMode(api, coreSession, cycleProfile.sessionMode, chosen, forcePrompt)
+                    }
+                    if (picked == null) {
+                        coreSession.closeBounded()
                         _status.value = ConnectionStatus.Failed(FailureKind.OTHER, "Session selection cancelled.")
                         return
                     }
+                    adoptedCore = picked == SessionMode.CORE
+                    picked
+                } catch (e: Throwable) {
+                    coreSession.closeBounded()
+                    throw e
                 }
+                if (!adoptedCore) coreSession.closeBounded()
+                if (forcePrompt) sessionModeOverride = mode
                 chosen = mode
+                if (lastMode != null && lastMode != mode) {
+                    synchronized(remoteStateLock) {
+                        _snapshotHealth.value = SnapshotHealth()
+                        _snapshot.value = null
+                        subscribedPanes.value = emptySet()
+                    }
+                }
+                lastMode = mode
                 if (mode == SessionMode.CORE) {
                     synchronized(remoteStateLock) {
                         this.api = null
@@ -909,8 +936,8 @@ class HerdrConnection(
             transport = null
             old to prevCore
         }
-        oldCore?.close()
         old?.ssh?.close()
+        oldCore?.close()
     }
 
     private fun classify(e: Throwable): FailureKind {

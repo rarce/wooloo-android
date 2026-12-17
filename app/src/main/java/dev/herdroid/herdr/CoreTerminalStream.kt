@@ -163,15 +163,16 @@ class CoreTerminalStream private constructor(
             attachment.resize(cols, rows)
         }
         if (emit) {
-            _events.trySend(
-                TerminalEvent.Frame(
-                    seq = seq.incrementAndGet(),
-                    width = cols,
-                    height = rows,
-                    full = false,
-                    bytes = byteArrayOf(),
-                ),
+            val frame = TerminalEvent.Frame(
+                seq = seq.incrementAndGet(),
+                width = cols,
+                height = rows,
+                full = false,
+                bytes = byteArrayOf(),
             )
+            if (_events.trySend(frame).isFailure && !isClosed) {
+                scope.launch(Dispatchers.IO) { runCatching { _events.send(frame) } }
+            }
         }
     }
 

@@ -167,7 +167,14 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                 if (b and 0xC0 == 0x80) {
                     utf8Codepoint = (utf8Codepoint shl 6) or (b and 0x3F)
                     utf8Remaining--
-                    if (utf8Remaining == 0) onCodepoint(utf8Codepoint)
+                    if (utf8Remaining == 0) {
+                        val cp = if (utf8Codepoint in 0..0x10FFFF && utf8Codepoint !in 0xD800..0xDFFF) {
+                            utf8Codepoint
+                        } else {
+                            0xFFFD
+                        }
+                        onCodepoint(cp)
+                    }
                     continue
                 }
                 // Invalid continuation: emit replacement and reprocess this byte.

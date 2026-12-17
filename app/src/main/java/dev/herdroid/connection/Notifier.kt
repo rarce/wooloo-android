@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import dev.herdroid.BuildConfig
 import dev.herdroid.MainActivity
 import dev.herdroid.R
 import dev.herdroid.data.HostProfile
@@ -32,10 +33,12 @@ class Notifier(private val context: Context) {
                     setShowBadge(false)
                 }
         )
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_UPDATES, "App updates", NotificationManager.IMPORTANCE_LOW)
-                .apply { description = "Confirms when ${context.getString(R.string.app_name)} has updated itself" }
-        )
+        if (!BuildConfig.PLAY) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_UPDATES, "App updates", NotificationManager.IMPORTANCE_LOW)
+                    .apply { description = "Confirms when ${context.getString(R.string.app_name)} has updated itself" }
+            )
+        }
     }
 
     fun agentAlert(alert: AgentAlert) {

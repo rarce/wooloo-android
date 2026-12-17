@@ -121,6 +121,10 @@ class CloudflareTunnelSocket internal constructor(
         }
         val socket = client.newWebSocket(request, Listener())
         webSocket = socket
+        if (closed) {
+            socket.cancel()
+            throw SocketException("Socket is closed")
+        }
         val waitMs = if (timeout > 0) timeout.toLong() else DEFAULT_CONNECT_TIMEOUT_MS
         val interrupted = try {
             !opened.await(waitMs, TimeUnit.MILLISECONDS)
@@ -134,7 +138,10 @@ class CloudflareTunnelSocket internal constructor(
             throw SocketTimeoutException("Timed out opening the Cloudflare tunnel to ${tunnel.hostname}")
         }
         openFailure?.let { throw it }
-        if (closed) throw SocketException("Socket is closed")
+        if (closed) {
+            socket.cancel()
+            throw SocketException("Socket is closed")
+        }
         connected = true
     }
 

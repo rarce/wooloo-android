@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
+import java.util.Locale
 
 class HostLinkTest {
     private val fp1 = "SHA256:" + "A".repeat(42) + "+"
@@ -147,5 +148,19 @@ class HostLinkTest {
         val savedCore = HostProfile(hostname = "x", sessionMode = SessionMode.CORE)
         assertEquals(SessionMode.CORE, unknownLink.applyTo(savedCore).sessionMode)
         assertEquals(SessionMode.TUI, tuiLink.applyTo(savedCore).sessionMode)
+    }
+
+    @Test
+    fun parsesUpperCaseBackendAndTransportUnderTurkishLocale() {
+        val previous = Locale.getDefault()
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+        try {
+            val link = HostLink.parse("herdroid://add-host?host=EX.example.com&transport=SSH&backend=TUI")!!
+            assertEquals(Transport.SSH, link.transport)
+            assertEquals(SessionMode.TUI, link.sessionMode)
+            assertEquals("ex.example.com", HostProfile(hostname = "EX.EXAMPLE.COM").remoteContextKey().hostname)
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 }

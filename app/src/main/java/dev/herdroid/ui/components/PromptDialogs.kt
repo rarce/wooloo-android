@@ -1,10 +1,13 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Visibility
@@ -82,14 +85,17 @@ private fun HostKeyDialog(prompt: UserPrompt.HostKey, onResult: (Boolean) -> Uni
         },
         title = { Text(if (changed) "Host key changed!" else "Trust this machine?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     if (changed) {
                         "The key for ${c.host} doesn't match the one you trusted before. " +
                             "This can mean the server was reinstalled — or that someone is intercepting the connection."
                     } else {
                         "First connection to ${c.displayTarget}. Compare the fingerprint with " +
-                            "`ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub` on the machine."
+                            "ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub on the machine."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -129,12 +135,18 @@ private fun PasswordDialog(prompt: UserPrompt.Password, onResult: (PasswordAnswe
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     trailingIcon = {
                         IconButton(onClick = { visible = !visible }) {
-                            Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, "Show password")
+                            Icon(
+                                if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                if (visible) "Hide password" else "Show password",
+                            )
                         }
                     },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { remember = !remember },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Checkbox(checked = remember, onCheckedChange = { remember = it })
                     Text("Remember (encrypted on this device)", style = MaterialTheme.typography.bodySmall)
                 }

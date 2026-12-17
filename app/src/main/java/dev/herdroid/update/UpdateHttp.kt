@@ -99,6 +99,7 @@ class UpdateHttp(private val client: OkHttpClient = defaultClient) {
             OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
+                .followSslRedirects(false)
                 .build()
         }
     }

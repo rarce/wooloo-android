@@ -49,6 +49,7 @@ object CoreLayoutEditor {
         val appDoc: JsonObject,
         val metadataDoc: JsonObject,
         val renamedTabs: Map<String, String>,
+        val writeMetadata: Boolean = true,
     )
 
     fun leaveOutTransientLooseTabs(
@@ -128,19 +129,31 @@ object CoreLayoutEditor {
         val renamedTabs = giveAppTabIds(spaces, visibleBefore)
 
         val survivingIds = spaces.mapTo(HashSet()) { it.id }
-        val metadataMap = obj(previousMetadataDoc)?.toMutableMap() ?: LinkedHashMap()
-        metadataMap["schema"] = JsonPrimitive(CoreStructure.SHARED_SCHEMA)
-        val keptCrew = crewSpaces.filterValues { it in survivingIds }
-        if (keptCrew.isNotEmpty()) {
-            metadataMap["crewSpaces"] = JsonObject(keptCrew.mapValues { JsonPrimitive(it.value) })
+        val prevMetaObj = obj(previousMetadataDoc)
+        val prevSchema = prevMetaObj?.get("schema")?.let(::intValue)
+        val unsupportedMetaSchema = previousMetadataDoc != null && (
+            prevMetaObj == null || (prevSchema != null && prevSchema != CoreStructure.SHARED_SCHEMA)
+        )
+        val metadataMap = if (unsupportedMetaSchema) {
+            (prevMetaObj ?: JsonObject(emptyMap())).toMutableMap()
         } else {
-            metadataMap.remove("crewSpaces")
+            (prevMetaObj?.toMutableMap() ?: LinkedHashMap()).apply {
+                this["schema"] = JsonPrimitive(CoreStructure.SHARED_SCHEMA)
+            }
         }
+        val keptCrew = crewSpaces.filterValues { it in survivingIds }
         val keptWorktrees = worktrees.filterKeys { it in survivingIds }
-        if (keptWorktrees.isNotEmpty()) {
-            metadataMap["worktrees"] = JsonObject(keptWorktrees.mapValues { JsonPrimitive(it.value) })
-        } else {
-            metadataMap.remove("worktrees")
+        if (!unsupportedMetaSchema) {
+            if (keptCrew.isNotEmpty()) {
+                metadataMap["crewSpaces"] = JsonObject(keptCrew.mapValues { JsonPrimitive(it.value) })
+            } else {
+                metadataMap.remove("crewSpaces")
+            }
+            if (keptWorktrees.isNotEmpty()) {
+                metadataMap["worktrees"] = JsonObject(keptWorktrees.mapValues { JsonPrimitive(it.value) })
+            } else {
+                metadataMap.remove("worktrees")
+            }
         }
 
         val elsewhere = HashSet<String>()
@@ -151,15 +164,17 @@ object CoreLayoutEditor {
                 val stored = visibleBefore.flatMapTo(HashSet()) { it.tabs.map { tab -> tab.id } }
                 val keptTabs = unfiled.tabs.filterNot { it.isUntouchedLoose && it.id !in stored }
                 spaces[unfiledIndex] = unfiled.copy(tabs = keptTabs)
-                metadataMap.remove("unfiled")
+                if (!unsupportedMetaSchema) metadataMap.remove("unfiled")
             } else {
                 elsewhere.addAll(unfiled.terminals)
                 spaces.removeAt(unfiledIndex)
-                val encodedUnfiled = encodeUnfiled(unfiled)
-                if (encodedUnfiled != null) metadataMap["unfiled"] = encodedUnfiled
-                else metadataMap.remove("unfiled")
+                if (!unsupportedMetaSchema) {
+                    val encodedUnfiled = encodeUnfiled(unfiled)
+                    if (encodedUnfiled != null) metadataMap["unfiled"] = encodedUnfiled
+                    else metadataMap.remove("unfiled")
+                }
             }
-        } else {
+        } else if (!unsupportedMetaSchema) {
             metadataMap.remove("unfiled")
         }
 
@@ -175,6 +190,7 @@ object CoreLayoutEditor {
             appDoc = appDoc,
             metadataDoc = JsonObject(metadataMap),
             renamedTabs = renamedTabs,
+            writeMetadata = !unsupportedMetaSchema,
         )
     }
 
@@ -766,4 +782,6 @@ object CoreLayoutEditor {
     private fun string(element: JsonElement?): String? = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
     private fun doubleValue(element: JsonElement?): Double? =
         (element as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+    private fun intValue(element: JsonElement?): Int? =
+        (element as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
 }

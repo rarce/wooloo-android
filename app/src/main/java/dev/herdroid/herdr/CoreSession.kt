@@ -3,11 +3,13 @@ package dev.herdroid.herdr
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
 import dev.herdroid.ssh.channelIo
+import dev.herdroid.ssh.channelReaper
 import dev.herdroid.ssh.closeBounded
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,8 +37,14 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
                     put("method", method)
                     put("params", params)
                 }.toString())
-                val line = reader.readBoundedLine(4 * 1024 * 1024)
-                    ?: throw IOException("Core closed the connection")
+                val line = reader.readBoundedLine(4 * 1024 * 1024) ?: run {
+                    val err = runCatching { channel.stderr.readAtMostBytes(16 * 1024).toString(Charsets.UTF_8).trim() }
+                        .getOrDefault("")
+                    if (err.contains(RemoteCommand.CORE_NOT_FOUND_MESSAGE)) {
+                        throw HerdrNotFoundException("herdr-core (hc) was not found on the remote machine.")
+                    }
+                    throw IOException(err.ifEmpty { "Core closed the connection" })
+                }
                 val reply = herdrJson.parseToJsonElement(line).jsonObject
                 require(reply["id"]?.jsonPrimitive?.content == id.toString()) { "Unexpected Core reply" }
                 reply
@@ -60,6 +68,8 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
     private val rpcMutex = Mutex()
     @Volatile
     private var rpcConnection: RpcConnection? = null
+    @Volatile
+    private var closed = false
     private val inFlightLock = Any()
     private val inFlight = HashSet<String>()
 
@@ -83,9 +93,17 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
     }
 
     fun close() {
+        closed = true
         val stale = rpcConnection
         rpcConnection = null
-        stale?.channel?.let { runCatching { it.close(terminateRemote = false) } }
+        stale?.channel?.let { channel ->
+            channelReaper.launch { runCatching { channel.close(terminateRemote = false) } }
+        }
+    }
+
+    suspend fun closeBounded() {
+        closed = true
+        closeRpc()
     }
 
     private suspend fun <T> withRpc(
@@ -93,17 +111,23 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         timeoutMs: Long,
         timeoutMessage: String = "Core request timed out",
         block: suspend (RpcConnection) -> T,
-    ): T = rpcMutex.withLock {
-        withTimeoutOrNull(timeoutMs) {
+    ): T = withTimeoutOrNull(timeoutMs) {
+        rpcMutex.withLock {
             var attempt = 0
             while (true) {
+                if (closed) throw IOException("Core session closed")
                 val existing = rpcConnection?.takeIf { it.channel.isOpen }
+                if (existing == null && rpcConnection != null) closeRpc()
                 val reused = existing != null
                 val conn = existing ?: RpcConnection(ssh.exec(RemoteCommand.coreConnect(session))).also {
+                    if (closed) {
+                        withContext(NonCancellable) { it.channel.closeBounded() }
+                        throw IOException("Core session closed")
+                    }
                     rpcConnection = it
                 }
                 try {
-                    return@withTimeoutOrNull block(conn)
+                    return@withLock block(conn)
                 } catch (e: CoreRpcException) {
                     throw e
                 } catch (e: CancellationException) {
@@ -120,8 +144,8 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             }
             @Suppress("UNREACHABLE_CODE")
             error("Unreachable")
-        } ?: throw SocketTimeoutException(timeoutMessage)
-    }
+        }
+    } ?: throw SocketTimeoutException(timeoutMessage)
 
     private suspend fun call(
         method: String,
@@ -331,11 +355,20 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
     }, retryable = true).getValue("text").jsonPrimitive.content
 
     suspend fun send(terminal: String, text: String) {
-        // Core can wait up to a minute for another viewer to finish their draft.
-        call("terminal.send", buildJsonObject {
-            put("terminal", terminal)
-            put("text", text)
-        }, timeoutMs = 75_000)
+        if (closed) throw IOException("Core session closed")
+        // Core can wait up to a minute for another viewer to finish their draft. Run on a
+        // dedicated channel so waiting does not block snapshots, reads, or layout mutations.
+        withTimeoutOrNull(75_000) {
+            val conn = RpcConnection(ssh.exec(RemoteCommand.coreConnect(session)))
+            try {
+                conn.call("terminal.send", buildJsonObject {
+                    put("terminal", terminal)
+                    put("text", text)
+                })
+            } finally {
+                withContext(NonCancellable) { conn.channel.closeBounded() }
+            }
+        } ?: throw SocketTimeoutException("Delivery unconfirmed. Check the terminal output before sending again.")
     }
 
     suspend fun newTerminal(): String = call("terminal.run", buildJsonObject {
@@ -411,9 +444,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             if (current.layoutUnreadable) throw CoreLayoutRefusalException.unreadable()
             val state = MutableSharedState(current)
             val result = change(state)
-            val openTerminals = current.terminals
-                .filter { it.state == "live" || it.reason !in listOf("exited", "killed") }
-                .mapTo(HashSet()) { it.address }
+            val openTerminals = current.openTerminals
 
             val encoded = CoreLayoutEditor.encodeSharedDocuments(
                 spacesInput = state.spaces,
@@ -427,7 +458,8 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             )
             val finalAppDoc = editingApp?.invoke(encoded.appDoc) ?: encoded.appDoc
             val hasMetadata = encoded.metadataDoc.keys.any { it != "schema" }
-            val metaNeedsWrite = (current.metadataDoc != null || hasMetadata) &&
+            val metaNeedsWrite = encoded.writeMetadata &&
+                (current.metadataDoc != null || hasMetadata) &&
                 current.metadataDoc != encoded.metadataDoc
             val appNeedsWrite = current.appDoc != finalAppDoc
             if (!metaNeedsWrite && !appNeedsWrite) {
@@ -438,10 +470,14 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             val kept = current.terminals.filter { it.keep }.mapTo(HashSet()) { it.address }
             for (addr in current.adopted) {
                 if (addr in placed && addr !in kept) {
-                    conn.call("terminal.keep", buildJsonObject {
-                        put("terminal", addr)
-                        put("keep", true)
-                    })
+                    try {
+                        conn.call("terminal.keep", buildJsonObject {
+                            put("terminal", addr)
+                            put("keep", true)
+                        })
+                    } catch (e: CoreRpcException) {
+                        if (e.kind != "not_found") throw e
+                    }
                 }
             }
 
@@ -532,7 +568,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             }
             return spaceId
         } catch (e: Throwable) {
-            runCatching { killTerminals(listOf(address)) }
+            withContext(NonCancellable) { runCatching { killTerminals(listOf(address)) } }
             throw e
         } finally {
             releaseInFlight(listOf(address))
@@ -569,7 +605,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             }
             return address
         } catch (e: Throwable) {
-            runCatching { killTerminals(listOf(address)) }
+            withContext(NonCancellable) { runCatching { killTerminals(listOf(address)) } }
             throw e
         } finally {
             releaseInFlight(listOf(address))
@@ -600,7 +636,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             }
             return newAddress
         } catch (e: Throwable) {
-            runCatching { killTerminals(listOf(newAddress)) }
+            withContext(NonCancellable) { runCatching { killTerminals(listOf(newAddress)) } }
             throw e
         } finally {
             releaseInFlight(listOf(newAddress))
@@ -664,43 +700,49 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         }
     }
 
-    suspend fun closeTab(tabId: String) {
-        val doomed = LinkedHashSet<String>()
+    private suspend fun closeRemoving(selectDoomed: (MutableSharedState) -> Set<String>) {
+        var lastDoomed: Set<String> = emptySet()
+        val allHeld = LinkedHashSet<String>()
         try {
             mutateShared { state ->
-                val (sIdx, tIdx) = state.findTab(tabId) ?: return@mutateShared
-                val space = state.spaces[sIdx]
-                val tabs = space.tabs.toMutableList()
-                val removed = tabs.removeAt(tIdx)
-                state.spaces[sIdx] = space.copy(tabs = tabs)
-                val live = state.arrangement.terminals.filter { it.state == "live" }.mapTo(HashSet()) { it.address }
-                val hidden = CoreStructure.addressesOfTab(tabId, state.arrangement.baseDoc).intersect(live)
-                val batch = (removed.terminals + hidden).filter { it !in doomed }
-                holdInFlight(batch)
-                doomed.addAll(batch)
+                val releasePrior = lastDoomed
+                lastDoomed = emptySet()
+                val nextDoomed = selectDoomed(state)
+                val stale = releasePrior - nextDoomed
+                if (stale.isNotEmpty()) {
+                    releaseInFlight(stale)
+                    allHeld.removeAll(stale)
+                }
+                val added = nextDoomed - allHeld
+                if (added.isNotEmpty()) {
+                    holdInFlight(added)
+                    allHeld.addAll(added)
+                }
+                lastDoomed = nextDoomed
             }
-            if (doomed.isNotEmpty()) killTerminals(doomed.toList())
+            if (lastDoomed.isNotEmpty()) killTerminals(lastDoomed.toList())
         } finally {
-            releaseInFlight(doomed)
+            if (allHeld.isNotEmpty()) releaseInFlight(allHeld)
         }
     }
 
-    suspend fun closeSpace(spaceId: String) {
-        val doomed = LinkedHashSet<String>()
-        try {
-            mutateShared { state ->
-                val sIdx = state.spaces.indexOfFirst { it.id == spaceId }
-                if (sIdx < 0) return@mutateShared
-                val removed = state.spaces.removeAt(sIdx)
-                val live = state.arrangement.terminals.filter { it.state == "live" }.mapTo(HashSet()) { it.address }
-                val hidden = CoreStructure.addressesOfSpace(spaceId, state.arrangement.baseDoc).intersect(live)
-                val batch = (removed.terminals + hidden).filter { it !in doomed }
-                holdInFlight(batch)
-                doomed.addAll(batch)
-            }
-            if (doomed.isNotEmpty()) killTerminals(doomed.toList())
-        } finally {
-            releaseInFlight(doomed)
-        }
+    suspend fun closeTab(tabId: String) = closeRemoving { state ->
+        val (sIdx, tIdx) = state.findTab(tabId) ?: return@closeRemoving emptySet()
+        val space = state.spaces[sIdx]
+        val tabs = space.tabs.toMutableList()
+        val removed = tabs.removeAt(tIdx)
+        state.spaces[sIdx] = space.copy(tabs = tabs)
+        val live = state.arrangement.terminals.filter { it.state == "live" }.mapTo(HashSet()) { it.address }
+        val hidden = CoreStructure.addressesOfTab(tabId, state.arrangement.baseDoc).intersect(live)
+        (removed.terminals + hidden).toCollection(LinkedHashSet())
+    }
+
+    suspend fun closeSpace(spaceId: String) = closeRemoving { state ->
+        val sIdx = state.spaces.indexOfFirst { it.id == spaceId }
+        if (sIdx < 0) return@closeRemoving emptySet()
+        val removed = state.spaces.removeAt(sIdx)
+        val live = state.arrangement.terminals.filter { it.state == "live" }.mapTo(HashSet()) { it.address }
+        val hidden = CoreStructure.addressesOfSpace(spaceId, state.arrangement.baseDoc).intersect(live)
+        (removed.terminals + hidden).toCollection(LinkedHashSet())
     }
 }

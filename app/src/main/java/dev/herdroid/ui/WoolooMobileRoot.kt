@@ -30,11 +30,9 @@ import dev.herdroid.ui.session.SessionScreen
 import dev.herdroid.ui.session.SpaceScreen
 import dev.herdroid.ui.terminal.TerminalScreen
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.net.URLDecoder
 import java.util.Base64
-import java.net.URLEncoder
 
-private object Routes {
+internal object Routes {
     const val HOSTS = "hosts"
     const val EDIT = "edit?hostId={hostId}&link={link}"
     const val KEYS = "keys?import={import}"
@@ -44,17 +42,25 @@ private object Routes {
     const val SPACE = "space/{hostId}/{workspaceId}"
     const val TERMINAL = "terminal/{hostId}/{paneId}"
 
+    fun encodeArg(value: String): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray(Charsets.UTF_8))
+
+    fun decodeArg(encoded: String?): String =
+        if (encoded.isNullOrEmpty()) ""
+        else runCatching {
+            String(Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8)
+        }.getOrDefault("")
+
     fun edit(hostId: String?) = if (hostId == null) "edit" else "edit?hostId=$hostId"
     // Base64url so the link's own escaping survives navigation's query decoding untouched.
     fun edit(hostId: String?, link: String): String {
-        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(link.toByteArray())
+        val encoded = encodeArg(link)
         return if (hostId == null) "edit?link=$encoded" else "edit?hostId=$hostId&link=$encoded"
     }
     fun keys(import: Boolean = false) = "keys?import=$import"
     fun session(hostId: String) = "session/$hostId"
-    fun space(hostId: String, workspaceId: String) = "space/$hostId/${URLEncoder.encode(workspaceId, "UTF-8")}"
-    fun terminal(hostId: String, paneId: String) =
-        "terminal/$hostId/${URLEncoder.encode(paneId, "UTF-8")}"
+    fun space(hostId: String, workspaceId: String) = "space/$hostId/${encodeArg(workspaceId)}"
+    fun terminal(hostId: String, paneId: String) = "terminal/$hostId/${encodeArg(paneId)}"
 }
 
 @Composable
@@ -119,7 +125,10 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
     ) {
         composable(Routes.HOSTS) {
             HostsScreen(
-                onOpenAgent = { hostId, paneId -> nav.navigate(Routes.terminal(hostId, paneId)) },
+                onOpenAgent = { hostId, paneId ->
+                    nav.navigate(Routes.session(hostId)) { popUpTo(Routes.HOSTS) }
+                    nav.navigate(Routes.terminal(hostId, paneId))
+                },
                 onOpenHost = { nav.navigate(Routes.session(it)) },
                 onAddHost = { nav.navigate(Routes.edit(null)) },
                 onScanQr = { nav.navigate(Routes.SCAN) },
@@ -142,10 +151,14 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
                 hostId = entry.arguments?.getString("hostId"),
                 link = entry.arguments?.getString("link")?.let { String(Base64.getUrlDecoder().decode(it)) },
                 onDone = { savedId, connect ->
-                    nav.popBackStack()
                     if (connect && savedId != null) {
                         context.app.connections.get(savedId)?.retryNow()
-                        nav.navigate(Routes.session(savedId)) { launchSingleTop = true }
+                        nav.navigate(Routes.session(savedId)) {
+                            popUpTo(Routes.HOSTS) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    } else {
+                        nav.popBackStack()
                     }
                 },
                 onImportKey = { nav.navigate(Routes.keys(import = true)) },
@@ -174,7 +187,7 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
         }
         composable(Routes.SPACE) { entry ->
             val hostId = entry.arguments?.getString("hostId").orEmpty()
-            val workspaceId = URLDecoder.decode(entry.arguments?.getString("workspaceId").orEmpty(), "UTF-8")
+            val workspaceId = Routes.decodeArg(entry.arguments?.getString("workspaceId"))
             SpaceScreen(
                 hostId = hostId,
                 workspaceId = workspaceId,
@@ -185,14 +198,19 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
         }
         composable(Routes.TERMINAL) { entry ->
             val hostId = entry.arguments?.getString("hostId").orEmpty()
-            val paneId = URLDecoder.decode(entry.arguments?.getString("paneId").orEmpty(), "UTF-8")
+            val paneId = Routes.decodeArg(entry.arguments?.getString("paneId"))
             TerminalScreen(
                 hostId = hostId,
                 initialPaneId = paneId,
                 onBack = { nav.popBackStack() },
                 // An agent in another space: re-enter through that space so back stays honest.
                 onOpenInSpace = { workspaceId, otherPane ->
-                    nav.navigate(Routes.space(hostId, workspaceId)) { popUpTo(Routes.SESSION) }
+                    val popTarget = if (runCatching { nav.getBackStackEntry(Routes.SESSION) }.isSuccess) {
+                        Routes.SESSION
+                    } else {
+                        Routes.HOSTS
+                    }
+                    nav.navigate(Routes.space(hostId, workspaceId)) { popUpTo(popTarget) }
                     nav.navigate(Routes.terminal(hostId, otherPane))
                 },
                 onEditHost = { nav.navigate(Routes.edit(hostId)) },

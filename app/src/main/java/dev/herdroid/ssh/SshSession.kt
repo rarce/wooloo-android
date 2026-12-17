@@ -45,7 +45,9 @@ data class HostKeyChallenge(
 
 sealed interface SshCredential {
     data class Key(val provider: () -> KeyProvider) : SshCredential
-    data class Password(val password: String) : SshCredential
+    data class Password(val password: String) : SshCredential {
+        override fun toString() = "Password(***)"
+    }
 }
 
 class SshAuthException(message: String, cause: Throwable? = null) : Exception(message, cause)

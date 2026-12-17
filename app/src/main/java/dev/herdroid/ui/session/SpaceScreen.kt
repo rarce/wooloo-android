@@ -23,9 +23,11 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.ViewColumn
+import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +60,7 @@ import dev.herdroid.herdr.TabPanes
 import dev.herdroid.ui.components.SnapshotBanner
 import dev.herdroid.ui.components.ConnectionBanner
 import dev.herdroid.ui.components.ConnectionPrompts
+import dev.herdroid.ui.components.EmptyState
 import dev.herdroid.ui.components.StatusDot
 import dev.herdroid.ui.components.SessionListRow
 import dev.herdroid.ui.components.ListRowPosition
@@ -74,9 +77,16 @@ fun SpaceScreen(
     onEditHost: () -> Unit,
 ) {
     val app = LocalContext.current.app
+    var popped by remember { mutableStateOf(false) }
+    fun popOnce() {
+        if (!popped) {
+            popped = true
+            onBack()
+        }
+    }
     val connection = remember(hostId) { app.connections.connect(hostId) }
     if (connection == null) {
-        LaunchedEffect(Unit) { onBack() }
+        LaunchedEffect(Unit) { popOnce() }
         return
     }
     val core by connection.core.collectAsState()
@@ -94,7 +104,7 @@ fun SpaceScreen(
     var seen by remember { mutableStateOf(false) }
     LaunchedEffect(workspace, status, snapshotHealth.stale) {
         if (workspace != null) seen = true
-        else if (seen && status == ConnectionStatus.Connected && !snapshotHealth.stale) onBack()
+        else if (seen && status == ConnectionStatus.Connected && !snapshotHealth.stale) popOnce()
     }
 
     Scaffold(
@@ -103,17 +113,22 @@ fun SpaceScreen(
                 expandedHeight = maxOf(64.dp, 48.dp * LocalDensity.current.fontScale),
                 title = {
                     Column {
-                        Text(workspace?.label ?: "Space", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            workspace?.let { it.label.ifBlank { "Space ${it.number}" } } ?: "Space",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             connection.profile.displayName,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to spaces") }
+                    IconButton(onClick = ::popOnce) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to spaces") }
                 },
                 actions = {
                     if (workspace != null && !layoutLocked) {
@@ -132,7 +147,15 @@ fun SpaceScreen(
             Box(Modifier.weight(1f)) {
                 RefreshBox(connection) {
                     val snap = snapshot
-                    if (snap == null || workspace == null) {
+                    if (snap != null && workspace == null && status == ConnectionStatus.Connected && !snapshotHealth.stale && !seen) {
+                        EmptyState(
+                            icon = Icons.Outlined.Workspaces,
+                            title = "Space not found",
+                            body = "This space is no longer open.",
+                        ) {
+                            FilledTonalButton(onClick = ::popOnce) { Text("Back to spaces") }
+                        }
+                    } else if (snap == null || workspace == null) {
                         LoadingOrEmpty(status)
                     } else {
                         SpaceContent(

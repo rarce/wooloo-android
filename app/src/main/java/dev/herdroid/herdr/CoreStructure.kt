@@ -87,6 +87,7 @@ data class CoreArrangement(
     val adopted: List<String> = emptyList(),
     val paneTitles: Map<String, String> = emptyMap(),
     val layoutUnreadable: Boolean = false,
+    val openTerminals: Set<String> = emptySet(),
 )
 
 /** Lays out a pane tree in a grid of cells with a one-cell border between sides. */
@@ -591,6 +592,9 @@ object CoreStructure {
         excluding: Set<String> = emptySet(),
     ): CoreArrangement {
         val unreadable = !isReadable(appDoc)
+        val openTerminals = terminals
+            .filter { !it.address.contains("/") && (it.state == "live" || it.reason !in listOf("exited", "killed")) }
+            .mapTo(HashSet()) { it.address }
         val live = terminals.filter { it.state == "live" && !it.address.contains("/") }
         val alive = live.mapTo(HashSet()) { it.address }
         val byAddress = live.associateBy { it.address }
@@ -741,6 +745,7 @@ object CoreStructure {
             adopted = adopted,
             paneTitles = paneTitles,
             layoutUnreadable = unreadable,
+            openTerminals = openTerminals,
         )
     }
 

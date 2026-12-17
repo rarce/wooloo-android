@@ -1,5 +1,7 @@
 package dev.herdroid.data
 
+import java.util.Locale
+
 /** Identity of the machine and herdr namespace represented by a cached snapshot. */
 internal data class RemoteContextKey(
     val transport: Transport,
@@ -16,6 +18,6 @@ internal data class RemoteContextKey(
 )
 
 internal fun HostProfile.remoteContextKey() = RemoteContextKey(
-    transport, hostname.lowercase(), if (transport == Transport.CLOUDFLARE) 443 else port,
+    transport, hostname.lowercase(Locale.ROOT), if (transport == Transport.CLOUDFLARE) 443 else port,
     username, session, herdrPath, sessionMode, auth, keyId, hostKeyFingerprints.sorted(), accessClientId,
 )

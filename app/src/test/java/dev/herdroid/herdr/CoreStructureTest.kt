@@ -466,4 +466,18 @@ class CoreStructureTest {
         assertEquals("sp-owner", arrangement.crewSpaces["my-crew"])
         assertEquals(listOf("t1", "t2", "t3"), arrangement.spaces.first { it.id == "sp-owner" }.terminals)
     }
+
+    @Test fun reconcileSharedPreservesNonExitedTerminalsInOpenTerminals() {
+        val doc = json("""{"spaces":[{"id":"sp1","name":"s","tabs":[{"id":"tb1","root":{"type":"block","content":{"terminal":"t1"}}}]}]}""")
+        val arrangement = CoreStructure.reconcileShared(
+            appDoc = doc,
+            metadataDoc = null,
+            terminals = listOf(
+                CoreSession.Terminal("t1", 80, 24, state = "live"),
+                CoreSession.Terminal("t2", 80, 24, state = "starting", reason = null),
+                CoreSession.Terminal("t3", 80, 24, state = "closed", reason = "exited"),
+            ),
+        )
+        assertEquals(setOf("t1", "t2"), arrangement.openTerminals)
+    }
 }

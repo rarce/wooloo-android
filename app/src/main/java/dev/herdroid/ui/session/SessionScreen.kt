@@ -61,6 +61,7 @@ import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
 import android.widget.Toast
 import androidx.compose.runtime.rememberCoroutineScope
+import dev.herdroid.ssh.channelReaper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import dev.herdroid.herdr.WorkspaceInfo
@@ -142,7 +143,7 @@ fun SessionScreen(
                                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) },
                                 onClick = {
                                     menu = false
-                                    app.connections.disconnect(hostId)
+                                    channelReaper.launch { app.connections.disconnect(hostId) }
                                     onBack()
                                 },
                             )
@@ -166,7 +167,7 @@ fun SessionScreen(
                                 body = "This herdr-core session has no live terminals yet. Start a terminal to begin.",
                             ) {
                                 FilledTonalButton(
-                                    enabled = !startingTerminal,
+                                    enabled = status == ConnectionStatus.Connected && !startingTerminal,
                                     onClick = {
                                         if (startingTerminal) return@FilledTonalButton
                                         startingTerminal = true
@@ -195,7 +196,10 @@ fun SessionScreen(
                                 title = "No spaces yet",
                                 body = "This herdr session is empty. Create a space to start a shell or an agent.",
                             ) {
-                                FilledTonalButton(onClick = { ui.dialog = SessionDialog.NewSpace }) { Text("New space") }
+                                FilledTonalButton(
+                                    enabled = status == ConnectionStatus.Connected,
+                                    onClick = { ui.dialog = SessionDialog.NewSpace },
+                                ) { Text("New space") }
                             }
                         }
                         else -> SpacesContent(

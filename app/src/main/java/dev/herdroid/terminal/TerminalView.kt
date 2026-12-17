@@ -30,7 +30,9 @@ import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.TextAttribute
 import android.widget.OverScroller
+import androidx.annotation.RequiresApi
 import dev.herdroid.data.TerminalInputMode
 import kotlin.math.abs
 import kotlin.math.floor
@@ -254,6 +256,8 @@ class TerminalView(
     override fun onDetachedFromWindow() {
         removeCallbacks(blinkRunnable)
         removeCallbacks(restoreFocus)
+        removeCallbacks(flingRunnable)
+        scroller.forceFinished(true)
         inputConnection?.closeConnection()
         hardwareModifiers = 0
         super.onDetachedFromWindow()
@@ -316,7 +320,7 @@ class TerminalView(
     private fun contentScale(emu: TerminalEmulator): Float {
         val contentWidth = emu.cols * cellWidth
         val available = availableWidth()
-        if (!panWide) return if (contentWidth > available && contentWidth > 0) available / contentWidth else 1f
+        if (!panWide) return (if (contentWidth > available && contentWidth > 0) available / contentWidth else 1f).takeIf { it > 0f } ?: 1f
         if (!fitScreen) return 1f
         val contentHeight = emu.rows * cellHeight
         val byWidth = if (contentWidth > 0) available / contentWidth else 1f
@@ -624,13 +628,13 @@ class TerminalView(
         return true
     }
 
-    fun cellAt(px: Float, py: Float): Pair<Int, Int> {
+    fun cellAt(px: Float, py: Float): Pair<Int, Int> = synchronized(model.lock) {
         val emu = model.emulator
         val scale = contentScale(emu)
         val col = WideContent.column(px - paddingLeft, panX, cellWidth, scale, emu.cols)
         updatePanY(emu, scale)
         val row = ((py - paddingTop + panY) / (cellHeight * scale)).toInt().coerceIn(0, max(0, emu.rows - 1))
-        return col to row
+        col to row
     }
 
     // ---- Keyboard ---------------------------------------------------------------------
@@ -855,6 +859,15 @@ class TerminalView(
 
         override fun setComposingText(text: CharSequence, newCursorPosition: Int) =
             edit { super.setComposingText(text, newCursorPosition) }
+
+        @RequiresApi(34)
+        override fun replaceText(
+            start: Int,
+            end: Int,
+            text: CharSequence,
+            newCursorPosition: Int,
+            textAttribute: TextAttribute?,
+        ) = edit { super.replaceText(start, end, text, newCursorPosition, textAttribute) }
 
         override fun finishComposingText(): Boolean {
             if (closed) return false

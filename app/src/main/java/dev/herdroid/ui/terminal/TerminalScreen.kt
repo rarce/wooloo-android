@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -166,16 +167,15 @@ fun TerminalScreen(
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
 ) {
     val view = LocalView.current
-    DisposableEffect(view) {
+    val darkTheme = isSystemInDarkTheme()
+    DisposableEffect(view, darkTheme) {
         val window = (view.context as? Activity)?.window
         val bars = window?.let { WindowCompat.getInsetsController(it, view) }
-        val lightStatus = bars?.isAppearanceLightStatusBars
-        val lightNavigation = bars?.isAppearanceLightNavigationBars
         bars?.isAppearanceLightStatusBars = false
         bars?.isAppearanceLightNavigationBars = false
         onDispose {
-            lightStatus?.let { bars.isAppearanceLightStatusBars = it }
-            lightNavigation?.let { bars.isAppearanceLightNavigationBars = it }
+            bars?.isAppearanceLightStatusBars = !darkTheme
+            bars?.isAppearanceLightNavigationBars = !darkTheme
         }
     }
     WoolooMobileTheme(darkTheme = true) {
@@ -197,9 +197,16 @@ private fun TerminalScreenContent(
 ) {
     val context = LocalContext.current
     val app = context.app
+    var popped by remember { mutableStateOf(false) }
+    fun popOnce() {
+        if (!popped) {
+            popped = true
+            onBack()
+        }
+    }
     val connection = remember(hostId) { app.connections.connect(hostId) }
     if (connection == null) {
-        LaunchedEffect(Unit) { onBack() }
+        LaunchedEffect(Unit) { popOnce() }
         return
     }
     var paneId by rememberSaveable { mutableStateOf(initialPaneId) }
@@ -232,9 +239,14 @@ private fun TerminalScreenContent(
         controller.setPaneSize(if (isCore) null else paneRect?.width, if (isCore) null else paneRect?.height)
     }
     var fitScreen by rememberSaveable { mutableStateOf(false) }
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     DisposableEffect(controller) { onDispose { controller.dispose() } }
-    LaunchedEffect(isCore, paneId, controller.state, agent?.agentStatus, agent?.stateChangeSeq) {
-        if (isCore && controller.state == PaneState.Live && agent?.agentStatus == AgentStatus.DONE) {
+    LaunchedEffect(isCore, paneId, controller.state, agent?.agentStatus, agent?.stateChangeSeq, lifecycleState) {
+        if (lifecycleState == Lifecycle.State.RESUMED &&
+            isCore &&
+            controller.state == PaneState.Live &&
+            agent?.agentStatus == AgentStatus.DONE
+        ) {
             connection.markPaneSeen(paneId)
         }
     }
@@ -247,7 +259,6 @@ private fun TerminalScreenContent(
     var longPress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
-    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
         controller.state is PaneState.Live && !controller.readOnly &&
         !composer && !readingTerminal && !menu && longPress == null && !renaming && !closing && prompt == null
@@ -292,13 +303,14 @@ private fun TerminalScreenContent(
     // A pane that disappears from the session (closed elsewhere) sends us back. Only once we
     // have seen it: a pane we just created by splitting isn't in the snapshot yet.
     var paneSeen by remember(paneId) { mutableStateOf(false) }
+    var closingLocally by remember(paneId) { mutableStateOf(false) }
     LaunchedEffect(snapshot, paneId, status, snapshotHealth.stale) {
         val snap = snapshot ?: return@LaunchedEffect
         if (snap.pane(paneId) != null) {
             paneSeen = true
-        } else if (paneSeen && status == ConnectionStatus.Connected && !snapshotHealth.stale) {
+        } else if (paneSeen && status == ConnectionStatus.Connected && !snapshotHealth.stale && !popped && !closingLocally) {
             Toast.makeText(context, "That pane was closed", Toast.LENGTH_SHORT).show()
-            onBack()
+            popOnce()
         }
     }
 
@@ -317,7 +329,7 @@ private fun TerminalScreenContent(
                 agentStatus = agent?.agentStatus,
                 agentLabel = agent?.statusLabel(),
                 metrics = { PaneMetrics(connection, agent?.agent ?: pane?.agent) },
-                onBack = onBack,
+                onBack = ::popOnce,
                 menu = menu,
                 onMenu = { menu = it },
                 readOnly = controller.readOnly,
@@ -520,9 +532,24 @@ private fun TerminalScreenContent(
                     )
                 }
                 if (link != null) {
-                    SheetItem(Icons.Outlined.OpenInBrowser, "Open link") {
-                        longPress = null
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                    val safeWebLink = link.takeIf {
+                        runCatching { Uri.parse(it).scheme?.lowercase(java.util.Locale.ROOT) }
+                            .getOrNull() in setOf("http", "https")
+                    }
+                    Text(
+                        link,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                    )
+                    if (safeWebLink != null) {
+                        SheetItem(Icons.Outlined.OpenInBrowser, "Open link") {
+                            longPress = null
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeWebLink))) }
+                                .onFailure { Toast.makeText(context, "No app available to open this link", Toast.LENGTH_SHORT).show() }
+                        }
                     }
                     SheetItem(Icons.Outlined.ContentCopy, "Copy link") {
                         longPress = null
@@ -566,10 +593,15 @@ private fun TerminalScreenContent(
             confirm = "Close pane",
             onDismiss = { closing = false },
         ) {
+            closing = false
+            closingLocally = true
             scope.launch {
                 connection.closePane(paneId)
-                    .onSuccess { onBack() }
-                    .onFailure { Toast.makeText(context, "Close pane failed: ${it.message}", Toast.LENGTH_LONG).show() }
+                    .onSuccess { popOnce() }
+                    .onFailure {
+                        closingLocally = false
+                        Toast.makeText(context, "Close pane failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
             }
         }
     }
