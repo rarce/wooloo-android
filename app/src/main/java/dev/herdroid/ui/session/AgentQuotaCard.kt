@@ -80,7 +80,7 @@ internal fun AgentQuotaCard(connection: HerdrConnection, modifier: Modifier = Mo
             !enabled -> colors.outline to "Quotas off"
             states.isEmpty() -> colors.outline to "No quota data"
             states.values.any { it.quota == null } -> colors.error to "Quota unavailable"
-            states.values.any { it.failure != null } -> colors.tertiary to "Showing last known quota"
+            states.values.any { it.failure != null } -> colors.onSurfaceVariant to "Showing last known quota"
             else -> colors.primary to "Quota available"
         },
         collapsed = collapsed,
@@ -150,7 +150,7 @@ private fun Provider(provider: AgentProvider, state: AgentQuotaMonitor.State, no
             val (dot, health) = when {
                 state.failure == null -> colors.primary to "Quota available"
                 state.quota == null -> colors.error to "Quota unavailable"
-                else -> colors.tertiary to "Showing last known quota"
+                else -> colors.onSurfaceVariant to "Showing last known quota"
             }
             Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
             Text(provider.title, Modifier.semantics { stateDescription = health }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
