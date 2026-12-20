@@ -63,7 +63,7 @@ fun DrawScope.drawStatusMark(status: AgentStatus, style: StatusIndicators, color
     val ring = { drawCircle(color, r - stroke / 2, style = Stroke(stroke)) }
     when {
         // Small, but not a speck: at a tab header's size a smaller one all but disappeared.
-        status == AgentStatus.UNKNOWN -> drawCircle(color, r * 0.5f)
+        status == AgentStatus.UNKNOWN -> drawCircle(color, r * 0.6f)
         status == AgentStatus.IDLE -> ring()
         style == StatusIndicators.DOTS -> drawCircle(color, r)
         status == AgentStatus.WORKING -> {

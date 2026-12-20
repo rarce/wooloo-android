@@ -154,7 +154,6 @@ fun ComposerSheet(
     onDismiss: () -> Unit,
     onQuickReply: (QuickReply) -> Unit,
     onSend: suspend (text: String, images: List<File>, uploads: AttachmentUploads) -> Result<Unit>,
-    pickImagesOnOpen: Boolean = false,
     answers: List<QuickReply> = emptyList(),
     watchOnly: Boolean = false,
     canTakeControl: Boolean = true,
@@ -203,11 +202,6 @@ fun ComposerSheet(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_IMAGES)) { uris ->
         uris.take(MAX_IMAGES - images.size).forEach { attach(it) }
-    }
-    LaunchedEffect(Unit) {
-        if (pickImagesOnOpen && !shellWatching) {
-            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        }
     }
     // Images committed by the keyboard (Gboard clipboard, screenshots, stickers) or pasted.
     val receiver = remember {
@@ -375,8 +369,6 @@ fun ComposerSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 12.dp),
                     )
-                } else {
-                    Spacer(Modifier.height(0.dp))
                 }
             }
         }

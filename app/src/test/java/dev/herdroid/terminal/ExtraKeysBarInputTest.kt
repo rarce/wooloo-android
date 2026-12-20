@@ -40,8 +40,7 @@ import org.robolectric.annotation.GraphicsMode
 class ExtraKeysBarInputTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun imageAndConversationButtonsAreVisibleAndOpenTheirOwnActions() {
-        var attachments = 0
+    @Test fun conversationAndInputModeButtonsOpenTheirOwnActions() {
         var conversations = 0
         val inputMode = mutableStateOf(TerminalInputMode.PROSE)
         compose.setContent {
@@ -50,16 +49,18 @@ class ExtraKeysBarInputTest {
                     onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {},
                     onComposer = { conversations++ }, composerHighlighted = false,
                     inputMode = inputMode.value, onInputModeChange = { inputMode.value = it },
-                    onAttachImage = { attachments++ }, modifier = Modifier.testTag("keys"))
+                    modifier = Modifier.testTag("keys"))
             }
         }
         compose.onNodeWithTag("keys").assertHeightIsEqualTo(48.dp)
         compose.onNodeWithContentDescription("Escape").assertHeightIsEqualTo(48.dp)
-        compose.onNodeWithContentDescription("Attach images").assertHeightIsEqualTo(48.dp).assertIsDisplayed().performTouchInput { click() }
-        compose.runOnIdle { assertEquals(1, attachments); assertEquals(0, conversations) }
+        // Images attach from the composer: the bar has no key of its own for them.
+        compose.onNodeWithContentDescription("Attach images").assertDoesNotExist()
         compose.onNodeWithContentDescription("Compose prompt").assertIsDisplayed().performTouchInput { click() }
-        compose.runOnIdle { assertEquals(1, attachments); assertEquals(1, conversations) }
-        val mode = compose.onNodeWithContentDescription("Terminal input mode").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, conversations) }
+        // The input mode key ends the scrolling row.
+        val mode = compose.onNodeWithContentDescription("Terminal input mode").performScrollTo()
+            .assertHeightIsEqualTo(48.dp).assertIsDisplayed()
         mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Prose"))
             .performTouchInput { click() }
         mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Command"))
@@ -76,9 +77,13 @@ class ExtraKeysBarInputTest {
             }
         }
         val order = listOf("Escape", "Tab", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "Enter",
-            "Control", "Shift", "Alt", "Control C", "Slash")
+            "Control", "Shift", "Alt", "Control C", "Slash", "Page down", "Paste", "Terminal input mode")
         val lefts = order.map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().positionInRoot.x }
         assertEquals(lefts.sorted(), lefts)
+        // Only the keyboard and composer keys stay fixed, at the end.
+        val tail = listOf("Toggle keyboard", "Compose prompt")
+            .map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().positionInRoot.x }
+        assertEquals(tail.sorted(), tail)
     }
 
     @Test fun longPressingTheInputModeKeyExplainsIt() {
@@ -90,14 +95,14 @@ class ExtraKeysBarInputTest {
                     composerHighlighted = false, inputMode = inputMode.value, onInputModeChange = { inputMode.value = it })
             }
         }
-        compose.onNodeWithContentDescription("Terminal input mode").performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("Terminal input mode").performScrollTo().performTouchInput { longClick() }
         compose.onNodeWithText(InputModeCopy.TOOLTIP).assertExists()
         // The long press only explains: the mode is unchanged.
         compose.runOnIdle { assertEquals(TerminalInputMode.PROSE, inputMode.value) }
     }
 
     @Config(qualifiers = "w411dp-h891dp-night-xxhdpi")
-    @Test fun arrowsFitBeforeScrollingAtTerminalScreenshotWidth() {
+    @Test fun allFourArrowsFitBeforeScrollingAtTerminalScreenshotWidth() {
         val modifiers = ModifierState().apply { ctrl = true }
         compose.setContent {
             WoolooMobileTheme(darkTheme = true) {
@@ -107,11 +112,15 @@ class ExtraKeysBarInputTest {
             }
         }
         compose.onNodeWithContentDescription("Tab").assertTouchWidthIsEqualTo(48.dp)
-        val down = compose.onNodeWithContentDescription("Down arrow").fetchSemanticsNode()
-        assertEquals(down.size.width.toFloat(), down.boundsInRoot.width, 0f)
-        // The next key is cut by the row's edge, which says the row scrolls.
-        val up = compose.onNodeWithContentDescription("Up arrow").fetchSemanticsNode()
-        assertTrue(up.boundsInRoot.width in 1f..(up.size.width - 1f))
+        // esc, tab and every arrow are whole on screen without scrolling.
+        listOf("Escape", "Tab", "Left arrow", "Down arrow", "Up arrow", "Right arrow").forEach { name ->
+            val key = compose.onNodeWithContentDescription(name).fetchSemanticsNode()
+            assertEquals("$name is cut", key.size.width.toFloat(), key.boundsInRoot.width, 0f)
+        }
+        // Enter shows at least in part, under the fade, which says the row scrolls.
+        val enter = compose.onNodeWithContentDescription("Enter").fetchSemanticsNode()
+        assertTrue("Enter is ${enter.boundsInRoot.width}px visible", enter.boundsInRoot.width >= 1f)
+        assertTrue(enter.boundsInRoot.width < enter.size.width)
     }
 
     @Test fun everyKeyIsANamedButtonWithAtLeastA48dpTouchBox() {
@@ -124,8 +133,8 @@ class ExtraKeysBarInputTest {
         }
         val keys = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .fetchSemanticsNodes(atLeastOneRootRequired = true)
-        // esc … paste, then input mode, keyboard, images and composer.
-        assertEquals(26, keys.size)
+        // esc … paste and input mode, then keyboard and composer.
+        assertEquals(25, keys.size)
         val min = with(compose.density) { 48.dp.roundToPx() }
         keys.forEach { key ->
             val name = key.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull()
