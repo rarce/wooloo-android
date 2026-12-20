@@ -267,14 +267,14 @@ private fun subtitle(
     isCore: Boolean = false,
 ): String =
     when (status) {
-        ConnectionStatus.Connected -> buildString {
-            append("Session ").append(connection.profile.session)
-            if (isCore) {
-                append(", herdr-core")
-                snapshot?.let { if (it.version.isNotBlank()) append(" ").append(it.version) }
-            } else {
-                snapshot?.let { if (it.version.isNotBlank()) append(", herdr ").append(it.version) }
-            }
+        ConnectionStatus.Connected -> {
+            val version = snapshot?.version?.takeIf { it.isNotBlank() }
+            listOfNotNull(
+                // Named only when it isn't herdr's default session, which needs no mention.
+                connection.profile.session.takeIf { it != "default" }?.let { "Session $it" },
+                if (isCore) listOfNotNull("herdr-core", version).joinToString(" ")
+                else version?.let { "herdr $it" },
+            ).joinToString(", ").ifEmpty { "Connected" }
         }
         is ConnectionStatus.Connecting -> "Connecting…"
         is ConnectionStatus.Reconnecting -> "Offline, showing the last known state"

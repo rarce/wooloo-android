@@ -63,4 +63,12 @@ class PaneMetricsModelTest {
         assertEquals("GPU 50% ×2", gpuMetricText(stats(0.2, 0.8)))
         assertEquals("GPU – ×2", gpuMetricText(stats(null, null)))
     }
+
+    @Test fun hostReadingsAreLeftOutUntilTheyArrive() {
+        assertNull(hostMetricText(null))
+        val first = HostStats(HostSample("h", memoryUsed = 4, memoryTotal = 10), null)
+        assertEquals("RAM 40%", hostMetricText(first))
+        assertEquals("CPU 12% · RAM 40%", hostMetricText(first.copy(cpuUsage = 0.12)))
+        assertNull(hostMetricText(HostStats(HostSample("h"), Double.NaN)))
+    }
 }

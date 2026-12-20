@@ -68,13 +68,16 @@ internal fun PaneMetrics(connection: HerdrConnection, agent: String?) {
 internal fun PaneMetricsContent(stats: HostStats?, quotaText: String?) {
     val expanded = LocalDensity.current.fontScale > 1.3f || LocalConfiguration.current.screenWidthDp < 360
     Column((if (expanded) Modifier.fillMaxWidth() else Modifier.widthIn(max = 150.dp)).padding(horizontal = 6.dp)) {
-        Text(
-            "CPU ${metricPercent(stats?.cpuUsage)} · RAM ${metricPercent(stats?.memoryFraction)}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = if (expanded) Int.MAX_VALUE else 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
+        // CPU usage needs a second sample: until then it is left out rather than shown as "–".
+        hostMetricText(stats)?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (expanded) Int.MAX_VALUE else 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
         gpuMetricText(stats)?.let {
             Text(
                 it,

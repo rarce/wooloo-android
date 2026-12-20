@@ -14,6 +14,13 @@ internal fun paneProvider(agent: String?): AgentProvider? = when (agent?.trim()?
 internal fun metricPercent(value: Double?): String =
     value?.takeIf { it.isFinite() }?.let { "${(it.coerceIn(0.0, 1.0) * 100).roundToInt()}%" } ?: "–"
 
+/** "CPU 12% · RAM 40%", with only the readings there are so far; null before any. */
+internal fun hostMetricText(stats: HostStats?): String? =
+    listOfNotNull(
+        stats?.cpuUsage?.takeIf { it.isFinite() }?.let { "CPU ${metricPercent(it)}" },
+        stats?.memoryFraction?.takeIf { it.isFinite() }?.let { "RAM ${metricPercent(it)}" },
+    ).joinToString(" · ").ifEmpty { null }
+
 /** "GPU 37%", or the mean with a count ("GPU 50% ×2"); null when the host reports no GPU. */
 internal fun gpuMetricText(stats: HostStats?): String? {
     val gpus = stats?.sample?.gpus.orEmpty()

@@ -273,7 +273,7 @@ private fun TabHeader(
     Column(modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!plain) StatusDot(tab.agentStatus, size = 6.dp)
+                if (!plain) StatusDot(tab.agentStatus, size = 8.dp)
                 Text(
                     if (plain) "Panes" else tab.displayLabel,
                     style = MaterialTheme.typography.titleSmall,
@@ -336,8 +336,8 @@ private fun TabHeader(
 
 /** Agent and shell rows share a leading slot, so their names line up within a tab. */
 @Composable
-private fun LeadingSlot(content: @Composable () -> Unit) {
-    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { content() }
+private fun LeadingSlot(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(modifier.size(18.dp), contentAlignment = Alignment.Center) { content() }
 }
 
 /** All agent states use one compact row, so state changes never resize or reorder the list. */
@@ -355,7 +355,15 @@ internal fun AgentRow(
         onLongClick = onLongClick,
         actionLabel = "Pane actions",
         position = position,
-        leading = { LeadingSlot { StatusDot(agent.agentStatus, size = 8.dp) } },
+        // With large text the row runs to several lines: its mark stays by the name, on the first.
+        leading = {
+            val largeText = LocalDensity.current.fontScale > 1.3f
+            val nameLine = with(LocalDensity.current) { MaterialTheme.typography.titleMedium.lineHeight.toDp() }
+            LeadingSlot(if (largeText) Modifier.padding(top = ((nameLine - 18.dp) / 2).coerceAtLeast(0.dp)) else Modifier) {
+                StatusDot(agent.agentStatus, size = 8.dp)
+            }
+        },
+        leadingAlignment = if (LocalDensity.current.fontScale > 1.3f) Alignment.Top else Alignment.CenterVertically,
         focused = agent.focused,
         trailing = {
             IconButton(onClick = onReply, enabled = canReply) {
