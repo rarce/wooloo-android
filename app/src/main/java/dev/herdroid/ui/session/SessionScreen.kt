@@ -1,5 +1,6 @@
 package dev.herdroid.ui.session
 
+import dev.herdroid.ui.components.ReadableWidth
 import androidx.compose.foundation.background
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -304,17 +305,19 @@ internal fun SpacesContent(
     onSpaceAction: ((SessionDialog) -> Unit)? = null,
     details: (@Composable () -> Unit)? = null,
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        item(key = "title") { SectionLabel("Spaces", snapshot.workspaces.size) }
-        itemsIndexed(snapshot.workspaces, key = { _, it -> "ws-" + it.workspaceId }) { index, workspace ->
-            SpaceCard(workspace, snapshot, ListRowPosition.at(index, snapshot.workspaces.size), onOpen = { onOpenSpace(workspace.workspaceId) }, onAction = onSpaceAction)
+    ReadableWidth { gutter ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = gutter, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
+            item(key = "title") { SectionLabel("Spaces", snapshot.workspaces.size) }
+            itemsIndexed(snapshot.workspaces, key = { _, it -> "ws-" + it.workspaceId }) { index, workspace ->
+                SpaceCard(workspace, snapshot, ListRowPosition.at(index, snapshot.workspaces.size), onOpen = { onOpenSpace(workspace.workspaceId) }, onAction = onSpaceAction)
+            }
+            details?.let { item(key = "host-details") { Box(Modifier.padding(top = 12.dp)) { it() } } }
+            item { Spacer(Modifier.height(48.dp)) }
         }
-        details?.let { item(key = "host-details") { Box(Modifier.padding(top = 12.dp)) { it() } } }
-        item { Spacer(Modifier.height(48.dp)) }
     }
 }
 

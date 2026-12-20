@@ -11,6 +11,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,6 +61,14 @@ class QuickAnswersMultiSelectTest {
         compose.onNodeWithText("Apple").assert(state(ToggleableState.On))
         compose.onNodeWithText("Type something").performScrollTo()
             .assert(role(Role.Checkbox)).assert(state(ToggleableState.Off))
+    }
+
+    @Test fun everyAnswerHasA48dpTouchHeight() {
+        compose.setContent { WoolooMobileTheme { prompt(*fruits).let { QuickAnswers(it.options, it.advance) { true } } } }
+        val min = with(compose.density) { 48.dp.roundToPx() }
+        val answers = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes()
+        assertTrue(answers.size >= 3)
+        answers.forEach { assertTrue("answer is ${it.size.height}px tall", it.size.height >= min) }
     }
 
     @Test fun nextMovesTheFocusOntoTheRowAndPressesEnter() {

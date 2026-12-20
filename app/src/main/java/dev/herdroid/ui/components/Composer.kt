@@ -367,7 +367,7 @@ private fun ComposerField(
 }
 
 @Composable
-private fun AttachmentThumbnail(file: File, enabled: Boolean, onRemove: () -> Unit) {
+internal fun AttachmentThumbnail(file: File, enabled: Boolean, onRemove: () -> Unit) {
     val px = with(LocalDensity.current) { THUMB_SIZE.roundToPx() }
     val bitmap by produceState<ImageBitmap?>(null, file) {
         value = withContext(Dispatchers.IO) { ImageAttachments.thumbnail(file, px)?.asImageBitmap() }

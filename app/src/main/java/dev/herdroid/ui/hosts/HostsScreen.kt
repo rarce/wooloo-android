@@ -1,5 +1,6 @@
 package dev.herdroid.ui.hosts
 
+import dev.herdroid.ui.components.ReadableWidth
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
@@ -171,67 +172,69 @@ fun HostsScreen(
                     }
                 }
             }
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp,
-                    top = padding.calculateTopPadding() + 4.dp,
-                    bottom = padding.calculateBottomPadding() + 96.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                itemsIndexed(hosts, key = { _, host -> host.id }) { index, host ->
-                    HostCard(
-                        host = host,
-                        position = ListRowPosition.at(index, hosts.size),
-                        connection = connections[host.id],
-                        onOpen = { onOpenHost(host.id) },
-                        onEdit = { onEditHost(host.id) },
-                        onDisconnect = {
-                            edits.submit(scope, "Could not disconnect this machine. Try again.",
-                                work = { app.connections.disconnect(host.id) })
-                        },
-                        onDelete = { if (!edits.busy) pendingDelete = host },
-                    )
-                }
-                if (waiting.isNotEmpty()) {
-                    item { Spacer(Modifier.height(12.dp)) }
-                    item {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(role = Role.Button) { expanded = !expanded }
-                                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                                .heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            StatusDot(waiting.first().agent.agentStatus)
-                            Text("Needs your reply", style = MaterialTheme.typography.titleMedium)
-                            Text(waiting.size.toString(), Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
-                        }
+            ReadableWidth { gutter ->
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = gutter, end = gutter,
+                        top = padding.calculateTopPadding() + 4.dp,
+                        bottom = padding.calculateBottomPadding() + 96.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    itemsIndexed(hosts, key = { _, host -> host.id }) { index, host ->
+                        HostCard(
+                            host = host,
+                            position = ListRowPosition.at(index, hosts.size),
+                            connection = connections[host.id],
+                            onOpen = { onOpenHost(host.id) },
+                            onEdit = { onEditHost(host.id) },
+                            onDisconnect = {
+                                edits.submit(scope, "Could not disconnect this machine. Try again.",
+                                    work = { app.connections.disconnect(host.id) })
+                            },
+                            onDelete = { if (!edits.busy) pendingDelete = host },
+                        )
                     }
-                    if (expanded) {
-                        itemsIndexed(waiting, key = { _, row -> "reply:${row.host.id.length}:${row.host.id}:${row.agent.paneId}" }) { index, row ->
-                            val top = if (index == 0) 14.dp else 0.dp
-                            val bottom = if (index == waiting.lastIndex) 14.dp else 0.dp
-                            Surface(
-                                shape = RoundedCornerShape(top, top, bottom, bottom),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
+                    if (waiting.isNotEmpty()) {
+                        item { Spacer(Modifier.height(12.dp)) }
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable(role = Role.Button) { expanded = !expanded }
+                                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                                    .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Column(Modifier.fillMaxWidth().clickable(enabled = row.live, role = Role.Button,
-                                    onClickLabel = "Open terminal") { onOpenAgent(row.host.id, row.agent.paneId) }) {
-                                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(row.agent.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(row.agent.subtitle.orEmpty(), style = MaterialTheme.typography.bodyMedium,
-                                            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(listOfNotNull(row.host.displayName, row.space, "Cached".takeUnless { row.live })
-                                            .joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                StatusDot(waiting.first().agent.agentStatus)
+                                Text("Needs your reply", style = MaterialTheme.typography.titleMedium)
+                                Text(waiting.size.toString(), Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+                            }
+                        }
+                        if (expanded) {
+                            itemsIndexed(waiting, key = { _, row -> "reply:${row.host.id.length}:${row.host.id}:${row.agent.paneId}" }) { index, row ->
+                                val top = if (index == 0) 14.dp else 0.dp
+                                val bottom = if (index == waiting.lastIndex) 14.dp else 0.dp
+                                Surface(
+                                    shape = RoundedCornerShape(top, top, bottom, bottom),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Column(Modifier.fillMaxWidth().clickable(enabled = row.live, role = Role.Button,
+                                        onClickLabel = "Open terminal") { onOpenAgent(row.host.id, row.agent.paneId) }) {
+                                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(row.agent.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(row.agent.subtitle.orEmpty(), style = MaterialTheme.typography.bodyMedium,
+                                                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(listOfNotNull(row.host.displayName, row.space, "Cached".takeUnless { row.live })
+                                                .joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (index < waiting.lastIndex) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                                     }
-                                    if (index < waiting.lastIndex) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                                 }
                             }
                         }

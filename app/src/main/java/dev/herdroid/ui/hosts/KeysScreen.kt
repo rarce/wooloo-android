@@ -1,5 +1,6 @@
 package dev.herdroid.ui.hosts
 
+import dev.herdroid.ui.components.ReadableWidth
 import kotlinx.coroutines.launch
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.layout.Arrangement
@@ -97,24 +98,26 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
                 }
             }
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp, padding.calculateTopPadding() + 8.dp, 16.dp, padding.calculateBottomPadding() + 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(keys, key = { it.id }) { key ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        shape = RoundedCornerShape(20.dp),
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(key.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(key.fingerprint, fontFamily = Mono, style = MaterialTheme.typography.bodySmall)
+            ReadableWidth { gutter ->
+                LazyColumn(
+                    contentPadding = PaddingValues(gutter, padding.calculateTopPadding() + 8.dp, gutter, padding.calculateBottomPadding() + 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(keys, key = { it.id }) { key ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(key.name, style = MaterialTheme.typography.titleMedium)
+                                        Text(key.fingerprint, fontFamily = Mono, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    IconButton(enabled = !edits.busy, onClick = { if (!edits.busy) deleting = key }) { Icon(Icons.Outlined.Delete, "Delete key") }
                                 }
-                                IconButton(enabled = !edits.busy, onClick = { if (!edits.busy) deleting = key }) { Icon(Icons.Outlined.Delete, "Delete key") }
+                                PublicKeyCard(key) { scope.launch { snackbar.showSnackbar("Public key copied") } }
                             }
-                            PublicKeyCard(key) { scope.launch { snackbar.showSnackbar("Public key copied") } }
                         }
                     }
                 }
