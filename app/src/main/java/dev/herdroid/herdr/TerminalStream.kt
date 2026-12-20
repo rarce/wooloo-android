@@ -64,6 +64,8 @@ interface TerminalStream {
     fun input(text: String)
     fun tryInput(text: String): Boolean
     fun inputBytes(bytes: ByteArray)
+    /** The emulator's answer to a terminal query the server forwarded; streams whose server answers itself drop it. */
+    fun reply(bytes: ByteArray) = Unit
     fun resize(cols: Int, rows: Int, cellWidthPx: Int = 0, cellHeightPx: Int = 0)
     fun scroll(up: Boolean, lines: Int, column: Int? = null, row: Int? = null)
     fun mouse(action: MouseAction, column: Int, row: Int, button: String = "left")

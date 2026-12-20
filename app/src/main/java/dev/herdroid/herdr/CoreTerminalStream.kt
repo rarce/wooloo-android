@@ -153,6 +153,11 @@ class CoreTerminalStream private constructor(
         attachment.writeBytes(bytes)
     }
 
+    override fun reply(bytes: ByteArray) {
+        if (bytes.isEmpty() || readOnly || isClosed || !ready) return
+        attachment.reply(bytes)
+    }
+
     override fun resize(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
         if (readOnly || isClosed || !validSize(cols, rows)) return
         val emit = synchronized(resizeLock) {

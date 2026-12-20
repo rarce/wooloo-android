@@ -58,6 +58,39 @@ class CoreAttachmentTest {
         assertEquals(5, Integer.reverseBytes(reader.readInt()))
     }
 
+    private fun sentKinds(features: String, attachConfirms: Boolean): List<Int> {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).apply {
+            writeBytes("""{"id":1,"result":{"generation":1,"framed":true,"features":[$features]}}""" + "\n")
+            frame(0, 0, """{"id":2,"result":{"channel":5,"automatic_input":$attachConfirms,"terminal":{"cols":80,"rows":24}}}""".toByteArray())
+            frame(5, 2, byteArrayOf())
+        }
+        val wire = Wire(bytes.toByteArray())
+        val attachment = CoreAttachment(wire, false)
+        runBlocking {
+            attachment.run("t1", 80, 24, { _, _ -> }, {}, {
+                assertTrue(attachment.reply("\u001b_Gi=31;OK\u001b\\".toByteArray()))
+                kotlinx.coroutines.delay(50)
+            })
+        }
+        val reader = DataInputStream(wire.stdin.toByteArray().inputStream())
+        while (reader.readUnsignedByte() != 10) { }
+        val kinds = mutableListOf<Int>()
+        while (reader.available() > 0) {
+            reader.readInt()
+            kinds += reader.readUnsignedByte()
+            reader.skipBytes(Integer.reverseBytes(reader.readInt()))
+        }
+        return kinds.drop(1) // The attach request.
+    }
+
+    @Test fun repliesUseAutomaticInputOnlyWhenBothSidesConfirmIt() {
+        assertEquals(listOf(6, 2), sentKinds("\"automatic_input\"", true))
+        assertEquals(listOf(0, 2), sentKinds("\"automatic_input\"", false))
+        assertEquals(listOf(0, 2), sentKinds("", true))
+        assertFalse(CoreAttachment(stream {}, true).reply("x".toByteArray()))
+    }
+
     @Test fun queuedInputDoesNotBlockNewGridSizes() {
         val attachment = CoreAttachment(stream {}, false)
         repeat(64) { assertTrue(attachment.type("x")) }

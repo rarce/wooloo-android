@@ -236,6 +236,8 @@ class TerminalController internal constructor(
                     when (event) {
                         is TerminalEvent.Frame -> {
                             if (!applyFrame(openingGeneration, event)) return@collect
+                            // Queries the server forwarded to this viewer (kitty graphics support).
+                            for (reply in synchronized(model.lock) { model.emulator.takeReplies() }) opened.reply(reply)
                             // Every stream's first frame, including a watcher's quiet reopen.
                             if (!rendered) {
                                 rendered = true

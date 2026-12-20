@@ -261,6 +261,15 @@ class TerminalRecoveryTest {
         await { controller.state == PaneState.Offline }
         connection.status.value = ConnectionStatus.Connected
     }
+    @Test(timeout = 10_000) fun graphicsQueryRepliesGoBackToTheStream(): Unit = runBlocking {
+        startLive()
+        // ESC _ G i=31,s=1,v=1,a=q,t=d,f=24;AAAA ESC \ (the kitty graphics support query)
+        val query = java.util.Base64.getEncoder().encodeToString("\u001b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\u001b\\".toByteArray())
+        connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":24,"bytes":"$query"}""")
+        await { connection.replies.isNotEmpty() }
+        assertEquals(listOf("\u001b_Gi=31;OK\u001b\\"), connection.replies)
+    }
+
     private suspend fun await(timeoutMs: Long = 3000, condition: () -> Boolean) = withTimeout(timeoutMs) {
         while (!condition()) delay(5)
     }
@@ -272,6 +281,7 @@ class TerminalRecoveryTest {
         val takeovers = CopyOnWriteArrayList<Boolean>()
         val observers = CopyOnWriteArrayList<Boolean>()
         val sizes = CopyOnWriteArrayList<Pair<Int, Int>>()
+        val replies = CopyOnWriteArrayList<String>()
         @Volatile var refuse = 0
         /** Each stream renders one frame, then its channel dies without terminal.closed. */
         @Volatile var flapping = false
@@ -285,8 +295,11 @@ class TerminalRecoveryTest {
             sizes += cols to rows
             observers += readOnly
             opened += channel
-            return TerminalStream.fromChannel(channel, scope, readOnly).also {
+            val stream = TerminalStream.fromChannel(channel, scope, readOnly).also {
                 if (flapping) scope.launch(Dispatchers.IO) { channel.frame(); delay(50); channel.remote.close() }
+            }
+            return object : TerminalStream by stream {
+                override fun reply(bytes: ByteArray) { replies += bytes.decodeToString() }
             }
         }
     }
