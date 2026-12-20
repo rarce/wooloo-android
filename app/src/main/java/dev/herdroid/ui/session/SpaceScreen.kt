@@ -1,5 +1,6 @@
 package dev.herdroid.ui.session
 
+import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.ReadableWidth
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -341,7 +342,7 @@ private fun LeadingSlot(content: @Composable () -> Unit) {
 
 /** All agent states use one compact row, so state changes never resize or reorder the list. */
 @Composable
-private fun AgentRow(
+internal fun AgentRow(
     agent: AgentInfo,
     position: ListRowPosition,
     canReply: Boolean,
@@ -375,8 +376,11 @@ private fun AgentRow(
             Text(agent.statusLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         agent.subtitle?.takeUnless { it == agent.displayName }?.let { subtitle ->
+            // A blocked agent's subtitle is why it waits ("Wants to run: npm run migrate"): up to three
+            // lines, so large text doesn't cut the command. Other rows keep one line.
             Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (agent.agentStatus == AgentStatus.BLOCKED) 3 else 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

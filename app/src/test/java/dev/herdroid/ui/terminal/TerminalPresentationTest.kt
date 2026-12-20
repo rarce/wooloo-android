@@ -112,16 +112,16 @@ class TerminalPresentationTest {
         assertEquals(listOf("3"), keys)
     }
 
-    @Test fun everyParsedOptionGetsAButtonThatScrollsIntoReach() {
+    @Test fun everyParsedOptionGetsAButtonInView() {
         val keys = mutableListOf<String>()
         val options = parsePromptOptions(sequenceOf(
             "❯ 1. Postgres", "  2. MySQL", "  3. SQLite", "  4. DuckDB", "  5. Type something.", "  6. Submit",
         ))
         compose.setContent { WoolooMobileTheme { QuickAnswers(options) { keys.add(it) } } }
         (1..6).forEach { compose.onNodeWithText(it.toString()).assertExists() }
-        compose.onNodeWithText("6").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText("5").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText("1").performScrollTo().assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("6").assertIsDisplayed().performClick()
+        compose.onNodeWithText("5").assertIsDisplayed().performClick()
+        compose.onNodeWithText("1").assertIsDisplayed().assertIsSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Highlighted in the prompt"))
             .performClick()
         compose.onNodeWithText("2").assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))

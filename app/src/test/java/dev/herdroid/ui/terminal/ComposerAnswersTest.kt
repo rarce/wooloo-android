@@ -43,7 +43,8 @@ class ComposerAnswersTest {
             }
         }
         compose.onNodeWithText("1 Postgres").performClick()
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("6 Submit"))
+        // Wrapped, not scrolled: the last option is on screen without any scrolling.
+        compose.onNodeWithText("6 Submit").assertIsDisplayed()
         compose.onNodeWithText("6 Submit").performClick()
         compose.runOnIdle { assertEquals(listOf("1", "6"), sent) }
     }

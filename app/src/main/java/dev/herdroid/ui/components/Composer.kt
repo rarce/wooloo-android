@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -215,13 +216,19 @@ fun ComposerSheet(
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 if (agentStatus != null) StatusPill(agentStatus, agentStatus.name.lowercase())
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(if (isAgent) agentQuickReplies(answers) else ShellQuickReplies) { reply ->
+            // Wrapped, never scrolled sideways: every answer (and "No, and tell Claude…") stays in view,
+            // its whole label wrapping (a chip is as wide as the sheet at most) before any ellipsis.
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                (if (isAgent) agentQuickReplies(answers) else ShellQuickReplies).forEach { reply ->
                     AssistChip(
                         enabled = !sending && !watchOnly,
                         onClick = { onQuickReply(reply) },
                         label = {
-                            Text(reply.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
+                            Text(reply.label, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(vertical = 4.dp))
                         },
                     )
                 }

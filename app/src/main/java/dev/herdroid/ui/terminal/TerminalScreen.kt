@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -103,6 +105,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -921,9 +926,14 @@ internal fun paneRectIn(layout: PaneLayoutSnapshot?, paneId: String): PaneLayout
 internal fun PromptOption.asQuickReply(input: String = number.toString()) =
     QuickReply(if (label.isEmpty()) "$number" else "$number $label", input)
 
-/** The composer's chips for [prompt]'s options, each sending what [PromptOptions.digitInput] does. */
+/**
+ * The composer's chips for [prompt]: the same answers, in the same order, as the terminal's
+ * [QuickAnswers] shows for it, each sending what [PromptOptions.digitInput] does, then its
+ * Next/Submit row sending [PromptOptions.advanceInput].
+ */
 internal fun composerAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
-    prompt.options.map { it.asQuickReply(prompt.digitInput(it.number, claude)) }
+    prompt.options.map { it.asQuickReply(prompt.digitInput(it.number, claude)) } +
+        listOfNotNull(prompt.advance?.let { row -> prompt.advanceInput?.let { QuickReply(row.label, it) } })
 
 /** What an alert about another agent shows over the terminal. */
 internal data class AlertBanner(
@@ -989,10 +999,11 @@ internal suspend fun presentAlerts(
 
 /**
  * One-tap answers for a blocked agent's numbered prompt, above the extra keys (which have esc).
- * Each button sends its option's number; the focused option is filled. A multi-select question's
+ * Each button sends its option's number. All have the same outline, so none reads as the default;
+ * the prompt's focused option gets a heavier outline and a ❯ marker. A multi-select question's
  * checkbox items are toggles (the number toggles that item; the next frame shows the result), and
- * its [advance] row ("Next"/"Submit") is the last button. They share the width when they fit and
- * scroll sideways when they don't. [onAnswer] gets the exact keys to send, without modifiers, and
+ * its [advance] row ("Next"/"Submit") is the last button. They share the width when every label
+ * fits whole in two lines, and stack one per row when one doesn't: never scrolled or cut short. [onAnswer] gets the exact keys to send, without modifiers, and
  * says whether they went out. The keys are worked out when tapped, from [current]: the latest prompt
  * read from the screen, which may be newer than the one composed.
  */
@@ -1010,7 +1021,6 @@ internal fun QuickAnswers(
     onAnswer: (String) -> Boolean,
 ) {
     val blocked = LocalStatusColors.current.blocked
-    val onSolid = LocalStatusColors.current.onSolid
     val shape = RoundedCornerShape(12.dp)
     val spacing = 6.dp
     val prompt = PromptOptions(options, advance)
@@ -1034,58 +1044,88 @@ internal fun QuickAnswers(
     )
     val enabled = !pending
     val count = options.size + if (advanceInput != null) 1 else 0
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val bold = labelStyle.copy(fontWeight = FontWeight.Bold)
+    // Measured, so they grow with the font scale like the text does.
+    val markerWidth = with(density) { measurer.measure("❯", bold).size.width.toDp() } + 4.dp
+    val numberWidth = with(density) { measurer.measure("8", bold).size.width.toDp() }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp)) {
-        val fits = count * QuickAnswerMinWidth.value + (count - 1) * spacing.value <= maxWidth.value
-        val scroll = rememberScrollState()
-        Row(
-            (if (fits) Modifier.fillMaxWidth() else Modifier.horizontalScroll(scroll)).alpha(alpha),
-            horizontalArrangement = Arrangement.spacedBy(spacing),
-        ) {
-            @Composable
-            fun answer(
-                solid: Boolean,
-                semantics: Modifier,
-                role: Role,
-                clickLabel: String,
-                onClick: () -> Unit,
-                content: @Composable (Color) -> Unit,
-            ) {
-                val interactions = remember { MutableInteractionSource() }
-                Row(
-                    (if (fits) Modifier.weight(1f) else Modifier.widthIn(min = QuickAnswerMinWidth, max = 168.dp))
-                        .then(semantics)
-                        .clickable(interactionSource = interactions, indication = null, enabled = enabled,
-                            onClickLabel = clickLabel, role = role, onClick = onClick)
-                        .padding(vertical = 2.dp)
-                        .heightIn(min = 44.dp)
-                        .clip(shape)
-                        .then(if (solid) Modifier.background(blocked) else Modifier.border(1.dp, blocked, shape))
-                        .indication(interactions, ripple())
-                        .padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) { content(if (solid) onSolid else MaterialTheme.colorScheme.onSurface) }
-            }
+        // Side by side only when every label fits whole in two lines; otherwise one answer per row.
+        val slot = (maxWidth - spacing * (count - 1)) / count
+        val inRow = slot >= QuickAnswerMinWidth && options.all { option ->
+            if (option.label.isEmpty()) return@all true
+            val reserved = QuickAnswerPadding * 2 + markerWidth + numberWidth + 6.dp + (if (option.checked != null) 22.dp else 0.dp)
+            val width = with(density) { (slot - reserved).roundToPx() }
+            width > 0 && !measurer.measure(
+                option.label, bold, maxLines = 2,
+                constraints = Constraints(maxWidth = width),
+            ).hasVisualOverflow
+        } && (advance == null || advanceInput == null || with(density) {
+            measurer.measure(advance.label, bold, maxLines = 1,
+                constraints = Constraints(maxWidth = (slot - QuickAnswerPadding * 2 - markerWidth).roundToPx().coerceAtLeast(1)),
+            ).hasVisualOverflow.not()
+        })
 
+        @Composable
+        fun answer(
+            modifier: Modifier,
+            marked: Boolean,
+            semantics: Modifier,
+            role: Role,
+            clickLabel: String,
+            onClick: () -> Unit,
+            content: @Composable RowScope.() -> Unit,
+        ) {
+            val interactions = remember { MutableInteractionSource() }
+            Row(
+                modifier
+                    .then(semantics)
+                    .clickable(interactionSource = interactions, indication = null, enabled = enabled,
+                        onClickLabel = clickLabel, role = role, onClick = onClick)
+                    .padding(vertical = 2.dp)
+                    .heightIn(min = 44.dp)
+                    .clip(shape)
+                    // Every answer has the same outline: none looks like the default. The prompt's
+                    // own selection gets a heavier outline and a marker, never a fill.
+                    .border(if (marked) 2.dp else 1.dp, blocked, shape)
+                    .indication(interactions, ripple())
+                    .padding(horizontal = QuickAnswerPadding, vertical = 4.dp),
+                horizontalArrangement = if (inRow) Arrangement.Center else Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(markerWidth)) {
+                    if (marked) Text("❯", style = labelStyle, fontWeight = FontWeight.Bold, color = blocked)
+                }
+                content()
+            }
+        }
+
+        @Composable
+        fun answers(slotModifier: Modifier) {
+            val color = MaterialTheme.colorScheme.onSurface
             options.forEach { option ->
-                val solid = option.focused
+                // Only options read from the screen are marked; the fallback 1/2/3 has no selection.
+                val marked = fromScreen && option.focused
                 val checked = option.checked
                 val highlight = if (fromScreen) Modifier.semantics {
-                    selected = solid
-                    if (solid) stateDescription = when (checked) {
+                    selected = marked
+                    if (marked) stateDescription = when (checked) {
                         null -> "Highlighted in the prompt"
                         true -> "Checked, highlighted in the prompt"
                         false -> "Not checked, highlighted in the prompt"
                     }
                 } else Modifier
                 answer(
-                    solid = solid,
+                    modifier = slotModifier,
+                    marked = marked,
                     // The next remote frame supplies the updated checkbox state.
                     semantics = if (checked == null) highlight else highlight.semantics { toggleableState = ToggleableState(checked) },
                     role = if (checked == null) Role.Button else Role.Checkbox,
                     clickLabel = if (checked == null) "Answer ${option.number}" else "Toggle ${option.number}",
                     onClick = { lock.digit(latest(), option.number, claude, onAnswer) },
-                ) { color ->
+                ) {
                     if (checked != null) {
                         Icon(
                             if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
@@ -1096,39 +1136,43 @@ internal fun QuickAnswers(
                     }
                     Text(
                         option.number.toString(),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = labelStyle,
                         fontWeight = FontWeight.Bold,
                         color = color,
                     )
                     if (option.label.isNotEmpty()) {
                         Text(
                             option.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (solid) FontWeight.Bold else FontWeight.Medium,
+                            style = labelStyle,
+                            fontWeight = if (marked) FontWeight.Bold else FontWeight.Medium,
                             color = color,
-                            maxLines = 1,
+                            // Side by side they fit in two lines (checked above); stacked, a long
+                            // label at large text gets the lines it needs, within reason.
+                            maxLines = if (inRow) 2 else 4,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 6.dp),
+                            textAlign = if (inRow) TextAlign.Center else TextAlign.Start,
+                            modifier = Modifier.padding(start = 6.dp).weight(1f, fill = !inRow),
                         )
                     }
                 }
             }
             if (advance != null && advanceInput != null) {
-                val solid = advance.focused
+                val marked = fromScreen && advance.focused
                 val clickLabel = if (advance.label == "Submit") "Submit" else "Next question"
                 answer(
-                    solid = solid,
+                    modifier = slotModifier,
+                    marked = marked,
                     semantics = if (fromScreen) Modifier.semantics {
-                        selected = solid
-                        if (solid) stateDescription = "Highlighted in the prompt"
+                        selected = marked
+                        if (marked) stateDescription = "Highlighted in the prompt"
                     } else Modifier,
                     role = Role.Button,
                     clickLabel = clickLabel,
                     onClick = { lock.advance(latest(), onAnswer) },
-                ) { color ->
+                ) {
                     Text(
                         advance.label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = labelStyle,
                         fontWeight = FontWeight.Bold,
                         color = color,
                         maxLines = 1,
@@ -1136,10 +1180,21 @@ internal fun QuickAnswers(
                 }
             }
         }
+
+        if (inRow) {
+            Row(Modifier.fillMaxWidth().alpha(alpha), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                answers(Modifier.weight(1f))
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().alpha(alpha), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                answers(Modifier.fillMaxWidth())
+            }
+        }
     }
 }
 
 private val QuickAnswerMinWidth = 84.dp
+private val QuickAnswerPadding = 10.dp
 
 /** How long the quick answers wait for the screen to change after a held input before taking taps again. */
 internal const val AdvancePendingMillis = 1500L
