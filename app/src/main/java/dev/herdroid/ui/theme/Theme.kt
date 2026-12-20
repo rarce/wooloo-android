@@ -97,7 +97,8 @@ private val LightColors = lightColorScheme(
     surfaceContainer = Color.White,
     surfaceContainerHigh = Color(0xFFF3F6F4),
     surfaceContainerHighest = Color(0xFFE2E8E4),
-    outline = Color(0xFFA9B6B0),
+    // At least 3:1 on every light ground: the working pill and selected switcher chip borders.
+    outline = Color(0xFF74827C),
     outlineVariant = Hedge,
     error = Color(0xFFB3261E),
     errorContainer = Color(0xFFF9DEDC),
@@ -139,12 +140,16 @@ private val DarkStatus = StatusColors( // Catppuccin Mocha
     onSolid = PastureNight,
 )
 
+/*
+ * Latte's hues, darkened where needed so every mark reaches 3:1 on the light grounds, including
+ * the selected switcher chip (surfaceContainerHighest).
+ */
 private val LightStatus = StatusColors( // Catppuccin Latte
     blocked = Color(0xFFD20F39),
     done = Color(0xFF137C83), // darkened for legible white status labels
-    working = Color(0xFFDF8E1D),
-    idle = Color(0xFF40A02B),
-    unknown = Color(0xFF9CA0B0),
+    working = Color(0xFFAD6A0C), // Latte yellow darkened to ochre
+    idle = Color(0xFF3A8A25), // Latte green, darkened
+    unknown = Color(0xFF7C7F93), // Latte overlay2
     onSolid = Color.White,
 )
 
