@@ -182,11 +182,18 @@ internal fun StatsCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-            if (largeText(LocalDensity.current.fontScale)) {
+            val large = largeText(LocalDensity.current.fontScale)
+            val titleStyle = MaterialTheme.typography.titleSmall
+            // With large text the title and reading stack: the dot stays level with the title's first line.
+            val dotTop = if (large) with(LocalDensity.current) { (titleStyle.lineHeight.toDp() - 7.dp) / 2 } else 0.dp
+            Box(
+                (if (large) Modifier.align(Alignment.Top).padding(top = dotTop.coerceAtLeast(0.dp)) else Modifier)
+                    .size(7.dp).clip(CircleShape).background(dotColor),
+            )
+            if (large) {
                 // Large text: the trailing reading goes under the title, so neither cuts the other.
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                    Text(title, style = titleStyle, fontWeight = FontWeight.SemiBold,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     trailing()
                 }
