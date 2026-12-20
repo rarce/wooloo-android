@@ -1,5 +1,8 @@
 package dev.herdroid.ui.session
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -70,6 +73,8 @@ fun TabMiniature(
     val tiles = tiles(snapshot, tabId)
     BoxWithConstraints(modifier) {
         val shape = RoundedCornerShape(corner)
+        val fullWidth = maxWidth
+        val fullHeight = maxHeight
         if (tiles.isEmpty()) {
             Box(Modifier.size(maxWidth, maxHeight).border(1.dp, scheme.outlineVariant, shape))
         }
@@ -109,10 +114,19 @@ fun TabMiniature(
                         )
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 ) {
-                    if (labels) {
+                    // As many whole lines as the tile has room for, at most two; none in a tile too small
+                    // to hold one, rather than a label cut through its glyphs.
+                    val labelStyle = MaterialTheme.typography.labelMedium
+                    val height = fullHeight * tile.h - gap - 12.dp
+                    val width = fullWidth * tile.w - gap - 16.dp
+                    val roomLines = with(LocalDensity.current) {
+                        if (width < labelStyle.fontSize.toDp() * 2) 0
+                        else (height / labelStyle.lineHeight.toDp()).toInt().coerceIn(0, 2)
+                    }
+                    if (labels && roomLines > 0) {
                         Text(
                             name,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = labelStyle,
                             fontWeight = if (solid) FontWeight.Bold else FontWeight.Medium,
                             fontFamily = if (agent == null) Mono else null,
                             color = when {
@@ -120,7 +134,7 @@ fun TabMiniature(
                                 agent != null -> scheme.onSurface
                                 else -> scheme.onSurfaceVariant
                             },
-                            maxLines = 2,
+                            maxLines = roomLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -141,17 +155,24 @@ fun LayoutPreview(
     val area = snapshot.layout(tabId)?.area
     // Terminal cells are ~2x taller than wide; keep the preview's aspect honest but bounded.
     val aspect = area?.takeIf { it.height > 0 }?.let { it.width.toFloat() / (it.height * 2f) }?.coerceIn(1.6f, 3.2f) ?: 2.4f
+    // At most [MaxPreviewHeight] tall: a phone-wide map would take a quarter of the screen to repeat
+    // the list below. Capped, it is scaled down whole (narrower, centred), never stretched.
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
     TabMiniature(
         snapshot = snapshot,
         tabId = tabId,
-        modifier = modifier.fillMaxWidth().aspectRatio(aspect),
+        modifier = Modifier.heightIn(max = MaxPreviewHeight).fillMaxWidth().aspectRatio(aspect),
         highlightPaneId = snapshot.layout(tabId)?.focusedPaneId,
         gap = 4.dp,
         corner = 10.dp,
         labels = true,
         onPaneClick = onOpenPane,
     )
+    }
 }
+
+/** The tallest a tab's layout preview gets: about a sixth of a phone's height. */
+internal val MaxPreviewHeight = 150.dp
 
 /** Small miniatures: a workspace's active tab, or an agent's tab with its pane outlined. */
 val MiniatureRow = Modifier.size(56.dp, 36.dp)
