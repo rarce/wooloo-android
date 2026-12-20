@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.ui.terminal.ExtraKeysBar
+import dev.herdroid.ui.terminal.InputModeCopy
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -64,8 +67,37 @@ class ExtraKeysBarInputTest {
         mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Prose"))
     }
 
+    @Test fun keysComeInTheirTypingOrder() {
+        compose.setContent {
+            WoolooMobileTheme {
+                ExtraKeysBar(ModifierState(), false,
+                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
+            }
+        }
+        val order = listOf("Escape", "Tab", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "Enter",
+            "Control", "Shift", "Alt", "Control C", "Slash")
+        val lefts = order.map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().positionInRoot.x }
+        assertEquals(lefts.sorted(), lefts)
+    }
+
+    @Test fun longPressingTheInputModeKeyExplainsIt() {
+        val inputMode = mutableStateOf(TerminalInputMode.PROSE)
+        compose.setContent {
+            WoolooMobileTheme {
+                ExtraKeysBar(ModifierState(), false,
+                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    composerHighlighted = false, inputMode = inputMode.value, onInputModeChange = { inputMode.value = it })
+            }
+        }
+        compose.onNodeWithContentDescription("Terminal input mode").performTouchInput { longClick() }
+        compose.onNodeWithText(InputModeCopy.TOOLTIP).assertExists()
+        // The long press only explains: the mode is unchanged.
+        compose.runOnIdle { assertEquals(TerminalInputMode.PROSE, inputMode.value) }
+    }
+
     @Config(qualifiers = "w411dp-h891dp-night-xxhdpi")
-    @Test fun shiftFitsBeforeScrollingAtTerminalScreenshotWidth() {
+    @Test fun arrowsFitBeforeScrollingAtTerminalScreenshotWidth() {
         val modifiers = ModifierState().apply { ctrl = true }
         compose.setContent {
             WoolooMobileTheme(darkTheme = true) {
@@ -75,8 +107,11 @@ class ExtraKeysBarInputTest {
             }
         }
         compose.onNodeWithContentDescription("Tab").assertTouchWidthIsEqualTo(48.dp)
-        val shift = compose.onNodeWithContentDescription("Shift").fetchSemanticsNode()
-        assertEquals(shift.size.width.toFloat(), shift.boundsInRoot.width, 0f)
+        val down = compose.onNodeWithContentDescription("Down arrow").fetchSemanticsNode()
+        assertEquals(down.size.width.toFloat(), down.boundsInRoot.width, 0f)
+        // The next key is cut by the row's edge, which says the row scrolls.
+        val up = compose.onNodeWithContentDescription("Up arrow").fetchSemanticsNode()
+        assertTrue(up.boundsInRoot.width in 1f..(up.size.width - 1f))
     }
 
     @Test fun everyKeyIsANamedButtonWithAtLeastA48dpTouchBox() {
@@ -155,19 +190,19 @@ class ExtraKeysBarInputTest {
                     composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
-        compose.onNodeWithContentDescription("Left arrow").performScrollTo()
-        compose.onNodeWithContentDescription("Shift").performTouchInput { click() }
+        // Shift and the arrows sit a scroll apart: arrows first, as typed most.
+        compose.onNodeWithContentDescription("Shift").performScrollTo().performTouchInput { click() }
         compose.runOnIdle { assertTrue(first.shift) }
-        compose.onNodeWithContentDescription("Left arrow").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Left arrow").performScrollTo().performTouchInput { click() }
         compose.runOnIdle {
             assertEquals(listOf("\u001b[1;2D"), output)
             assertFalse(first.shift)
         }
         val second = ModifierState()
         compose.runOnIdle { current.value = second }
-        compose.onNodeWithContentDescription("Shift").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Shift").performScrollTo().performTouchInput { click() }
         compose.runOnIdle { assertTrue(second.shift); assertFalse(first.shift) }
-        compose.onNodeWithContentDescription("Left arrow").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Left arrow").performScrollTo().performTouchInput { click() }
         compose.runOnIdle { assertEquals(listOf("\u001b[1;2D", "\u001b[1;2D"), output) }
     }
 }

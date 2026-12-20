@@ -175,6 +175,21 @@ class LargeTextLayoutTest {
     @Test fun terminalAnswersShowWholeAtNormalText() = quickAnswersWhole(1f)
     @Test fun terminalAnswersShowWholeAtDoubleText() = quickAnswersWhole(2f)
 
+    @Test fun aWrappedAnswerKeepsItsNumberOnItsFirstLine() {
+        val prompt = parsePromptOptions(sequenceOf(
+            "  1. Yes",
+            "❯ 2. Yes, and don't ask again for npm run commands in /src/api",
+        ))
+        scaled(2f) { Column(Modifier.fillMaxWidth()) { QuickAnswers(prompt) { true } } }
+        val label = compose.onNodeWithText(prompt[1].label, useUnmergedTree = true).getBoundsInRoot()
+        val number = compose.onNodeWithText("2", useUnmergedTree = true).getBoundsInRoot()
+        val marker = compose.onNodeWithText("❯", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("label should wrap at 2x: $label", (label.bottom - label.top) > (number.bottom - number.top) * 1.5f)
+        // Number and marker sit on the label's first line, not halfway down it.
+        assertEquals(label.top.value, number.top.value, 2f)
+        assertEquals(label.top.value, marker.top.value, 2f)
+    }
+
     @Test fun shortAnswersShareOneRowWithEqualWidths() {
         val prompt = parsePromptOptions(sequenceOf("❯ 1. Yes", "  2. No", "  3. Skip"))
         scaled(1f) { Column(Modifier.fillMaxWidth()) { QuickAnswers(prompt) { true } } }
