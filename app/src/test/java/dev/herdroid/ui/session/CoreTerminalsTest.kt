@@ -173,7 +173,10 @@ class CoreTerminalsTest {
         compose.onNodeWithText("t1").assertIsSelected()
         compose.onNodeWithText("Build").assertExists()
         compose.onNodeWithText("t2").assertDoesNotExist()
-        compose.onNodeWithText("MOBILE_OUTPUT").assertExists()
+        // The output comes from its own terminal.read, which can answer after the list has rendered.
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("MOBILE_OUTPUT").fetchSemanticsNodes().isNotEmpty()
+        }
 
         compose.onNodeWithText("API Server").performClick()
         compose.waitUntil(5_000) {

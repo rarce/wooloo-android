@@ -1,5 +1,8 @@
 package dev.herdroid.herdr
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import kotlinx.coroutines.flow.produceIn
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
 import java.io.ByteArrayOutputStream
@@ -196,21 +199,92 @@ class CoreSessionTest {
         assertTrue(shell.closedFlags[0])
     }
 
-    @Test fun changesIgnoresHeartbeatsAndSizeEventsAndEmitsOnRealEvents() = runBlocking {
-        val stream = listOf(
-            """{"jsonrpc":"2.0","id":1,"result":{"seq":1,"terminals":[]}}""",
-            """{"jsonrpc":"2.0","method":"event","params":{"seq":2}}""",
-            """{"jsonrpc":"2.0","method":"event","params":{"seq":3,"type":"doc","name":"herdr-app"}}""",
-            """{"jsonrpc":"2.0","method":"event","params":{"seq":4}}""",
-            """{"jsonrpc":"2.0","method":"event","params":{"seq":5,"type":"size","terminal":"t1","data":{"cols":90,"rows":30}}}""",
-            """{"jsonrpc":"2.0","method":"event","params":{"seq":6,"type":"status","terminal":"t1"}}""",
-        ).joinToString("\n") + "\n"
-        val shell = Shell(stream)
+    /**
+     * The event stream as the test feeds it: [feed] appends lines, and [awaitDrained] returns once
+     * the reader has consumed everything fed and is blocked waiting for more, i.e. has handled it.
+     */
+    private class FedEvents : InputStream() {
+        private val lock = Object()
+        private var data = ByteArray(0)
+        private var position = 0
+        private var waiting = false
+        private var closed = false
 
-        // Initial emission on subscribe + doc + status (2 heartbeats and 1 size skipped) = 3 emissions.
-        val emissions = CoreSession(shell, "mobile").changes().take(3).toList()
-        assertEquals(3, emissions.size)
-        assertTrue(shell.closedFlags[0])
+        fun feed(vararg lines: String) = synchronized(lock) {
+            data = data.copyOfRange(position, data.size) + lines.joinToString("") { it + "\n" }.toByteArray()
+            position = 0
+            lock.notifyAll()
+        }
+
+        fun awaitDrained(timeoutMs: Long = 5_000) = synchronized(lock) {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (!(waiting && position >= data.size)) {
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0) throw AssertionError("The event reader never caught up")
+                lock.wait(left)
+            }
+        }
+
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xFF
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = synchronized(lock) {
+            while (position >= data.size && !closed) {
+                waiting = true
+                lock.notifyAll()
+                try { lock.wait() } catch (e: InterruptedException) {
+                    throw java.io.InterruptedIOException("Event read interrupted")
+                } finally { waiting = false }
+            }
+            if (position >= data.size) return -1
+            val count = minOf(length, data.size - position)
+            data.copyInto(buffer, offset, position, position + count)
+            position += count
+            count
+        }
+
+        override fun close() = synchronized(lock) {
+            closed = true
+            lock.notifyAll()
+        }
+    }
+
+    @Test fun changesIgnoresHeartbeatsAndSizeEventsAndEmitsOnRealEvents() = runBlocking {
+        val events = FedEvents()
+        var closed = false
+        val shell = object : RemoteShell {
+            override val isConnected = true
+            override fun close() = Unit
+            override suspend fun exec(command: String): CommandChannel = object : CommandChannel {
+                override val stdin = ByteArrayOutputStream()
+                override val stdout: InputStream = events
+                override val stderr = "".byteInputStream()
+                override val isOpen get() = !closed
+                override fun close() { closed = true; events.close() }
+            }
+        }
+        // Received straight from the conflated buffer: an emission is there before the reader blocks.
+        val changes = CoreSession(shell, "mobile").changes().produceIn(this)
+        try {
+            events.feed("""{"jsonrpc":"2.0","id":1,"result":{"seq":1,"terminals":[]}}""")
+            assertEquals(Unit, withTimeout(5_000) { changes.receive() }) // on subscribe
+
+            events.feed("""{"jsonrpc":"2.0","method":"event","params":{"seq":2}}""")
+            events.feed("""{"jsonrpc":"2.0","method":"event","params":{"seq":3,"type":"size","terminal":"t1","data":{"cols":90,"rows":30}}}""")
+            // Off this thread: the flow resumes here between reads.
+            withContext(Dispatchers.IO) { events.awaitDrained() }
+            assertTrue("A heartbeat or size event emitted", changes.tryReceive().isFailure)
+
+            events.feed("""{"jsonrpc":"2.0","method":"event","params":{"seq":4,"type":"doc","name":"herdr-app"}}""")
+            assertEquals(Unit, withTimeout(5_000) { changes.receive() })
+            events.feed("""{"jsonrpc":"2.0","method":"event","params":{"seq":5,"type":"status","terminal":"t1"}}""")
+            assertEquals(Unit, withTimeout(5_000) { changes.receive() })
+        } finally {
+            changes.cancel()
+        }
+        withTimeout(5_000) { while (!closed) yield() }
     }
 
     @Test fun changesThrowsOnSilenceTimeout() = runBlocking {
