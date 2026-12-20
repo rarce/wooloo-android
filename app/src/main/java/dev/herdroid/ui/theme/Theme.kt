@@ -65,7 +65,8 @@ private val DarkColors = darkColorScheme(
     surfaceContainer = Corral,
     surfaceContainerHigh = CorralHigh,
     surfaceContainerHighest = Fence,
-    outline = Color(0xFF3A4A51),
+    // A dimmer Mist: at least 3:1 on every dark ground, quieter than secondary text.
+    outline = Color(0xFF7A8B85),
     outlineVariant = Fence,
     error = Color(0xFFFF8A7A),
     onError = PastureNight,
@@ -136,7 +137,7 @@ private val DarkStatus = StatusColors( // Catppuccin Mocha
     done = Color(0xFF94E2D5),
     working = Color(0xFFF9E2AF),
     idle = Color(0xFFA6E3A1),
-    unknown = Color(0xFF6C7086),
+    unknown = Color(0xFF7F849C), // overlay1: overlay0 fell under 3:1 on the higher containers
     onSolid = PastureNight,
 )
 

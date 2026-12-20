@@ -28,7 +28,7 @@ colors:
   dark-surface-container-high: "#24323A"
   dark-surface-container-highest: "#2C3A40"
   dark-on-surface-variant: "#8FA09A"
-  dark-outline: "#3A4A51"
+  dark-outline: "#7A8B85"
   dark-secondary: "#67B0F0"
   dark-tertiary: "#F59A3C"
   dark-tertiary-container: "#4A3216"
@@ -39,7 +39,7 @@ colors:
   dark-done: "#94E2D5"
   dark-working: "#F9E2AF"
   dark-idle: "#A6E3A1"
-  dark-unknown: "#6C7086"
+  dark-unknown: "#7F849C"
   terminal-background: "#0F171B"
   terminal-selection: "#67B0F066"
 typography:
@@ -189,7 +189,7 @@ Frontmatter uses `px` for portable previews. Read layout values as Compose `dp` 
 | Idle | Green | Ring and plain label, green tile outline |
 | Unknown | Gray | Small dot and plain label, gray tile outline |
 
-Light-mode state colors are herdr's Catppuccin Latte hues, darkened so that working, idle and unknown marks, the working pill border (`outline`) and the selected switcher chip border reach at least 3:1 on every light ground. Solid status fills use white foreground in light mode and Pasture Night in dark mode. Grouped lists use marks and readable labels for all five states. The dot and symbol preferences apply to these marks. The terminal screen selects dark chrome and the terminal renderer supplies its own ground, cursor, selection, and ANSI colors. [`Status.kt`](app/src/main/java/dev/herdroid/ui/components/Status.kt) · [`TerminalScreen.kt`](app/src/main/java/dev/herdroid/ui/terminal/TerminalScreen.kt) · [`TerminalTheme.kt`](app/src/main/java/dev/herdroid/terminal/TerminalTheme.kt)
+Light-mode state colors are herdr's Catppuccin Latte hues, darkened so that working, idle and unknown marks, the working pill border (`outline`) and the selected switcher chip border reach at least 3:1 on every light ground. In dark mode, unknown uses Mocha overlay1 and the outline is a dimmer Mist, so they also reach 3:1 on every dark ground. Solid status fills use white foreground in light mode and Pasture Night in dark mode. Grouped lists use marks and readable labels for all five states. The dot and symbol preferences apply to these marks. The terminal screen selects dark chrome and the terminal renderer supplies its own ground, cursor, selection, and ANSI colors. [`Status.kt`](app/src/main/java/dev/herdroid/ui/components/Status.kt) · [`TerminalScreen.kt`](app/src/main/java/dev/herdroid/ui/terminal/TerminalScreen.kt) · [`TerminalTheme.kt`](app/src/main/java/dev/herdroid/terminal/TerminalTheme.kt)
 
 ## Typography
 
