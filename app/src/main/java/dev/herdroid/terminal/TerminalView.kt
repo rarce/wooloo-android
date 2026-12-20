@@ -176,6 +176,11 @@ class TerminalView(
     private val linePaint = Paint().apply { strokeWidth = 2f }
     private val edgePaint = Paint()
     private val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val imageSrc = Rect()
+    private val imageDst = RectF()
+    private val bitmaps = KittyBitmaps { postInvalidateOnAnimation() }
+    private var bitmapsGeneration = -1L
     private val edgeWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 20f, resources.displayMetrics)
     private val thumbHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 3f, resources.displayMetrics)
     private var edgeShaderColor = 0
@@ -260,6 +265,8 @@ class TerminalView(
         scroller.forceFinished(true)
         inputConnection?.closeConnection()
         hardwareModifiers = 0
+        bitmaps.release()
+        bitmapsGeneration = -1L
         super.onDetachedFromWindow()
     }
 
@@ -302,6 +309,10 @@ class TerminalView(
             if (panY > 0f) canvas.clipRect(0f, paddingTop.toFloat(), width.toFloat(), paddingTop + availableH)
             canvas.translate(paddingLeft - panX, paddingTop - panY)
             if (scale != 1f) canvas.scale(scale, scale)
+            if (emu.graphics.generation != bitmapsGeneration) {
+                bitmapsGeneration = emu.graphics.generation
+                bitmaps.retainOnly { emu.graphics.image(it.id) === it }
+            }
             for (y in 0 until emu.rows) drawRow(canvas, emu, y)
             drawCursor(canvas, emu)
             canvas.restore()
@@ -399,11 +410,13 @@ class TerminalView(
             }
             x = end
         }
+        drawImages(canvas, emu, y, top)
         // Glyphs: batch ASCII runs with identical style, draw everything else per cell.
         x = 0
         while (x < emu.cols) {
             val cell = emu.textAt(x, y)
-            if (cell.isEmpty() || cell == " ") { x++; continue }
+            // A kitty image placeholder only marks where its image goes: like Ghostty, draw no glyph.
+            if (cell.isEmpty() || cell == " " || KittyGraphics.isPlaceholder(cell)) { x++; continue }
             val attrs = emu.attrsAt(x, y)
             val fg = cellForeground(emu, x, y, attrs)
             applyStyle(attrs, fg)
@@ -442,6 +455,25 @@ class TerminalView(
                 drawDecorations(canvas, attrs, x, x + span, top, fg)
                 x += span
             }
+        }
+    }
+
+    /** kitty images placed with Unicode placeholders on row [y], above the backgrounds and below the text. */
+    private fun drawImages(canvas: Canvas, emu: TerminalEmulator, y: Int, top: Float) {
+        for (run in emu.imageRuns(y)) {
+            val bitmap = bitmaps.get(run.image) ?: continue
+            val slice = KittyGraphics.slice(run, cellWidth, cellHeight) ?: continue
+            val sx = bitmap.width.toFloat() / run.image.width
+            val sy = bitmap.height.toFloat() / run.image.height
+            imageSrc.set(
+                floor(slice.srcLeft * sx).toInt(), floor(slice.srcTop * sy).toInt(),
+                kotlin.math.ceil(slice.srcRight * sx).toInt().coerceAtMost(bitmap.width),
+                kotlin.math.ceil(slice.srcBottom * sy).toInt().coerceAtMost(bitmap.height),
+            )
+            if (imageSrc.isEmpty) continue
+            val left = run.x * cellWidth
+            imageDst.set(left + slice.dstLeft, top + slice.dstTop, left + slice.dstRight, top + slice.dstBottom)
+            canvas.drawBitmap(bitmap, imageSrc, imageDst, imagePaint)
         }
     }
 
@@ -503,7 +535,7 @@ class TerminalView(
                     cursorPaint.alpha = 0xB0
                     canvas.drawRect(tmpRect, cursorPaint)
                     val glyph = emu.textAt(emu.cursorX, emu.cursorY)
-                    if (glyph.isNotBlank()) {
+                    if (glyph.isNotBlank() && !KittyGraphics.isPlaceholder(glyph)) {
                         textPaint.color = theme.background
                         textPaint.isFakeBoldText = false
                         textPaint.textSkewX = 0f

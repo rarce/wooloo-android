@@ -51,6 +51,12 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private var intermediate: Char? = null
     private var privateMarker: Char? = null
     private val oscBuffer = StringBuilder()
+    private val apcBuffer = StringBuilder()
+    private var apcOverflow = false
+
+    /** kitty graphics: images and virtual placements, drawn where their placeholder cells are. */
+    val graphics = KittyGraphics()
+    private val replies = ArrayList<ByteArray>()
     private var utf8Remaining = 0
     private var utf8Codepoint = 0
     private var lastPrintedIndex = -1
@@ -121,6 +127,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
 
     fun reset() {
         primary = null
+        graphics.clear()
+        apcBuffer.setLength(0)
         utf8Remaining = 0
         lastPrintedIndex = -1
         lastPrintedCp = 0
@@ -152,9 +160,74 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     fun rowText(y: Int): String = buildString {
         for (x in 0 until cols) {
             val cell = text[y * cols + x]
-            if (cell.isNotEmpty()) append(cell)
+            // A kitty image placeholder is part of a picture, not text.
+            if (KittyGraphics.isPlaceholder(cell)) append(' ') else if (cell.isNotEmpty()) append(cell)
         }
     }.trimEnd()
+
+    /** Answers to queries the program made (the kitty graphics query), oldest first; clears them. */
+    fun takeReplies(): List<ByteArray> {
+        if (replies.isEmpty()) return emptyList()
+        return ArrayList(replies).also { replies.clear() }
+    }
+
+    /**
+     * The runs of kitty Unicode placeholder cells on row [y] whose image and virtual placement
+     * are known, following kitty's rules (as Ghostty implements them): the foreground colour is
+     * the image id's low 24 bits, the diacritics give the image row, column and id's high byte,
+     * and a cell without them continues the run to its left.
+     */
+    fun imageRuns(y: Int): List<ImageRun> {
+        if (!graphics.hasImages || y !in 0 until rows) return emptyList()
+        var result: ArrayList<ImageRun>? = null
+        var start = -1
+        var low = 0; var high = -1; var row = 0; var col = 0; var width = 0
+        fun flush() {
+            if (start < 0) return
+            val id = low or ((if (high < 0) 0 else high) shl 24)
+            val image = graphics.image(id)
+            val placement = graphics.placement(id)
+            if (image != null && placement != null) {
+                (result ?: ArrayList<ImageRun>().also { result = it })
+                    .add(ImageRun(image, start, width, col, row, placement.first, placement.second))
+            }
+            start = -1
+        }
+        for (x in 0 until cols) {
+            val i = y * cols + x
+            val cell = text[i]
+            if (!KittyGraphics.isPlaceholder(cell)) { flush(); continue }
+            val fg = fgs[i]
+            val cellLow = when {
+                Color.isRgb(fg) -> Color.rgbValue(fg)
+                Color.isIndexed(fg) -> Color.index(fg)
+                else -> 0
+            }
+            var cellRow = -1; var cellCol = -1; var cellHigh = -1
+            var offset = Character.charCount(KittyGraphics.PLACEHOLDER)
+            var n = 0
+            while (offset < cell.length && n < 3) {
+                val cp = cell.codePointAt(offset)
+                val index = KittyGraphics.diacriticIndex(cp)
+                when (n) {
+                    0 -> cellRow = index
+                    1 -> cellCol = index
+                    2 -> cellHigh = if (index in 0..255) index else -1
+                }
+                offset += Character.charCount(cp); n++
+            }
+            val continues = start >= 0 && cellLow == low &&
+                (cellRow < 0 || cellRow == row) &&
+                (cellCol < 0 || cellCol == col + width) &&
+                (cellHigh < 0 || cellHigh == high)
+            if (continues) { width++; continue }
+            flush()
+            start = x; low = cellLow; high = cellHigh
+            row = maxOf(cellRow, 0); col = maxOf(cellCol, 0); width = 1
+        }
+        flush()
+        return result ?: emptyList()
+    }
 
     fun screenText(): String = (0 until rows).joinToString("\n") { rowText(it) }.trimEnd()
 
@@ -208,6 +281,19 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             State.STRING -> if (cp == 0x1B) state = State.STRING_ESC else if (cp == 0x07) state = State.GROUND
             State.STRING_ESC -> state = if (cp == '\\'.code) State.GROUND else State.STRING
             State.CHARSET -> state = State.GROUND
+            State.APC -> when (cp) {
+                0x1B -> state = State.APC_ESC
+                else -> if (apcBuffer.length < MAX_APC) apcBuffer.appendCodePoint(cp) else apcOverflow = true
+            }
+            State.APC_ESC -> if (cp == '\\'.code) {
+                state = State.GROUND
+                finishApc()
+            } else {
+                // An ESC inside the command ends it unfinished; the byte starts a new sequence.
+                apcBuffer.setLength(0)
+                state = State.ESCAPE
+                onCodepoint(cp)
+            }
         }
     }
 
@@ -228,7 +314,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         when (cp.toChar()) {
             '[' -> { params.clear(); intermediate = null; privateMarker = null; state = State.CSI }
             ']' -> { oscBuffer.clear(); state = State.OSC }
-            'P', 'X', '^', '_' -> state = State.STRING
+            '_' -> { apcBuffer.setLength(0); apcOverflow = false; state = State.APC }
+            'P', 'X', '^' -> state = State.STRING
             '(', ')', '*', '+' -> state = State.CHARSET
             '7' -> { savedX = cursorX; savedY = cursorY }
             '8' -> moveTo(savedX, savedY)
@@ -270,6 +357,15 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                 links.add(uri); links.size
             }
         }
+    }
+
+    private fun finishApc() {
+        if (!apcOverflow && apcBuffer.isNotEmpty() && apcBuffer[0] == 'G') {
+            graphics.command(apcBuffer.substring(1))?.let { if (replies.size < MAX_REPLIES) replies.add(it) }
+        }
+        apcBuffer.setLength(0)
+        // Don't hold on to a large payload's buffer.
+        if (apcBuffer.capacity() > 64 * 1024) apcBuffer.trimToSize()
     }
 
     // ---- Printing ---------------------------------------------------------------------
@@ -577,7 +673,13 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         penAttrs = 0
     }
 
-    private enum class State { GROUND, ESCAPE, CSI, OSC, OSC_ESC, STRING, STRING_ESC, CHARSET }
+    private enum class State { GROUND, ESCAPE, CSI, OSC, OSC_ESC, STRING, STRING_ESC, CHARSET, APC, APC_ESC }
+
+    private companion object {
+        /** One APC command's characters; kitty clients send images in 4 KiB chunks. */
+        const val MAX_APC = 16 * 1024 * 1024
+        const val MAX_REPLIES = 64
+    }
 }
 
 enum class CursorShape {
