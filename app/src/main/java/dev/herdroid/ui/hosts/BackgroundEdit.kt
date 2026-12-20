@@ -45,6 +45,8 @@ internal class BackgroundEdit {
         if (busy) return
         busy = true
         error = null
+        // A back press held during the last operation says nothing about this one.
+        heldBacks = 0
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { work() }

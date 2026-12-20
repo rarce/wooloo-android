@@ -63,6 +63,7 @@ class BusyBackTest {
     @Test fun dialogStatusExplainsAHeldBack() {
         val edits = BackgroundEdit()
         val release = CountDownLatch(1)
+        val second = CountDownLatch(1)
         lateinit var scope: CoroutineScope
         compose.setContent {
             WoolooMobileTheme {
@@ -78,8 +79,16 @@ class BusyBackTest {
             release.countDown()
             compose.waitUntil(5000) { !edits.busy }
             compose.onNodeWithText(HELD_BACK_MESSAGE).assertDoesNotExist()
+
+            // A back press during the last operation says nothing about the next one.
+            compose.runOnIdle { edits.submit(scope, "failure", work = { assertTrue(second.await(5, TimeUnit.SECONDS)) }) }
+            compose.onNodeWithText("Importing…").assertExists()
+            compose.onNodeWithText(HELD_BACK_MESSAGE).assertDoesNotExist()
+            second.countDown()
+            compose.waitUntil(5000) { !edits.busy }
         } finally {
             release.countDown()
+            second.countDown()
         }
     }
 }
