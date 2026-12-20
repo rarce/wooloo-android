@@ -29,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.ComposerSheet
-import dev.herdroid.ui.components.belowTopInset
 import dev.herdroid.ui.components.ListRowPosition
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.session.AgentRow
@@ -155,18 +154,6 @@ class LargeTextLayoutTest {
         var scrolls = false
         while (answer != null) { if (answer.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null) scrolls = true; answer = answer.parent }
         assertTrue(scrolls)
-    }
-
-    @Test fun aSheetStaysBelowTheTopInsetEvenWhenItsContentIsTaller() {
-        compose.setContent {
-            with(LocalDensity.current) {
-                Box(Modifier.height(800.toDp()).testTag("window")) {
-                    Box(Modifier.belowTopInset(60).testTag("sheet")) { Box(Modifier.height(2000.toDp()).width(10.dp)) }
-                }
-            }
-        }
-        val px = compose.onNodeWithTag("sheet").fetchSemanticsNode().size.height
-        assertEquals(740, px)
     }
     @Test fun composerShowsEveryAnswerWholeAtDoubleText() = composerShowsEveryAnswerWhole(2f)
 

@@ -1,10 +1,8 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.layout.layout
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
@@ -213,13 +211,13 @@ fun ComposerSheet(
     }
     val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && preparing == 0 && !sending && !shellWatching
 
-    // Tall content (large text, the keyboard up) expands the sheet to the top of the window, which
-    // is edge to edge: keep its top edge, drag handle and header below the status bar.
-    val topInset = WindowInsets.safeDrawing.getTop(LocalDensity.current)
     ModalBottomSheet(
         onDismissRequest = { if (!sending) onDismiss() },
         sheetState = sheetState,
-        modifier = Modifier.belowTopInset(topInset),
+        // Tall content (large text, the keyboard up) expands the sheet to the top of its edge-to-edge
+        // window. Padded outside the surface, the sheet lays itself out in the window less the status
+        // bar: its top edge and drag handle stay below it and its bottom still meets the keyboard.
+        modifier = Modifier.statusBarsPadding(),
     ) {
         SnackbarHost(snackbar)
         Column(
@@ -366,16 +364,6 @@ fun ComposerSheet(
             }
         }
     }
-}
-
-/**
- * Keeps a bottom sheet at most as tall as its window less [topPx], so that even fully expanded its
- * top edge sits below the status bar: the sheet places itself from its measured height.
- */
-internal fun Modifier.belowTopInset(topPx: Int): Modifier = layout { measurable, constraints ->
-    val maxHeight = if (constraints.hasBoundedHeight) (constraints.maxHeight - topPx).coerceAtLeast(constraints.minHeight) else constraints.maxHeight
-    val placeable = measurable.measure(constraints.copy(maxHeight = maxHeight))
-    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
 /** An outlined multi-line field on [TextFieldState], which keyboard image insertion requires. */
