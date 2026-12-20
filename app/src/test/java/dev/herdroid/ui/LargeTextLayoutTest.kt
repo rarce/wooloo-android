@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.ComposerSheet
+import dev.herdroid.ui.components.belowTopInset
 import dev.herdroid.ui.components.ListRowPosition
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.session.AgentRow
@@ -126,6 +128,46 @@ class LargeTextLayoutTest {
     }
 
     @Test fun composerShowsEveryAnswerWholeAtNormalText() = composerShowsEveryAnswerWhole(1f)
+
+    private fun composerPutsAnswersBeforeKeys(fontScale: Float) {
+        composer(fontScale)
+        val answers = labels.map { compose.onNodeWithText(it).getBoundsInRoot() }
+        val heading = compose.onNodeWithText("Keys").assertIsDisplayed().getBoundsInRoot()
+        val keys = listOf("⏎ Enter", "y", "n", "Esc").map { compose.onNodeWithText(it).getBoundsInRoot() }
+        // The answers' group ends above the labelled keys: "y" and "n" never share a line with them.
+        assertTrue(answers.all { it.bottom <= heading.top })
+        assertTrue(keys.all { it.top >= heading.bottom })
+    }
+
+    @Test fun composerPutsAnswersBeforeKeysAtNormalText() = composerPutsAnswersBeforeKeys(1f)
+    @Test fun composerPutsAnswersBeforeKeysAtDoubleText() = composerPutsAnswersBeforeKeys(2f)
+
+    @Test fun composerTitleIsPinnedAboveWhatScrolls() {
+        composer(2f)
+        val title = compose.onNodeWithText("Message auth-refactor").assertIsDisplayed().fetchSemanticsNode()
+        var node = title.parent
+        while (node != null) {
+            assertTrue("The title scrolls away", node.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) == null)
+            node = node.parent
+        }
+        // The answers do sit in the scrolling part.
+        var answer = compose.onNodeWithText(labels[0]).fetchSemanticsNode().parent
+        var scrolls = false
+        while (answer != null) { if (answer.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null) scrolls = true; answer = answer.parent }
+        assertTrue(scrolls)
+    }
+
+    @Test fun aSheetStaysBelowTheTopInsetEvenWhenItsContentIsTaller() {
+        compose.setContent {
+            with(LocalDensity.current) {
+                Box(Modifier.height(800.toDp()).testTag("window")) {
+                    Box(Modifier.belowTopInset(60).testTag("sheet")) { Box(Modifier.height(2000.toDp()).width(10.dp)) }
+                }
+            }
+        }
+        val px = compose.onNodeWithTag("sheet").fetchSemanticsNode().size.height
+        assertEquals(740, px)
+    }
     @Test fun composerShowsEveryAnswerWholeAtDoubleText() = composerShowsEveryAnswerWhole(2f)
 
     // F3: the terminal's answer bar.

@@ -23,11 +23,11 @@ class ComposerAnswersTest {
         "❯ 1. Postgres", "  2. MySQL", "  3. SQLite", "  4. DuckDB", "  5. Type something.", "  6. Submit",
     ))
 
-    @Test fun promptOptionsReplaceOneToThreeAndKeepTheOtherKeys() {
+    @Test fun promptOptionsReplaceOneToThreeAndComeBeforeTheKeys() {
         val labels = agentQuickReplies(six.map { it.asQuickReply() }).map { it.label }
         assertEquals(
-            listOf("⏎ Enter", "1 Postgres", "2 MySQL", "3 SQLite", "4 DuckDB", "5 Type something.", "6 Submit",
-                "y", "n", "Esc", "⇧Tab", "Ctrl‑C"),
+            listOf("1 Postgres", "2 MySQL", "3 SQLite", "4 DuckDB", "5 Type something.", "6 Submit",
+                "⏎ Enter", "y", "n", "Esc", "⇧Tab", "Ctrl‑C"),
             labels,
         )
         assertEquals((1..6).map { "$it" }, six.map { it.asQuickReply().input })
