@@ -1,7 +1,7 @@
 package dev.herdroid.herdr
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.produceIn
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
@@ -253,7 +253,8 @@ class CoreSessionTest {
 
     @Test fun changesIgnoresHeartbeatsAndSizeEventsAndEmitsOnRealEvents() = runBlocking {
         val events = FedEvents()
-        var closed = false
+        // Completed from the thread that closes the channel, awaited here: no shared plain field.
+        val closed = CompletableDeferred<Unit>()
         val shell = object : RemoteShell {
             override val isConnected = true
             override fun close() = Unit
@@ -261,8 +262,8 @@ class CoreSessionTest {
                 override val stdin = ByteArrayOutputStream()
                 override val stdout: InputStream = events
                 override val stderr = "".byteInputStream()
-                override val isOpen get() = !closed
-                override fun close() { closed = true; events.close() }
+                override val isOpen get() = !closed.isCompleted
+                override fun close() { closed.complete(Unit); events.close() }
             }
         }
         // Received straight from the conflated buffer: an emission is there before the reader blocks.
@@ -284,7 +285,7 @@ class CoreSessionTest {
         } finally {
             changes.cancel()
         }
-        withTimeout(5_000) { while (!closed) yield() }
+        withTimeout(5_000) { closed.await() }
     }
 
     @Test fun changesThrowsOnSilenceTimeout() = runBlocking {
