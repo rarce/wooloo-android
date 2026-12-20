@@ -5,7 +5,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import android.content.Intent
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -119,7 +118,7 @@ fun HostEditScreen(
 
     val savedId = rememberSaveable(hostId, link) { initial.id }
     val edits = remember(hostId, link) { BackgroundEdit() }
-    BackHandler(enabled = edits.busy) { }
+    BusyBackHandler(edits)
 
     var label by rememberSaveable { mutableStateOf(initial.label) }
     var transport by rememberSaveable { mutableStateOf(initial.transport) }

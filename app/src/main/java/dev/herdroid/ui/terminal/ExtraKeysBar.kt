@@ -99,13 +99,14 @@ fun ExtraKeysBar(
         modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(horizontal = 2.dp),
+            // The last cap's own 2dp half-gap keeps it off the edge.
+            .padding(start = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
             KeyButton("esc", "Escape", onTap = { buzz(); onSpecial(SpecialKey.ESCAPE) })
-            KeyButton("tab", onTap = { buzz(); onSpecial(SpecialKey.TAB) })
-            ModifierKey("ctrl", ctrl, ctrlLocked,
+            KeyButton("tab", "Tab", onTap = { buzz(); onSpecial(SpecialKey.TAB) })
+            ModifierKey("ctrl", "Control", ctrl, ctrlLocked,
                 onTap = {
                     buzz(); onModifier()
                     modifiers.ctrl = !modifiers.ctrl
@@ -119,7 +120,7 @@ fun ExtraKeysBar(
                     modifiers.onChange?.invoke()
                 },
             )
-            ModifierKey("shift", shift, shiftLocked,
+            ModifierKey("shift", "Shift", shift, shiftLocked,
                 onTap = {
                     buzz(); onModifier()
                     modifiers.shift = !modifiers.shift
@@ -137,7 +138,7 @@ fun ExtraKeysBar(
             KeyButton("↓", "Down arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.DOWN) })
             KeyButton("↑", "Up arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.UP) })
             KeyButton("→", "Right arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.RIGHT) })
-            ModifierKey("alt", alt, altLocked,
+            ModifierKey("alt", "Alt", alt, altLocked,
                 onTap = {
                     buzz(); onModifier()
                     modifiers.alt = !modifiers.alt
@@ -157,8 +158,8 @@ fun ExtraKeysBar(
                 "_" to "Underscore", ":" to "Colon").forEach { (symbol, description) ->
                 KeyButton(symbol, description, onTap = { buzz(); onText(symbol) })
             }
-            KeyButton("home", onTap = { buzz(); onSpecial(SpecialKey.HOME) })
-            KeyButton("end", onTap = { buzz(); onSpecial(SpecialKey.END) })
+            KeyButton("home", "Home", onTap = { buzz(); onSpecial(SpecialKey.HOME) })
+            KeyButton("end", "End", onTap = { buzz(); onSpecial(SpecialKey.END) })
             KeyButton("pgup", "Page up", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_UP) })
             KeyButton("pgdn", "Page down", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_DOWN) })
             IconKey(Icons.Outlined.ContentPaste, "Paste", onTap = { buzz(); onPaste() })
@@ -184,7 +185,6 @@ private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) 
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier
-            .padding(horizontal = 2.dp)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClickLabel = if (command) "Use prose mode" else "Use command mode") {
@@ -197,7 +197,7 @@ private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) 
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.heightIn(min = 38.dp).widthIn(min = 48.dp)
+            Modifier.padding(horizontal = 2.dp).heightIn(min = 38.dp).widthIn(min = 44.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (command) colors.primaryContainer else colors.surfaceContainerHighest)
                 .padding(horizontal = 5.dp),
@@ -228,7 +228,7 @@ private fun KeyButton(label: String, description: String = label, repeat: Boolea
     }
     Box(
         Modifier
-            .heightIn(min = 48.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = description
@@ -247,23 +247,30 @@ private fun KeyButton(label: String, description: String = label, repeat: Boolea
         contentAlignment = Alignment.Center,
     ) {
         val colors = MaterialTheme.colorScheme
-        KeyCap(if (pressed) colors.primaryContainer else colors.surfaceContainerHighest, minWidth = 42.dp) {
+        KeyCap(if (pressed) colors.primaryContainer else colors.surfaceContainerHighest, minWidth = 44.dp) {
             Text(label, Modifier.padding(horizontal = 7.dp), fontFamily = Mono, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
 
 @Composable
-private fun ModifierKey(label: String, active: Boolean, locked: Boolean, onTap: () -> Unit, onDoubleTap: () -> Unit) {
+private fun ModifierKey(
+    label: String,
+    spokenName: String,
+    active: Boolean,
+    locked: Boolean,
+    onTap: () -> Unit,
+    onDoubleTap: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     Box(
         Modifier
-            .heightIn(min = 48.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clearAndSetSemantics {
                 role = Role.Button
-                contentDescription = if (label == "ctrl") "Control" else label
+                contentDescription = spokenName
                 stateDescription = when {
                     locked -> "Locked"
                     active -> "On for next key"
@@ -307,7 +314,7 @@ private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean
     val currentOnTap by rememberUpdatedState(onTap)
     Box(
         Modifier
-            .heightIn(min = 48.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .semantics {
                 role = Role.Button
                 contentDescription = description
@@ -317,7 +324,7 @@ private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean
         contentAlignment = Alignment.Center,
     ) {
         val colors = MaterialTheme.colorScheme
-        KeyCap(if (highlighted) colors.tertiaryContainer else colors.surfaceContainerHighest, minWidth = 42.dp) {
+        KeyCap(if (highlighted) colors.tertiaryContainer else colors.surfaceContainerHighest, minWidth = 44.dp) {
             Icon(icon, null, tint = if (highlighted) colors.onTertiaryContainer else colors.onSurface)
         }
     }

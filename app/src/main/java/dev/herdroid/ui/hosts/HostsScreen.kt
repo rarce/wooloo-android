@@ -1,7 +1,6 @@
 package dev.herdroid.ui.hosts
 
 import androidx.compose.material3.SnackbarHostState
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,7 +97,7 @@ fun HostsScreen(
     val connections by app.connections.connections.collectAsState()
     val scope = rememberCoroutineScope()
     val edits = remember { BackgroundEdit() }
-    BackHandler(enabled = edits.busy) { }
+    BusyBackHandler(edits)
     var pendingDelete by remember { mutableStateOf<HostProfile?>(null) }
 
     val snackbar = remember { SnackbarHostState() }
@@ -244,12 +243,12 @@ fun HostsScreen(
 
     pendingDelete?.let { host ->
         AlertDialog(
-            onDismissRequest = { if (!edits.busy) pendingDelete = null },
+            onDismissRequest = { if (edits.busy) edits.holdBack() else pendingDelete = null },
             title = { Text("Remove ${host.displayName}?") },
             text = {
                 Column {
                     Text("This forgets the machine on this phone. Your herdr session and agents keep running.")
-                    if (edits.busy) Text("Working…")
+                    BusyStatus(edits, "Working…")
                     edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },

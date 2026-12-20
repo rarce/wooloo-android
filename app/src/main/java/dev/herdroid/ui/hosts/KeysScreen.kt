@@ -2,7 +2,6 @@ package dev.herdroid.ui.hosts
 
 import kotlinx.coroutines.launch
 import androidx.compose.material3.SnackbarHostState
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,7 +60,7 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
     val keys by app.keys.keys.collectAsState()
     val scope = rememberCoroutineScope()
     val edits = remember { BackgroundEdit() }
-    BackHandler(enabled = edits.busy) { }
+    BusyBackHandler(edits)
     fun generate() {
         edits.submit(scope, "Could not generate a key. Try again.", work = {
             app.keys.generateEd25519("wooloo-mobile@${android.os.Build.MODEL.replace(' ', '-')}")
@@ -127,12 +126,12 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
 
     deleting?.let { key ->
         AlertDialog(
-            onDismissRequest = { if (!edits.busy) deleting = null },
+            onDismissRequest = { if (edits.busy) edits.holdBack() else deleting = null },
             title = { Text("Delete ${key.name}?") },
             text = {
                 Column {
                     Text("Machines using this key won't be able to connect until you pick another one.")
-                    if (edits.busy) Text("Working…")
+                    BusyStatus(edits, "Working…")
                     edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
@@ -162,8 +161,8 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
     var passphrase by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val edits = remember { BackgroundEdit() }
-    BackHandler(enabled = edits.busy) { }
-    fun dismiss() { if (!edits.busy) onDismiss() }
+    BusyBackHandler(edits)
+    fun dismiss() { if (edits.busy) edits.holdBack() else onDismiss() }
     AlertDialog(
         onDismissRequest = ::dismiss,
         title = { Text("Import private key") },
@@ -190,7 +189,7 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (edits.busy) Text("Importing…")
+                BusyStatus(edits, "Importing…")
                 edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },

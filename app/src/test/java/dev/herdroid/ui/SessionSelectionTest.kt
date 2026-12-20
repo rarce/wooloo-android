@@ -10,6 +10,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.herdroid.herdr.*
 import dev.herdroid.screenshots.SampleData
@@ -198,6 +199,27 @@ class SessionSelectionTest {
         compose.onNode(hasScrollAction()).performScrollToKey("w1:p4")
         compose.onNodeWithText("log").performClick()
         assertEquals("w1:p4", selected)
+    }
+
+    @Test fun switcherChipsAreSelectableTabsWithA48dpTouchBox() {
+        val snap = SampleData.snapshot
+        compose.setContent { WoolooMobileTheme {
+            PaneSwitcher(snap, snap.pane("w1:p1")!!) { }
+        } }
+        val min = with(compose.density) { 48.dp.roundToPx() }
+        val chips = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            .fetchSemanticsNodes()
+        assertTrue(chips.size > 1)
+        chips.forEach { chip ->
+            assertTrue(chip.config.contains(SemanticsProperties.Selected))
+            assertTrue("chip is ${chip.size.height}px tall", chip.size.height >= min)
+            assertTrue("chip is ${chip.size.width}px wide", chip.size.width >= min)
+        }
+        assertEquals(1, chips.count { it.config[SemanticsProperties.Selected] })
+        compose.onNodeWithText("auth-refactor")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            .assertIsSelected()
+        compose.onNodeWithText("server").assertIsNotSelected()
     }
 
     @Test fun readOnlySpaceContentHidesTabMenusWhileKeepingOpenAndReply() {

@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -73,9 +74,35 @@ class ExtraKeysBarInputTest {
                     composerHighlighted = true, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
-        compose.onNodeWithContentDescription("tab").assertTouchWidthIsEqualTo(48.dp)
-        val shift = compose.onNodeWithContentDescription("shift").fetchSemanticsNode()
+        compose.onNodeWithContentDescription("Tab").assertTouchWidthIsEqualTo(48.dp)
+        val shift = compose.onNodeWithContentDescription("Shift").fetchSemanticsNode()
         assertEquals(shift.size.width.toFloat(), shift.boundsInRoot.width, 0f)
+    }
+
+    @Test fun everyKeyIsANamedButtonWithAtLeastA48dpTouchBox() {
+        compose.setContent {
+            WoolooMobileTheme {
+                ExtraKeysBar(ModifierState(), false,
+                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
+            }
+        }
+        val keys = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .fetchSemanticsNodes(atLeastOneRootRequired = true)
+        // esc … paste, then input mode, keyboard, images and composer.
+        assertEquals(26, keys.size)
+        val min = with(compose.density) { 48.dp.roundToPx() }
+        keys.forEach { key ->
+            val name = key.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull()
+            assertFalse("Unnamed key", name.isNullOrBlank())
+            assertTrue("$name has no click action", key.config.contains(SemanticsActions.OnClick))
+            assertTrue("$name is ${key.size.width}px wide", key.size.width >= min)
+            assertTrue("$name is ${key.size.height}px tall", key.size.height >= min)
+        }
+        listOf("Control", "Shift", "Alt").forEach { modifier ->
+            compose.onNodeWithContentDescription(modifier)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off"))
+        }
     }
 
     @Test fun accessibilityActionsArmLockAndReleaseControl() {
@@ -129,7 +156,7 @@ class ExtraKeysBarInputTest {
             }
         }
         compose.onNodeWithContentDescription("Left arrow").performScrollTo()
-        compose.onNodeWithContentDescription("shift").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Shift").performTouchInput { click() }
         compose.runOnIdle { assertTrue(first.shift) }
         compose.onNodeWithContentDescription("Left arrow").performTouchInput { click() }
         compose.runOnIdle {
@@ -138,7 +165,7 @@ class ExtraKeysBarInputTest {
         }
         val second = ModifierState()
         compose.runOnIdle { current.value = second }
-        compose.onNodeWithContentDescription("shift").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Shift").performTouchInput { click() }
         compose.runOnIdle { assertTrue(second.shift); assertFalse(first.shift) }
         compose.onNodeWithContentDescription("Left arrow").performTouchInput { click() }
         compose.runOnIdle { assertEquals(listOf("\u001b[1;2D", "\u001b[1;2D"), output) }
