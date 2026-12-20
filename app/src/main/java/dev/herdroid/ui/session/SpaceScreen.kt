@@ -376,11 +376,13 @@ internal fun AgentRow(
             Text(agent.statusLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         agent.subtitle?.takeUnless { it == agent.displayName }?.let { subtitle ->
-            // A blocked agent's subtitle is why it waits ("Wants to run: npm run migrate"): up to three
-            // lines, so large text doesn't cut the command. Other rows keep one line.
+            // A blocked agent's subtitle is why it waits ("Wants to run: npm run migrate"). With large
+            // text it gets up to three lines, so the command isn't cut; at default sizes every row keeps
+            // one line, so a state change never resizes the list.
             Text(subtitle, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (agent.agentStatus == AgentStatus.BLOCKED) 3 else 1, overflow = TextOverflow.Ellipsis)
+                maxLines = if (largeText && agent.agentStatus == AgentStatus.BLOCKED) 3 else 1,
+                overflow = TextOverflow.Ellipsis)
         }
     }
 }

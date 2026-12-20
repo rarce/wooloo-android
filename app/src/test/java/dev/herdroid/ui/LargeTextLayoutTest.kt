@@ -244,6 +244,14 @@ class LargeTextLayoutTest {
         assertTrue(reason.layout().lineCount in 2..3)
     }
 
+    @Test fun atDefaultTextABlockedAgentsRowStaysCompact() {
+        // One line, as every other state: blocked to done must not resize or move the list's rows.
+        val agent = AgentInfo("p1", workspaceId = "w", tabId = "t", name = "auth-refactor",
+            agentStatus = AgentStatus.BLOCKED, title = "Waiting to run the database migration and then the seed scripts")
+        agentRow(agent, 1f)
+        assertEquals(1, compose.onNodeWithText(agent.title!!, useUnmergedTree = true).layout().lineCount)
+    }
+
     @Test fun otherAgentsKeepOneSubtitleLine() {
         val agent = AgentInfo("p1", workspaceId = "w", tabId = "t", name = "api",
             agentStatus = AgentStatus.WORKING, title = "Running the whole integration test suite against staging")
