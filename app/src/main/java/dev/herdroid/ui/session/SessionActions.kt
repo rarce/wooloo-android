@@ -55,9 +55,15 @@ internal sealed interface SessionDialog {
     data class ClosePane(val pane: PaneInfo) : SessionDialog
 }
 
-/** Dialogs and sheets the spaces and space screens share, plus how they run connection actions. */
+/**
+ * Dialogs and sheets the spaces and space screens share, plus how they run connection actions.
+ * [screenSnackbar] is the screen's own host, which outlives every sheet.
+ */
 @Stable
-internal class SessionUi(val act: (label: String, block: suspend HerdrConnection.() -> Result<Unit>) -> Unit) {
+internal class SessionUi(
+    val screenSnackbar: SnackbarHostState,
+    val act: (label: String, block: suspend HerdrConnection.() -> Result<Unit>) -> Unit,
+) {
     var dialog by mutableStateOf<SessionDialog?>(null)
     var paneSheet by mutableStateOf<PaneInfo?>(null)
     var composeFor by mutableStateOf<AgentInfo?>(null)
@@ -67,7 +73,7 @@ internal class SessionUi(val act: (label: String, block: suspend HerdrConnection
 internal fun rememberSessionUi(connection: HerdrConnection, snackbar: SnackbarHostState): SessionUi {
     val scope = rememberCoroutineScope()
     return remember(connection, snackbar) {
-        SessionUi { label, block ->
+        SessionUi(snackbar) { label, block ->
             scope.launch {
                 connection.block().onFailure {
                     snackbar.showSnackbar("$label failed: ${it.message}")
@@ -78,7 +84,12 @@ internal fun rememberSessionUi(connection: HerdrConnection, snackbar: SnackbarHo
 }
 
 @Composable
-internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenPane: (String) -> Unit) {
+internal fun SessionOverlays(
+    ui: SessionUi,
+    connection: HerdrConnection,
+    onOpenPane: (String) -> Unit,
+    sendQuickReply: suspend (paneId: String, input: String) -> Result<Unit> = connection::sendQuickReply,
+) {
     val act = ui.act
     val scope = rememberCoroutineScope()
     val core by connection.core.collectAsState()
@@ -109,8 +120,11 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
             onDismiss = { ui.composeFor = null },
             onQuickReply = { reply ->
                 scope.launch {
-                    connection.sendQuickReply(agent.paneId, reply.input).onFailure {
-                        snackbar.showSnackbar("Send failed: ${it.message}")
+                    sendQuickReply(agent.paneId, reply.input).onFailure {
+                        // The sheet's host leaves with the sheet, and a snackbar no host shows
+                        // never returns: report on the screen once the sheet is gone.
+                        val host = if (ui.composeFor?.paneId == agent.paneId) snackbar else ui.screenSnackbar
+                        host.showSnackbar("Send failed: ${it.message}")
                     }
                 }
             },
