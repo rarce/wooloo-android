@@ -291,7 +291,7 @@ class CoreTerminalsTest {
         }
 
         compose.onNodeWithText("contaflow").assertIsDisplayed()
-        compose.onNodeWithText("claude-code is done").assertIsDisplayed()
+        compose.onNodeWithText("Claude Code is done").assertIsDisplayed()
         compose.onNodeWithContentDescription("Active tab layout of contaflow").assertExists()
         compose.onNodeWithContentDescription("Actions for contaflow").assertDoesNotExist()
         val spaceRowBottom = compose.onNode(hasClickAction() and hasText("contaflow"))
