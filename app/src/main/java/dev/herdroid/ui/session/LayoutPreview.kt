@@ -157,11 +157,14 @@ fun LayoutPreview(
     val aspect = area?.takeIf { it.height > 0 }?.let { it.width.toFloat() / (it.height * 2f) }?.coerceIn(1.6f, 3.2f) ?: 2.4f
     // At most [MaxPreviewHeight] tall: a phone-wide map would take a quarter of the screen to repeat
     // the list below. Capped, it is scaled down whole (narrower, centred), never stretched.
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    // Sized here, not by aspectRatio: under a height cap with the full width forced, that leaves
+    // the tiles laid out for the uncapped height, spilling over what follows.
+    val width = minOf(maxWidth, MaxPreviewHeight * aspect)
     TabMiniature(
         snapshot = snapshot,
         tabId = tabId,
-        modifier = Modifier.heightIn(max = MaxPreviewHeight).fillMaxWidth().aspectRatio(aspect),
+        modifier = Modifier.size(width, width / aspect),
         highlightPaneId = snapshot.layout(tabId)?.focusedPaneId,
         gap = 4.dp,
         corner = 10.dp,

@@ -32,6 +32,11 @@ class LayoutPreviewTest {
         val map = compose.onNodeWithTag("map").fetchSemanticsNode()
         val height = with(compose.density) { map.size.height.toDp() }
         assertTrue("map is $height tall", height <= MaxPreviewHeight + 0.5.dp)
+        // Every tile stays inside the map.
+        val bottom = map.boundsInRoot.bottom
+        compose.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().forEach {
+            assertTrue("tile ends at ${it.boundsInRoot.bottom}, map at $bottom", it.boundsInRoot.bottom <= bottom + 1f)
+        }
         // Tiles still open their pane.
         compose.onNodeWithContentDescription(", blocked", substring = true).performClick()
         compose.runOnIdle { assertEquals(listOf("w1:p1"), opened) }
