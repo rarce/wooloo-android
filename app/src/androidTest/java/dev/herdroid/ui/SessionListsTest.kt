@@ -137,7 +137,7 @@ class SessionListsTest {
                                     HostItem(HostProfile(label = "build server", hostname = "build.local", username = "roberto"),
                                         ConnectionStatus.Idle, null, false, {}, {}, {}, {}, ListRowPosition(first = false, last = true))
                                 }
-                                1 -> SpacesContent(snapshot.value, false, {}, {})
+                                1 -> SpacesContent(snapshot.value, {}, {})
                                 else -> SpaceContent(snapshot.value, "w1", false, {}, {},
                                     onCompose = { reply = it.paneId }, onAction = {}, onSplit = { _, _ -> })
                             }
@@ -155,8 +155,7 @@ class SessionListsTest {
             compose.onNodeWithText(it).fetchSemanticsNode().boundsInRoot.top
         }
         assertEquals(spacePositions.sorted(), spacePositions)
-        // api remains idle even though one of its agents is blocked.
-        compose.onNode(hasText("api") and hasContentDescription("Status idle")).assertIsDisplayed()
+        compose.onNode(hasText("api") and hasText("auth-refactor needs you")).assertIsDisplayed()
         capture("spaces-$suffix")
 
         compose.runOnIdle { page.value = 2 }

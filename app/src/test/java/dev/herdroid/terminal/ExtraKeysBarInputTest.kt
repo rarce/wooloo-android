@@ -1,13 +1,22 @@
 package dev.herdroid.terminal
 
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -38,10 +47,12 @@ class ExtraKeysBarInputTest {
                     onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {},
                     onComposer = { conversations++ }, composerHighlighted = false,
                     inputMode = inputMode.value, onInputModeChange = { inputMode.value = it },
-                    onAttachImage = { attachments++ })
+                    onAttachImage = { attachments++ }, modifier = Modifier.testTag("keys"))
             }
         }
-        compose.onNodeWithContentDescription("Attach images").assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithTag("keys").assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithContentDescription("Escape").assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithContentDescription("Attach images").assertHeightIsEqualTo(48.dp).assertIsDisplayed().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, attachments); assertEquals(0, conversations) }
         compose.onNodeWithContentDescription("Compose prompt").assertIsDisplayed().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, attachments); assertEquals(1, conversations) }
@@ -51,6 +62,81 @@ class ExtraKeysBarInputTest {
         mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Command"))
             .performTouchInput { click() }
         mode.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Prose"))
+    }
+
+    @Config(qualifiers = "w411dp-h891dp-night-xxhdpi")
+    @Test fun shiftFitsBeforeScrollingAtTerminalScreenshotWidth() {
+        val modifiers = ModifierState().apply { ctrl = true }
+        compose.setContent {
+            WoolooMobileTheme(darkTheme = true) {
+                ExtraKeysBar(modifiers, false,
+                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    composerHighlighted = true, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
+            }
+        }
+        compose.onNodeWithContentDescription("Tab").assertTouchWidthIsEqualTo(48.dp)
+        val shift = compose.onNodeWithContentDescription("Shift").fetchSemanticsNode()
+        assertEquals(shift.size.width.toFloat(), shift.boundsInRoot.width, 0f)
+    }
+
+    @Test fun everyKeyIsANamedButtonWithAtLeastA48dpTouchBox() {
+        compose.setContent {
+            WoolooMobileTheme {
+                ExtraKeysBar(ModifierState(), false,
+                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
+            }
+        }
+        val keys = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .fetchSemanticsNodes(atLeastOneRootRequired = true)
+        // esc … paste, then input mode, keyboard, images and composer.
+        assertEquals(26, keys.size)
+        val min = with(compose.density) { 48.dp.roundToPx() }
+        keys.forEach { key ->
+            val name = key.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull()
+            assertFalse("Unnamed key", name.isNullOrBlank())
+            assertTrue("$name has no click action", key.config.contains(SemanticsActions.OnClick))
+            assertTrue("$name is ${key.size.width}px wide", key.size.width >= min)
+            assertTrue("$name is ${key.size.height}px tall", key.size.height >= min)
+        }
+        listOf("Control", "Shift", "Alt").forEach { modifier ->
+            compose.onNodeWithContentDescription(modifier)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off"))
+        }
+    }
+
+    @Test fun accessibilityActionsArmLockAndReleaseControl() {
+        val modifiers = ModifierState()
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            WoolooMobileTheme {
+                ExtraKeysBar(modifiers, false,
+                    onSpecial = {}, onText = { sent += it }, onPaste = {}, onToggleKeyboard = {},
+                    onComposer = {}, composerHighlighted = false,
+                    inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
+            }
+        }
+        // Exercise the accessibility actions themselves. Android's performClick injects a touch tap.
+        val control = compose.onNodeWithContentDescription("Control").performScrollTo().assertHeightIsEqualTo(48.dp)
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off")).performSemanticsAction(SemanticsActions.OnClick)
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "On for next key"))
+        val lock = control.fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == "Lock modifier" }
+        compose.runOnIdle { assertTrue(lock.action()) }
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Locked"))
+        compose.runOnIdle {
+            assertTrue(modifiers.ctrlLocked)
+            assertTrue(modifiers.consume().first)
+            assertTrue(modifiers.ctrl)
+        }
+        control.performSemanticsAction(SemanticsActions.OnClick)
+        control.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off"))
+        compose.runOnIdle {
+            assertFalse(modifiers.ctrl)
+            assertFalse(modifiers.ctrlLocked)
+        }
+        compose.onNodeWithContentDescription("Control C").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals(listOf("\u0003"), sent) }
     }
 
     @Test fun rapidShiftThenLeftWorksAndPaneSwitchUsesNewModifiers() {
@@ -69,19 +155,19 @@ class ExtraKeysBarInputTest {
                     composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
-        compose.onNodeWithText("←").performScrollTo()
-        compose.onNodeWithText("shift").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Left arrow").performScrollTo()
+        compose.onNodeWithContentDescription("Shift").performTouchInput { click() }
         compose.runOnIdle { assertTrue(first.shift) }
-        compose.onNodeWithText("←").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Left arrow").performTouchInput { click() }
         compose.runOnIdle {
             assertEquals(listOf("\u001b[1;2D"), output)
             assertFalse(first.shift)
         }
         val second = ModifierState()
         compose.runOnIdle { current.value = second }
-        compose.onNodeWithText("shift").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Shift").performTouchInput { click() }
         compose.runOnIdle { assertTrue(second.shift); assertFalse(first.shift) }
-        compose.onNodeWithText("←").performTouchInput { click() }
+        compose.onNodeWithContentDescription("Left arrow").performTouchInput { click() }
         compose.runOnIdle { assertEquals(listOf("\u001b[1;2D", "\u001b[1;2D"), output) }
     }
 }

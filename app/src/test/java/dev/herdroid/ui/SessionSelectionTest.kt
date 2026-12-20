@@ -10,6 +10,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.herdroid.herdr.*
 import dev.herdroid.screenshots.SampleData
@@ -44,7 +45,7 @@ class SessionSelectionTest {
         var opened: String? = null
         val spaces = snapshot.copy(workspaces = listOf(workspace, workspace.copy(workspaceId = "w2", label = "web")))
         compose.setContent { WoolooMobileTheme {
-            SpacesContent(spaces, false, { opened = it }, {}) {
+            SpacesContent(spaces, { opened = it }, {}) {
                 androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(if (loaded.value) 180.dp else 12.dp))
             }
         } }
@@ -77,8 +78,10 @@ class SessionSelectionTest {
     @Test fun spacesOpenOnlySelectedWorkspaceAndExposeActions() {
         var opened: String? = null
         compose.setContent { WoolooMobileTheme {
-            SpacesContent(snapshot, false, { opened = it }, {})
+            SpacesContent(snapshot, { opened = it }, {})
         } }
+        compose.onNode(hasText("api") and hasText("reviewer needs you")).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Status blocked").assertDoesNotExist()
         compose.onNodeWithText("api").performClick()
         assertEquals("w1", opened)
         compose.onNodeWithContentDescription("Actions for api").performClick()
@@ -187,6 +190,8 @@ class SessionSelectionTest {
             PaneSwitcher(snap, snap.pane("w1:p1")!!) { selected = it }
         } }
         compose.onNodeWithText("main").assertIsDisplayed()
+        compose.onNodeWithText("auth-refactor").assertIsSelected().assertIsEnabled().performClick()
+        assertNull(selected)
         compose.onNodeWithText("server").performClick()
         assertEquals("w1:p3", selected)
         compose.onNode(hasScrollAction()).performScrollToKey("tab-w1:t2")
@@ -194,6 +199,27 @@ class SessionSelectionTest {
         compose.onNode(hasScrollAction()).performScrollToKey("w1:p4")
         compose.onNodeWithText("log").performClick()
         assertEquals("w1:p4", selected)
+    }
+
+    @Test fun switcherChipsAreSelectableTabsWithA48dpTouchBox() {
+        val snap = SampleData.snapshot
+        compose.setContent { WoolooMobileTheme {
+            PaneSwitcher(snap, snap.pane("w1:p1")!!) { }
+        } }
+        val min = with(compose.density) { 48.dp.roundToPx() }
+        val chips = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            .fetchSemanticsNodes()
+        assertTrue(chips.size > 1)
+        chips.forEach { chip ->
+            assertTrue(chip.config.contains(SemanticsProperties.Selected))
+            assertTrue("chip is ${chip.size.height}px tall", chip.size.height >= min)
+            assertTrue("chip is ${chip.size.width}px wide", chip.size.width >= min)
+        }
+        assertEquals(1, chips.count { it.config[SemanticsProperties.Selected] })
+        compose.onNodeWithText("auth-refactor")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+            .assertIsSelected()
+        compose.onNodeWithText("server").assertIsNotSelected()
     }
 
     @Test fun readOnlySpaceContentHidesTabMenusWhileKeepingOpenAndReply() {

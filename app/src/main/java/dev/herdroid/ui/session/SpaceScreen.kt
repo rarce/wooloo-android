@@ -1,5 +1,8 @@
 package dev.herdroid.ui.session
 
+import dev.herdroid.ui.components.ReadableWidth
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +46,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -94,7 +96,8 @@ fun SpaceScreen(
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
-    val ui = rememberSessionUi(connection)
+    val snackbar = remember { SnackbarHostState() }
+    val ui = rememberSessionUi(connection, snackbar)
     var menu by remember { mutableStateOf(false) }
     val isCore = core != null
     val layoutLocked = isCore && snapshot?.layoutUnreadable == true
@@ -108,6 +111,7 @@ fun SpaceScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 expandedHeight = maxOf(64.dp, 48.dp * LocalDensity.current.fontScale),
@@ -197,56 +201,58 @@ internal fun SpaceContent(
     val groups = snapshot.tabGroupsIn(workspaceId)
     // A lone tab without a stored name of its own is just the space: a plain list of its panes.
     val plain = groups.size == 1 && !groups[0].tab.hasStoredLabel
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().alpha(if (stale) 0.6f else 1f),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        if (groups.none { group -> group.panes.any { snapshot.agentFor(it.paneId) != null } }) {
-            item(key = "no-agents") {
-                Text(
-                    "No agents here yet. Open a pane and start one, like claude or codex.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp),
-                )
-            }
-        }
-        groups.forEachIndexed { groupIndex, group ->
-            item(key = "tab-" + group.tab.tabId) {
-                TabHeader(
-                    group = group,
-                    plain = plain,
-                    snapshot = snapshot,
-                    onOpenPane = onOpenPane,
-                    onAction = onAction,
-                    onSplit = onSplit,
-                    modifier = Modifier.padding(top = if (groupIndex == 0) 0.dp else 20.dp),
-                )
-            }
-            itemsIndexed(group.panes, key = { _, it -> "pane-" + it.paneId }) { index, pane ->
-                val agent = snapshot.agentFor(pane.paneId)
-                val position = ListRowPosition.at(index, group.panes.size)
-                if (agent != null) {
-                    AgentRow(
-                        agent = agent,
-                        position = position,
-                        canReply = !stale,
-                        onOpen = { onOpenPane(pane.paneId) },
-                        onReply = { onCompose(agent) },
-                        onLongClick = onPaneMenu?.let { menuAction -> { menuAction(pane) } },
-                    )
-                } else {
-                    ShellRow(
-                        pane = pane,
-                        position = position,
-                        onOpen = { onOpenPane(pane.paneId) },
-                        onLongClick = onPaneMenu?.let { menuAction -> { menuAction(pane) } },
+    ReadableWidth { gutter ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = gutter, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
+            if (groups.none { group -> group.panes.any { snapshot.agentFor(it.paneId) != null } }) {
+                item(key = "no-agents") {
+                    Text(
+                        "No agents here yet. Open a pane and start one, like claude or codex.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 12.dp),
                     )
                 }
             }
+            groups.forEachIndexed { groupIndex, group ->
+                item(key = "tab-" + group.tab.tabId) {
+                    TabHeader(
+                        group = group,
+                        plain = plain,
+                        snapshot = snapshot,
+                        onOpenPane = onOpenPane,
+                        onAction = onAction,
+                        onSplit = onSplit,
+                        modifier = Modifier.padding(top = if (groupIndex == 0) 0.dp else 20.dp),
+                    )
+                }
+                itemsIndexed(group.panes, key = { _, it -> "pane-" + it.paneId }) { index, pane ->
+                    val agent = snapshot.agentFor(pane.paneId)
+                    val position = ListRowPosition.at(index, group.panes.size)
+                    if (agent != null) {
+                        AgentRow(
+                            agent = agent,
+                            position = position,
+                            canReply = !stale,
+                            onOpen = { onOpenPane(pane.paneId) },
+                            onReply = { onCompose(agent) },
+                            onLongClick = onPaneMenu?.let { menuAction -> { menuAction(pane) } },
+                        )
+                    } else {
+                        ShellRow(
+                            pane = pane,
+                            position = position,
+                            onOpen = { onOpenPane(pane.paneId) },
+                            onLongClick = onPaneMenu?.let { menuAction -> { menuAction(pane) } },
+                        )
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(48.dp)) }
         }
-        item { Spacer(Modifier.height(48.dp)) }
     }
 }
 
@@ -368,8 +374,10 @@ private fun AgentRow(
         if (largeText) {
             Text(agent.statusLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(agent.subtitle?.takeUnless { it == agent.displayName }.orEmpty(), style = MaterialTheme.typography.bodySmall,
+        agent.subtitle?.takeUnless { it == agent.displayName }?.let { subtitle ->
+            Text(subtitle, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

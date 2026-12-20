@@ -1,5 +1,20 @@
 package dev.herdroid.ui.hosts
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Modifier
+import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,11 +31,22 @@ internal class BackgroundEdit {
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** Counts back presses refused while [busy], so each one can be answered. */
+    var heldBacks by mutableIntStateOf(0)
+        private set
+
+    /** Back was pressed mid-save: leaving would drop the result, so stay and say why. */
+    fun holdBack() {
+        if (busy) heldBacks++
+    }
+
     fun <T> submit(scope: CoroutineScope, failure: String, work: () -> T, success: (T) -> Unit = {}) {
         // Set before launch: two taps in the same frame cannot enqueue two mutations.
         if (busy) return
         busy = true
         error = null
+        // A back press held during the last operation says nothing about this one.
+        heldBacks = 0
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { work() }
@@ -34,5 +60,39 @@ internal class BackgroundEdit {
                 busy = false
             }
         }
+    }
+}
+
+internal const val HELD_BACK_MESSAGE = "Still working. You can go back when it finishes."
+
+/** Back stays on the screen while [edits] runs, and each refused press is answered. */
+@Composable
+internal fun BusyBackHandler(edits: BackgroundEdit) {
+    BackHandler(enabled = edits.busy) { edits.holdBack() }
+}
+
+/** In a dialog: what is running, and why back or Cancel waits for it. */
+@Composable
+internal fun BusyStatus(edits: BackgroundEdit, working: String) {
+    if (!edits.busy) return
+    Text(
+        if (edits.heldBacks > 0) HELD_BACK_MESSAGE else working,
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+@Composable
+internal fun EditSnackbarHost(edits: BackgroundEdit, snackbar: SnackbarHostState) {
+    LaunchedEffect(edits.error) {
+        edits.error?.let { snackbar.showSnackbar(it) }
+    }
+    LaunchedEffect(edits.heldBacks) {
+        if (edits.heldBacks > 0 && edits.busy) snackbar.showSnackbar(HELD_BACK_MESSAGE)
+    }
+    Column {
+        if (edits.busy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = "Working…" })
+        }
+        SnackbarHost(snackbar)
     }
 }

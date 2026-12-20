@@ -1,6 +1,8 @@
 package dev.herdroid.ui.hosts
 
-import androidx.activity.compose.BackHandler
+import dev.herdroid.ui.components.ReadableWidth
+import kotlinx.coroutines.launch
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -59,7 +61,7 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
     val keys by app.keys.keys.collectAsState()
     val scope = rememberCoroutineScope()
     val edits = remember { BackgroundEdit() }
-    BackHandler(enabled = edits.busy) { }
+    BusyBackHandler(edits)
     fun generate() {
         edits.submit(scope, "Could not generate a key. Try again.", work = {
             app.keys.generateEd25519("wooloo-mobile@${android.os.Build.MODEL.replace(' ', '-')}")
@@ -69,13 +71,9 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
     var deleting by remember { mutableStateOf<SshKeyInfo?>(null) }
     LaunchedEffect(startWithImport) { if (startWithImport) importing = true }
 
+    val snackbar = remember { SnackbarHostState() }
     Scaffold(
-        snackbarHost = {
-            Column(Modifier.padding(16.dp)) {
-                if (edits.busy) Text("Working…")
-                edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
+        snackbarHost = { EditSnackbarHost(edits, snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("SSH keys") },
@@ -100,24 +98,26 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
                 }
             }
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp, padding.calculateTopPadding() + 8.dp, 16.dp, padding.calculateBottomPadding() + 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(keys, key = { it.id }) { key ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        shape = RoundedCornerShape(20.dp),
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(key.name, style = MaterialTheme.typography.titleMedium)
-                                    Text(key.fingerprint, fontFamily = Mono, style = MaterialTheme.typography.bodySmall)
+            ReadableWidth { gutter ->
+                LazyColumn(
+                    contentPadding = PaddingValues(gutter, padding.calculateTopPadding() + 8.dp, gutter, padding.calculateBottomPadding() + 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(keys, key = { it.id }) { key ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            shape = RoundedCornerShape(20.dp),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(key.name, style = MaterialTheme.typography.titleMedium)
+                                        Text(key.fingerprint, fontFamily = Mono, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    IconButton(enabled = !edits.busy, onClick = { if (!edits.busy) deleting = key }) { Icon(Icons.Outlined.Delete, "Delete key") }
                                 }
-                                IconButton(enabled = !edits.busy, onClick = { if (!edits.busy) deleting = key }) { Icon(Icons.Outlined.Delete, "Delete key") }
+                                PublicKeyCard(key) { scope.launch { snackbar.showSnackbar("Public key copied") } }
                             }
-                            PublicKeyCard(key)
                         }
                     }
                 }
@@ -129,12 +129,12 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
 
     deleting?.let { key ->
         AlertDialog(
-            onDismissRequest = { if (!edits.busy) deleting = null },
+            onDismissRequest = { if (edits.busy) edits.holdBack() else deleting = null },
             title = { Text("Delete ${key.name}?") },
             text = {
                 Column {
                     Text("Machines using this key won't be able to connect until you pick another one.")
-                    if (edits.busy) Text("Working…")
+                    BusyStatus(edits, "Working…")
                     edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
@@ -164,8 +164,8 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
     var passphrase by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val edits = remember { BackgroundEdit() }
-    BackHandler(enabled = edits.busy) { }
-    fun dismiss() { if (!edits.busy) onDismiss() }
+    BusyBackHandler(edits)
+    fun dismiss() { if (edits.busy) edits.holdBack() else onDismiss() }
     AlertDialog(
         onDismissRequest = ::dismiss,
         title = { Text("Import private key") },
@@ -192,7 +192,7 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (edits.busy) Text("Importing…")
+                BusyStatus(edits, "Importing…")
                 edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },

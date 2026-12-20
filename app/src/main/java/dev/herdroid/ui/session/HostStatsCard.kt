@@ -46,7 +46,6 @@ import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.data.quotaConsentKey
 import dev.herdroid.herdr.HostStats
-import dev.herdroid.ui.theme.LocalStatusColors
 import dev.herdroid.ui.theme.MonoSmall
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -95,9 +94,9 @@ internal fun HostStatsCard(connection: HerdrConnection, modifier: Modifier = Mod
     StatsCard(
         title = stats?.sample?.hostname ?: "Host",
         dot = when {
-            state.failure != null -> MaterialTheme.colorScheme.error
-            stats == null -> MaterialTheme.colorScheme.outline
-            else -> LocalStatusColors.current.idle
+            state.failure != null -> MaterialTheme.colorScheme.error to "Host stats unavailable"
+            stats == null -> MaterialTheme.colorScheme.outline to "Waiting for host stats"
+            else -> MaterialTheme.colorScheme.primary to "Host stats available"
         },
         collapsed = collapsed,
         onToggle = { collapsed = !collapsed },
@@ -160,7 +159,7 @@ internal fun HostMeters(stats: HostStats, collapsed: Boolean) {
 @Composable
 internal fun StatsCard(
     title: String,
-    dot: Color,
+    dot: Pair<Color, String>,
     collapsed: Boolean,
     onToggle: () -> Unit,
     what: String,
@@ -169,6 +168,7 @@ internal fun StatsCard(
     hasBody: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val (dotColor, health) = dot
     Column(
         modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer),
@@ -176,11 +176,11 @@ internal fun StatsCard(
         Row(
             Modifier.fillMaxWidth().clickable(onClickLabel = if (collapsed) "Show $what" else "Hide $what", onClick = onToggle)
                 .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = if (!hasBody) 10.dp else if (collapsed) 4.dp else 6.dp)
-                .semantics { stateDescription = if (collapsed) "Collapsed" else "Expanded" },
+                .semantics { stateDescription = if (collapsed) "$health, Collapsed" else "$health, Expanded" },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,
@@ -202,13 +202,13 @@ internal fun StatsCard(
 
 internal fun percent(fraction: Double) = (fraction * 100).roundToInt().toString()
 
-/** Sky blue, turning to herdr's working (amber) color at 75% and to error red at 90%. */
+/** Usage meters emphasize readings at 75% and 90%. */
 @Composable
 private fun meterColor(fraction: Double?): Color {
     val value = fraction ?: 0.0
     return when {
         value >= 0.9 -> MaterialTheme.colorScheme.error
-        value >= 0.75 -> LocalStatusColors.current.working
+        value >= 0.75 -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.secondary
     }
 }

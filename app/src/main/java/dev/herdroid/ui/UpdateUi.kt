@@ -1,5 +1,7 @@
 package dev.herdroid.ui
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,9 +48,10 @@ fun UpdateSettings(updater: AppUpdater) {
     val lastCheckedAt by updater.lastCheckedAt.collectAsState()
 
     ListItem(
+        modifier = Modifier.toggleable(autoCheck, role = Role.Switch, onValueChange = updater::setAutoCheck),
         headlineContent = { Text("Check for updates automatically") },
         supportingContent = { Text("Once a day, from GitHub releases") },
-        trailingContent = { Switch(autoCheck, onCheckedChange = updater::setAutoCheck) },
+        trailingContent = { Switch(autoCheck, onCheckedChange = null) },
     )
     val action: (() -> Unit)? = when (val s = state) {
         is UpdateState.Available -> { { updater.startInstall(s.release) } }

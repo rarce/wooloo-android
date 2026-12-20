@@ -1,5 +1,11 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -69,7 +75,7 @@ fun ConnectionBanner(
             when (status) {
                 is ConnectionStatus.Connecting -> {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = foreground)
-                    Text(status.step, color = foreground, style = MaterialTheme.typography.bodyMedium)
+                    Text(status.step, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = foreground, style = MaterialTheme.typography.bodyMedium)
                 }
                 is ConnectionStatus.Reconnecting -> {
                     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -81,6 +87,10 @@ fun ConnectionBanner(
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (seconds > 0) "Offline · retrying in ${seconds}s" else "Reconnecting…",
+                            modifier = Modifier.clearAndSetSemantics {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = if (seconds > 0) "Offline" else "Reconnecting…"
+                            },
                             color = foreground,
                             style = MaterialTheme.typography.labelLarge,
                         )
@@ -89,6 +99,7 @@ fun ConnectionBanner(
                             color = foreground.copy(alpha = 0.8f),
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     TextButton(onClick = onRetry) { Text("Retry now", color = foreground) }
@@ -96,12 +107,13 @@ fun ConnectionBanner(
                 is ConnectionStatus.Failed -> {
                     Icon(Icons.Outlined.ErrorOutline, null, tint = foreground)
                     Column(Modifier.weight(1f)) {
-                        Text(failureTitle(status.kind), color = foreground, style = MaterialTheme.typography.labelLarge)
+                        Text(failureTitle(status.kind), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = foreground, style = MaterialTheme.typography.labelLarge)
                         Text(
                             status.message,
                             color = foreground.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Column(horizontalAlignment = Alignment.End) {

@@ -1,5 +1,10 @@
 package dev.herdroid.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -98,8 +103,13 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
                 headlineContent = { Text("Terminal text size") },
                 supportingContent = {
                     Column {
-                        Text("${"%.1f".format(fontSize)} sp — pinch the terminal to adjust too")
+                        val sizeLabel = "${"%.1f".format(fontSize)} sp"
+                        Text("$sizeLabel — pinch the terminal to adjust too")
                         Slider(
+                            modifier = Modifier.semantics {
+                                contentDescription = "Terminal text size"
+                                stateDescription = sizeLabel
+                            },
                             value = fontSize,
                             onValueChange = { prefs.setFontSize(it) },
                             valueRange = TerminalView.MIN_FONT_SP..TerminalView.MAX_FONT_SP,
@@ -131,11 +141,13 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
                 },
             )
             ListItem(
+                modifier = Modifier.toggleable(keepScreenOn, role = Role.Switch, onValueChange = prefs::setKeepScreenOn),
                 headlineContent = { Text("Keep screen on in terminal") },
                 supportingContent = { Text("Handy while watching an agent work") },
-                trailingContent = { Switch(keepScreenOn, onCheckedChange = prefs::setKeepScreenOn) },
+                trailingContent = { Switch(keepScreenOn, onCheckedChange = null) },
             )
             ListItem(
+                modifier = Modifier.toggleable(statusSymbols, role = Role.Switch, onValueChange = prefs::setStatusSymbols),
                 headlineContent = { Text("Distinct status symbols") },
                 supportingContent = {
                     Column {
@@ -153,11 +165,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
                         }
                     }
                 },
-                trailingContent = { Switch(statusSymbols, onCheckedChange = prefs::setStatusSymbols) },
+                trailingContent = { Switch(statusSymbols, onCheckedChange = null) },
             )
             ListItem(
+                modifier = Modifier.toggleable(haptics, role = Role.Switch, onValueChange = prefs::setHaptics),
                 headlineContent = { Text("Key haptics") },
-                trailingContent = { Switch(haptics, onCheckedChange = prefs::setHaptics) },
+                trailingContent = { Switch(haptics, onCheckedChange = null) },
             )
             ListItem(
                 headlineContent = { Text("Agent quotas") },

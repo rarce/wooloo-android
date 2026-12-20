@@ -1,6 +1,6 @@
 package dev.herdroid.ui.session
 
-import android.widget.Toast
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentInfo
@@ -56,23 +56,33 @@ internal sealed interface SessionDialog {
     data class ClosePane(val pane: PaneInfo) : SessionDialog
 }
 
-/** Dialogs and sheets the spaces and space screens share, plus how they run connection actions. */
+/**
+ * Dialogs and sheets the spaces and space screens share, plus how they run connection actions.
+ * [screenSnackbar] is the screen's own host, which outlives every sheet; [sheetSnackbar] is the
+ * host of the composer sheet on screen, if any.
+ */
 @Stable
-internal class SessionUi(val act: (label: String, block: suspend HerdrConnection.() -> Result<Unit>) -> Unit) {
+internal class SessionUi(
+    val screenSnackbar: SnackbarHostState,
+    val act: (label: String, block: suspend HerdrConnection.() -> Result<Unit>) -> Unit,
+) {
     var dialog by mutableStateOf<SessionDialog?>(null)
     var paneSheet by mutableStateOf<PaneInfo?>(null)
     var composeFor by mutableStateOf<AgentInfo?>(null)
+    var sheetSnackbar by mutableStateOf<SnackbarHostState?>(null)
+
+    /** The host the user can see now: an open sheet covers the screen's. */
+    val visibleSnackbar: SnackbarHostState get() = sheetSnackbar ?: screenSnackbar
 }
 
 @Composable
-internal fun rememberSessionUi(connection: HerdrConnection): SessionUi {
-    val context = LocalContext.current
+internal fun rememberSessionUi(connection: HerdrConnection, snackbar: SnackbarHostState): SessionUi {
     val scope = rememberCoroutineScope()
-    return remember(connection) {
-        SessionUi { label, block ->
+    return remember(connection, snackbar) {
+        SessionUi(snackbar) { label, block ->
             scope.launch {
                 connection.block().onFailure {
-                    Toast.makeText(context, "$label failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    snackbar.showSnackbar("$label failed: ${it.message}")
                 }
             }
         }
@@ -80,15 +90,18 @@ internal fun rememberSessionUi(connection: HerdrConnection): SessionUi {
 }
 
 @Composable
-internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenPane: (String) -> Unit) {
+internal fun SessionOverlays(
+    ui: SessionUi,
+    connection: HerdrConnection,
+    onOpenPane: (String) -> Unit,
+    sendQuickReply: suspend (paneId: String, input: String) -> Result<Unit> = connection::sendQuickReply,
+) {
     val act = ui.act
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val core by connection.core.collectAsState()
     val snapshot by connection.snapshot.collectAsState()
     val isCore = core != null
     val layoutLocked = isCore && snapshot?.layoutUnreadable == true
-
     ui.paneSheet?.let { pane ->
         PaneActionsSheet(
             pane = pane,
@@ -104,15 +117,24 @@ internal fun SessionOverlays(ui: SessionUi, connection: HerdrConnection, onOpenP
     }
 
     ui.composeFor?.let { agent ->
+        val snackbar = remember(agent.paneId) { SnackbarHostState() }
+        DisposableEffect(snackbar) {
+            ui.sheetSnackbar = snackbar
+            // Another sheet may have taken over already; only clear our own.
+            onDispose { if (ui.sheetSnackbar === snackbar) ui.sheetSnackbar = null }
+        }
         ComposerSheet(
+            snackbar = snackbar,
             title = "Message ${agent.displayName}",
             agentStatus = agent.agentStatus,
             isAgent = true,
             onDismiss = { ui.composeFor = null },
             onQuickReply = { reply ->
                 scope.launch {
-                    connection.sendQuickReply(agent.paneId, reply.input).onFailure {
-                        Toast.makeText(context, "Send failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    sendQuickReply(agent.paneId, reply.input).onFailure {
+                        // The sheet may have closed, reopened or changed agent since the tap, and a
+                        // snackbar no host shows never returns: use whichever host is up now.
+                        ui.visibleSnackbar.showSnackbar("Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }
             },

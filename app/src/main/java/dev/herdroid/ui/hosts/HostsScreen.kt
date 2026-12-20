@@ -1,6 +1,7 @@
 package dev.herdroid.ui.hosts
 
-import androidx.activity.compose.BackHandler
+import dev.herdroid.ui.components.ReadableWidth
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,7 +63,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -98,16 +98,12 @@ fun HostsScreen(
     val connections by app.connections.connections.collectAsState()
     val scope = rememberCoroutineScope()
     val edits = remember { BackgroundEdit() }
-    BackHandler(enabled = edits.busy) { }
+    BusyBackHandler(edits)
     var pendingDelete by remember { mutableStateOf<HostProfile?>(null) }
 
+    val snackbar = remember { SnackbarHostState() }
     Scaffold(
-        snackbarHost = {
-            Column(Modifier.padding(16.dp)) {
-                if (edits.busy) Text("Working…")
-                edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
+        snackbarHost = { EditSnackbarHost(edits, snackbar) },
         topBar = {
             TopAppBar(
                 expandedHeight = maxOf(64.dp, 48.dp * LocalDensity.current.fontScale),
@@ -176,67 +172,69 @@ fun HostsScreen(
                     }
                 }
             }
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = 16.dp, end = 16.dp,
-                    top = padding.calculateTopPadding() + 4.dp,
-                    bottom = padding.calculateBottomPadding() + 96.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                itemsIndexed(hosts, key = { _, host -> host.id }) { index, host ->
-                    HostCard(
-                        host = host,
-                        position = ListRowPosition.at(index, hosts.size),
-                        connection = connections[host.id],
-                        onOpen = { onOpenHost(host.id) },
-                        onEdit = { onEditHost(host.id) },
-                        onDisconnect = {
-                            edits.submit(scope, "Could not disconnect this machine. Try again.",
-                                work = { app.connections.disconnect(host.id) })
-                        },
-                        onDelete = { if (!edits.busy) pendingDelete = host },
-                    )
-                }
-                if (waiting.isNotEmpty()) {
-                    item { Spacer(Modifier.height(12.dp)) }
-                    item {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(role = Role.Button) { expanded = !expanded }
-                                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                                .heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            StatusDot(waiting.first().agent.agentStatus)
-                            Text("Needs your reply", style = MaterialTheme.typography.titleMedium)
-                            Text(waiting.size.toString(), Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
-                        }
+            ReadableWidth { gutter ->
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = gutter, end = gutter,
+                        top = padding.calculateTopPadding() + 4.dp,
+                        bottom = padding.calculateBottomPadding() + 96.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    itemsIndexed(hosts, key = { _, host -> host.id }) { index, host ->
+                        HostCard(
+                            host = host,
+                            position = ListRowPosition.at(index, hosts.size),
+                            connection = connections[host.id],
+                            onOpen = { onOpenHost(host.id) },
+                            onEdit = { onEditHost(host.id) },
+                            onDisconnect = {
+                                edits.submit(scope, "Could not disconnect this machine. Try again.",
+                                    work = { app.connections.disconnect(host.id) })
+                            },
+                            onDelete = { if (!edits.busy) pendingDelete = host },
+                        )
                     }
-                    if (expanded) {
-                        itemsIndexed(waiting, key = { _, row -> "reply:${row.host.id.length}:${row.host.id}:${row.agent.paneId}" }) { index, row ->
-                            val top = if (index == 0) 14.dp else 0.dp
-                            val bottom = if (index == waiting.lastIndex) 14.dp else 0.dp
-                            Surface(
-                                shape = RoundedCornerShape(top, top, bottom, bottom),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
+                    if (waiting.isNotEmpty()) {
+                        item { Spacer(Modifier.height(12.dp)) }
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable(role = Role.Button) { expanded = !expanded }
+                                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                                    .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Column(Modifier.fillMaxWidth().clickable(enabled = row.live, role = Role.Button,
-                                    onClickLabel = "Open terminal") { onOpenAgent(row.host.id, row.agent.paneId) }) {
-                                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(row.agent.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(row.agent.subtitle.orEmpty(), style = MaterialTheme.typography.bodyMedium,
-                                            minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Text(listOfNotNull(row.host.displayName, row.space, "Cached".takeUnless { row.live })
-                                            .joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                StatusDot(waiting.first().agent.agentStatus)
+                                Text("Needs your reply", style = MaterialTheme.typography.titleMedium)
+                                Text(waiting.size.toString(), Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+                            }
+                        }
+                        if (expanded) {
+                            itemsIndexed(waiting, key = { _, row -> "reply:${row.host.id.length}:${row.host.id}:${row.agent.paneId}" }) { index, row ->
+                                val top = if (index == 0) 14.dp else 0.dp
+                                val bottom = if (index == waiting.lastIndex) 14.dp else 0.dp
+                                Surface(
+                                    shape = RoundedCornerShape(top, top, bottom, bottom),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                ) {
+                                    Column(Modifier.fillMaxWidth().clickable(enabled = row.live, role = Role.Button,
+                                        onClickLabel = "Open terminal") { onOpenAgent(row.host.id, row.agent.paneId) }) {
+                                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(row.agent.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(row.agent.subtitle.orEmpty(), style = MaterialTheme.typography.bodyMedium,
+                                                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(listOfNotNull(row.host.displayName, row.space, "Cached".takeUnless { row.live })
+                                                .joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (index < waiting.lastIndex) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                                     }
-                                    if (index < waiting.lastIndex) HorizontalDivider(Modifier.padding(horizontal = 14.dp))
                                 }
                             }
                         }
@@ -248,12 +246,12 @@ fun HostsScreen(
 
     pendingDelete?.let { host ->
         AlertDialog(
-            onDismissRequest = { if (!edits.busy) pendingDelete = null },
+            onDismissRequest = { if (edits.busy) edits.holdBack() else pendingDelete = null },
             title = { Text("Remove ${host.displayName}?") },
             text = {
                 Column {
                     Text("This forgets the machine on this phone. Your herdr session and agents keep running.")
-                    if (edits.busy) Text("Working…")
+                    BusyStatus(edits, "Working…")
                     edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
@@ -350,7 +348,7 @@ internal fun HostItem(
             } else {
                 if (!live || snapshotStale) Text(stringResource(R.string.snapshot_cached_agents),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AgentStatusSummary(snapshot.agents, Modifier.alpha(if (live && !snapshotStale) 1f else 0.45f))
+                AgentStatusSummary(snapshot.agents)
             }
         }
     }

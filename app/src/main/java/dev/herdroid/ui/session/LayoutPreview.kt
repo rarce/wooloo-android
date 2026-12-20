@@ -91,7 +91,8 @@ fun TabMiniature(
                                 solid -> Modifier.background(status.of(state!!))
                                 state == AgentStatus.WORKING -> Modifier
                                     .background(status.working.copy(alpha = 0.12f))
-                                    .border(1.dp, status.working.copy(alpha = 0.7f), shape)
+                                    // Full strength: a faded stroke falls under 3:1 in light mode.
+                                    .border(1.dp, status.working, shape)
                                 state == AgentStatus.IDLE -> Modifier.border(1.dp, status.idle, shape)
                                 else -> Modifier.border(1.dp, status.unknown, shape)
                             }

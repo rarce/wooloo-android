@@ -1,5 +1,10 @@
 package dev.herdroid.ui.hosts
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -178,7 +183,12 @@ fun ScanQrScreen(onBack: () -> Unit, onScanned: (String) -> Unit) {
             Text("Connect to your machine", style = MaterialTheme.typography.headlineSmall)
             Text("In wooloo, open Remote Access for the selected machine. Scan its direct SSH QR, or use a Cloudflare tunnel for your local Mac.")
             Box(
-                Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp))
+                Modifier.align(Alignment.CenterHorizontally)
+                    .then(if (granted && cameraError == null) {
+                        Modifier.heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.65f)
+                            .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                    } else Modifier.fillMaxWidth())
+                    .clip(RoundedCornerShape(20.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainer),
                 contentAlignment = Alignment.Center,
             ) {
@@ -208,7 +218,7 @@ fun ScanQrScreen(onBack: () -> Unit, onScanned: (String) -> Unit) {
                     }
                 }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            error?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
             if (readingImage) {
                 CircularProgressIndicator()
                 Text("Reading QR image…")

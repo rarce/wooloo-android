@@ -9,7 +9,7 @@ colors:
   surface-container-high: "#F3F6F4"
   surface-container-highest: "#E2E8E4"
   on-surface-variant: "#55655F"
-  outline: "#A9B6B0"
+  outline: "#74827C"
   outline-variant: "#CBD5D0"
   secondary: "#1C69B4"
   tertiary: "#B85A00"
@@ -19,16 +19,16 @@ colors:
   on-error-container: "#410E0B"
   blocked: "#D20F39"
   done: "#137C83"
-  working: "#DF8E1D"
-  idle: "#40A02B"
-  unknown: "#9CA0B0"
+  working: "#AD6A0C"
+  idle: "#3A8A25"
+  unknown: "#7C7F93"
   dark-primary: "#E9EDE8"
   dark-surface: "#141D21"
   dark-surface-container: "#1D292E"
   dark-surface-container-high: "#24323A"
   dark-surface-container-highest: "#2C3A40"
   dark-on-surface-variant: "#8FA09A"
-  dark-outline: "#3A4A51"
+  dark-outline: "#7A8B85"
   dark-secondary: "#67B0F0"
   dark-tertiary: "#F59A3C"
   dark-tertiary-container: "#4A3216"
@@ -39,7 +39,7 @@ colors:
   dark-done: "#94E2D5"
   dark-working: "#F9E2AF"
   dark-idle: "#A6E3A1"
-  dark-unknown: "#6C7086"
+  dark-unknown: "#7F849C"
   terminal-background: "#0F171B"
   terminal-selection: "#67B0F066"
 typography:
@@ -185,11 +185,11 @@ Frontmatter uses `px` for portable previews. Read layout values as Compose `dp` 
 | --- | --- | --- |
 | Blocked | Red or rose | Solid status pill and pane tile |
 | Done | Teal | Solid status pill and pane tile |
-| Working | Yellow to ochre | Outlined pill, with a 12% fill and 70% outline on the pane tile |
+| Working | Yellow to ochre | Outlined pill, with a 12% fill and a full-strength outline on the pane tile |
 | Idle | Green | Ring and plain label, green tile outline |
 | Unknown | Gray | Small dot and plain label, gray tile outline |
 
-Solid status fills use white foreground in light mode and Pasture Night in dark mode. Grouped lists use marks and readable labels for all five states. The dot and symbol preferences apply to these marks. The terminal screen selects dark chrome and the terminal renderer supplies its own ground, cursor, selection, and ANSI colors. [`Status.kt`](app/src/main/java/dev/herdroid/ui/components/Status.kt) · [`TerminalScreen.kt`](app/src/main/java/dev/herdroid/ui/terminal/TerminalScreen.kt) · [`TerminalTheme.kt`](app/src/main/java/dev/herdroid/terminal/TerminalTheme.kt)
+Light-mode state colors are herdr's Catppuccin Latte hues, darkened so that working, idle and unknown marks, the working pill border (`outline`) and the selected switcher chip border reach at least 3:1 on every light ground. In dark mode, unknown uses Mocha overlay1 and the outline is a dimmer Mist, so they also reach 3:1 on every dark ground. Solid status fills use white foreground in light mode and Pasture Night in dark mode. Grouped lists use marks and readable labels for all five states. The dot and symbol preferences apply to these marks. The terminal screen selects dark chrome and the terminal renderer supplies its own ground, cursor, selection, and ANSI colors. [`Status.kt`](app/src/main/java/dev/herdroid/ui/components/Status.kt) · [`TerminalScreen.kt`](app/src/main/java/dev/herdroid/ui/terminal/TerminalScreen.kt) · [`TerminalTheme.kt`](app/src/main/java/dev/herdroid/terminal/TerminalTheme.kt)
 
 ## Typography
 
@@ -228,11 +228,11 @@ Grouped lists and the terminal use tonal surfaces, fine dividers, and outlines t
 
 **Status mark and pill.** Use `StatusLabel` in a row and `StatusPill` where one agent is the subject, such as a terminal header or composer. The pill pairs an 8 dp drawn mark with its label and uses 3 dp vertical and 10 dp horizontal padding. Symbols mode uses a cross for blocked, a half-filled circle for working, and a check for done. [`Status.kt`](app/src/main/java/dev/herdroid/ui/components/Status.kt)
 
-**Pane preview and switcher.** `TabMiniature` previews the tab’s remote split geometry. The full-width `LayoutPreview` uses labeled tiles with 4 dp gaps, a 2 dp outline on the focused pane, and a bounded aspect ratio from 1.6 to 3.2. A tile opens its pane in the interactive preview. In the terminal, 40 dp switcher chips group panes by tab, keep the current pane visible, and use a neutral fill and outline for selection. [`LayoutPreview.kt`](app/src/main/java/dev/herdroid/ui/session/LayoutPreview.kt) · [`TerminalScreen.kt`](app/src/main/java/dev/herdroid/ui/terminal/TerminalScreen.kt)
+**Pane preview and switcher.** `TabMiniature` previews the tab’s remote split geometry. The full-width `LayoutPreview` uses labeled tiles with 4 dp gaps, a 2 dp outline on the focused pane, and a bounded aspect ratio from 1.6 to 3.2. A tile opens its pane in the interactive preview. In the terminal, switcher chips have a minimum visual height of 40 dp and touch targets of at least 48 dp. They group panes by tab, keep the current pane visible, and use a neutral fill and outline for selection. [`LayoutPreview.kt`](app/src/main/java/dev/herdroid/ui/session/LayoutPreview.kt) · [`TerminalScreen.kt`](app/src/main/java/dev/herdroid/ui/terminal/TerminalScreen.kt)
 
 **Reply composer and send.** A Material bottom sheet pairs the agent or shell name with horizontal quick-reply chips and a multiline outlined field. The field grows from 56 dp to 220 dp and can show a leading attachment action. The filled send button sits beside it and shows a progress indicator in place of the send icon while sending. Failure feedback stays with the draft. [`Composer.kt`](app/src/main/java/dev/herdroid/ui/components/Composer.kt)
 
-**Terminal quick answers and extra keys.** Numbered answers mirror the prompt. The highlighted option is filled in blocked color and siblings use an outline. The controls are 44 dp high and switch to horizontal scrolling when they cannot each fit at 84 dp wide. The key strip groups terminal keys, input mode, keyboard, attachments, and composer actions. Watch-only states explain who has control and expose `Take control` when available. [`TerminalScreen.kt`](app/src/main/java/dev/herdroid/ui/terminal/TerminalScreen.kt) · [`ExtraKeysBar.kt`](app/src/main/java/dev/herdroid/ui/terminal/ExtraKeysBar.kt)
+**Terminal quick answers and extra keys.** Numbered answers mirror the prompt. The highlighted option is filled in blocked color and siblings use an outline. The controls have a minimum visual height of 44 dp and touch targets of at least 48 dp. They switch to horizontal scrolling when they cannot each fit at 84 dp wide. The key strip groups terminal keys, input mode, keyboard, attachments, and composer actions. Watch-only states explain who has control and expose `Take control` when available. [`TerminalScreen.kt`](app/src/main/java/dev/herdroid/ui/terminal/TerminalScreen.kt) · [`ExtraKeysBar.kt`](app/src/main/java/dev/herdroid/ui/terminal/ExtraKeysBar.kt)
 
 **Connection banner.** A full-width strip pairs an icon, a short status title, details, and contextual actions. Connecting shows progress. Offline retry includes a countdown and `Retry now`. Failures offer `Retry` and, for conditions the host editor can address, `Edit host`. [`ConnectionBanner.kt`](app/src/main/java/dev/herdroid/ui/components/ConnectionBanner.kt)
 
