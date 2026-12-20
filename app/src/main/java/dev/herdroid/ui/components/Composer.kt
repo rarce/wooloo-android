@@ -1,5 +1,8 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.heading
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
@@ -61,6 +64,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -100,18 +104,25 @@ data class QuickReply(val label: String, val input: String)
 
 private val DefaultAnswers = listOf(QuickReply("1", "1"), QuickReply("2", "2"), QuickReply("3", "3"))
 
-val AgentQuickReplies = agentQuickReplies()
+/** The prompt's own [answers], in the terminal bar's order, or 1/2/3 when they aren't known. */
+fun agentAnswerReplies(answers: List<QuickReply> = emptyList()): List<QuickReply> = answers.ifEmpty { DefaultAnswers }
 
-/** The agent's quick keys, with the prompt's own [answers] (when known) in place of 1/2/3. */
-fun agentQuickReplies(answers: List<QuickReply> = emptyList()): List<QuickReply> = listOf(
+/** The raw keys offered to an agent after its answers. */
+val AgentKeyReplies = listOf(
     QuickReply("⏎ Enter", "\r"),
-) + answers.ifEmpty { DefaultAnswers } + listOf(
     QuickReply("y", "y"),
     QuickReply("n", "n"),
     QuickReply("Esc", "\u001b"),
     QuickReply("⇧Tab", "\u001b[Z"),
     QuickReply("Ctrl‑C", "\u0003"),
 )
+
+/** Everything the composer offers an agent: its [answers] first, then the keys. */
+fun agentQuickReplies(answers: List<QuickReply> = emptyList()): List<QuickReply> =
+    agentAnswerReplies(answers) + AgentKeyReplies
+
+// After [AgentKeyReplies]: top-level values initialize in order.
+val AgentQuickReplies = agentQuickReplies()
 
 val ShellQuickReplies = listOf(
     QuickReply("Ctrl‑C", "\u0003"),
@@ -200,118 +211,157 @@ fun ComposerSheet(
     }
     val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && preparing == 0 && !sending && !shellWatching
 
-    ModalBottomSheet(onDismissRequest = { if (!sending) onDismiss() }, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = { if (!sending) onDismiss() },
+        sheetState = sheetState,
+        // Tall content (large text, the keyboard up) expands the sheet to the top of its edge-to-edge
+        // window. Padded outside the surface, the sheet lays itself out in the window less the status
+        // bar: its top edge and drag handle stay below it and its bottom still meets the keyboard.
+        modifier = Modifier.statusBarsPadding(),
+    ) {
         SnackbarHost(snackbar)
         Column(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .imePadding(),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Pinned: the title and the agent's state stay in view while the rest scrolls.
+            Row(
+                Modifier.padding(bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 if (agentStatus != null) StatusPill(agentStatus, agentStatus.name.lowercase())
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(if (isAgent) agentQuickReplies(answers) else ShellQuickReplies) { reply ->
-                    AssistChip(
-                        enabled = !sending && !watchOnly,
-                        onClick = { onQuickReply(reply) },
-                        label = {
-                            Text(reply.label, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-                        },
-                    )
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                @Composable
+                fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier) {
+                    // Wrapped, never scrolled sideways: every answer (and "No, and tell Claude…") stays in
+                    // view, its whole label wrapping (a chip is as wide as the sheet at most) before any ellipsis.
+                    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        replies.forEach { reply ->
+                            AssistChip(
+                                enabled = !sending && !watchOnly,
+                                onClick = { onQuickReply(reply) },
+                                label = {
+                                    Text(reply.label, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(vertical = 4.dp))
+                                },
+                            )
+                        }
+                    }
                 }
-            }
-            if (watchOnly) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isAgent) {
+                    // The answers as their own group, in the terminal bar's order; the raw keys (y and n
+                    // among them) after a label, so neither reads as part of the other.
+                    replies(agentAnswerReplies(answers), Modifier.semantics { isTraversalGroup = true })
+                    Column(Modifier.semantics { isTraversalGroup = true }) {
+                        Text(
+                            "Keys",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        replies(AgentKeyReplies)
+                    }
+                } else {
+                    replies(ShellQuickReplies)
+                }
+                if (watchOnly) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Watching only, take control to send keys.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        // Only a live pane can be taken over, as in the watching bar.
+                        if (canTakeControl) TextButton(onClick = onTakeControl, enabled = !sending) { Text("Take control") }
+                    }
+                } else {
                     Text(
-                        "Watching only, take control to send keys.",
+                        "Quick keys send immediately to the pane.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
                     )
-                    // Only a live pane can be taken over, as in the watching bar.
-                    if (canTakeControl) TextButton(onClick = onTakeControl, enabled = !sending) { Text("Take control") }
                 }
-            } else {
+                if (images.isNotEmpty() || preparing > 0) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(images, key = { it.path }) { file ->
+                            AttachmentThumbnail(file, enabled = !sending, onRemove = { images -= file; file.delete() })
+                        }
+                        if (preparing > 0) item {
+                            Box(Modifier.size(THUMB_SIZE), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ComposerField(
+                        state = text,
+                        focus = focus,
+                        placeholder = if (isAgent) "Ask or instruct the agent…" else "Command to run…",
+                        onAttach = {
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        attachEnabled = !sending && !shellWatching && images.size + preparing < MAX_IMAGES,
+                        enabled = !sending,
+                        // A watched shell can't run what is typed: don't pop the keyboard up for it.
+                        autoFocus = !shellWatching,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp, max = 220.dp)
+                            .focusRequester(focus)
+                            .contentReceiver(receiver),
+                    )
+                    FilledIconButton(
+                        enabled = canSend,
+                        onClick = send@ {
+                            if (sending) return@send
+                            sending = true
+                            sendError = null
+                            val message = text.text.toString()
+                            val attachments = images.toList()
+                            scope.launch {
+                                try {
+                                    onSend(message, attachments, uploads).getOrThrow()
+                                    withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
+                                    text.clearText()
+                                    images.clear()
+                                    sending = false
+                                    onDismiss()
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { sendError = e.message ?: "Couldn't send the message" }
+                                finally { sending = false }
+                            }
+                        },
+                    ) {
+                        if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.AutoMirrored.Outlined.Send, "Send")
+                    }
+                }
+                sendError?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
                 Text(
-                    "Quick keys send immediately to the pane.",
+                    when {
+                        shellWatching -> "Watching only: take control to run commands here."
+                        images.isNotEmpty() -> "Images are sent to this machine with your message."
+                        isAgent -> "Send a message to this agent."
+                        else -> "Runs in this pane when you send."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 12.dp),
                 )
             }
-            if (images.isNotEmpty() || preparing > 0) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(images, key = { it.path }) { file ->
-                        AttachmentThumbnail(file, enabled = !sending, onRemove = { images -= file; file.delete() })
-                    }
-                    if (preparing > 0) item {
-                        Box(Modifier.size(THUMB_SIZE), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                        }
-                    }
-                }
-            }
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ComposerField(
-                    state = text,
-                    focus = focus,
-                    placeholder = if (isAgent) "Ask or instruct the agent…" else "Command to run…",
-                    onAttach = {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    attachEnabled = !sending && !shellWatching && images.size + preparing < MAX_IMAGES,
-                    enabled = !sending,
-                    // A watched shell can't run what is typed: don't pop the keyboard up for it.
-                    autoFocus = !shellWatching,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 56.dp, max = 220.dp)
-                        .focusRequester(focus)
-                        .contentReceiver(receiver),
-                )
-                FilledIconButton(
-                    enabled = canSend,
-                    onClick = send@ {
-                        if (sending) return@send
-                        sending = true
-                        sendError = null
-                        val message = text.text.toString()
-                        val attachments = images.toList()
-                        scope.launch {
-                            try {
-                                onSend(message, attachments, uploads).getOrThrow()
-                                withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
-                                text.clearText()
-                                images.clear()
-                                sending = false
-                                onDismiss()
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { sendError = e.message ?: "Couldn't send the message" }
-                            finally { sending = false }
-                        }
-                    },
-                ) {
-                    if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.AutoMirrored.Outlined.Send, "Send")
-                }
-            }
-            sendError?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
-            Text(
-                when {
-                    shellWatching -> "Watching only: take control to run commands here."
-                    images.isNotEmpty() -> "Images are sent to this machine with your message."
-                    isAgent -> "Send a message to this agent."
-                    else -> "Runs in this pane when you send."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
         }
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -180,16 +182,32 @@ internal fun StatsCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+            val large = largeText(LocalDensity.current.fontScale)
+            val titleStyle = MaterialTheme.typography.titleSmall
+            // With large text the title and reading stack: the dot stays level with the title's first line.
+            val dotTop = if (large) with(LocalDensity.current) { (titleStyle.lineHeight.toDp() - 7.dp) / 2 } else 0.dp
+            Box(
+                (if (large) Modifier.align(Alignment.Top).padding(top = dotTop.coerceAtLeast(0.dp)) else Modifier)
+                    .size(7.dp).clip(CircleShape).background(dotColor),
             )
-            trailing()
+            if (large) {
+                // Large text: the trailing reading goes under the title, so neither cuts the other.
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = titleStyle, fontWeight = FontWeight.SemiBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    trailing()
+                }
+            } else {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                trailing()
+            }
             Icon(
                 if (collapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
                 contentDescription = null,
@@ -223,22 +241,37 @@ private fun Bar(fraction: Double?, modifier: Modifier) {
     }
 }
 
+/** Text scaled this far stacks a meter's label over its value, as side by side they no longer fit. */
+internal fun largeText(fontScale: Float) = fontScale >= 1.5f
+
 @Composable
 internal fun Meter(label: String, fraction: Double?, value: String, labelWidth: Dp = 44.dp) {
     Column(
         Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "$label $value" },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // A label never wraps ("CP/U"): it keeps one line and at least [labelWidth], and the value
+        // takes what is left, ending in an ellipsis; with large text the value goes under the label.
+        val labelText = @Composable {
             Text(
                 label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(labelWidth),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = false, maxLines = 1,
+                modifier = Modifier.widthIn(min = labelWidth).padding(end = 8.dp),
             )
-            Text(
-                value, style = MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-            )
+        }
+        if (largeText(LocalDensity.current.fontScale)) {
+            labelText()
+            Text(value, style = MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                labelText()
+                Text(
+                    value, style = MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                )
+            }
         }
         Bar(fraction, Modifier.fillMaxWidth())
     }
@@ -253,8 +286,8 @@ internal fun MiniMeter(label: String, fraction: Double?, modifier: Modifier) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = false, maxLines = 1)
         Bar(fraction, Modifier.weight(1f))
-        Text(text, style = MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, style = MonoSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = false, maxLines = 1)
     }
 }

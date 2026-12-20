@@ -1,5 +1,6 @@
 package dev.herdroid.ui.terminal
 
+import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.herdr.herdrJson
 import dev.herdroid.terminal.TerminalModel
 import kotlinx.serialization.json.boolean
@@ -149,9 +150,13 @@ class ClaudeMultiSelectFixturesTest {
 
     @Test fun composerChipsSendWhatTheQuickAnswersSend() {
         val field = frame("50-focus-type")
-        assertEquals((1..5).map { up + it }, composerAnswers(field, claude = true).map { it.input })
+        // The digits, then the Next row with the same keys as the terminal's Next button.
+        val next = QuickReply("Next", field.advanceInput!!)
+        assertEquals((1..5).map { up + it } + next.input, composerAnswers(field, claude = true).map { it.input })
         assertEquals("1 Apple", composerAnswers(field, claude = true).first().label)
-        assertEquals((1..5).map { "$it" }, composerAnswers(field, claude = false).map { it.input })
-        assertEquals((1..5).map { "$it" }, composerAnswers(frame("01-initial"), claude = true).map { it.input })
+        assertEquals(next, composerAnswers(field, claude = true).last())
+        assertEquals((1..5).map { "$it" } + next.input, composerAnswers(field, claude = false).map { it.input })
+        val initial = frame("01-initial")
+        assertEquals((1..5).map { "$it" } + initial.advanceInput!!, composerAnswers(initial, claude = true).map { it.input })
     }
 }

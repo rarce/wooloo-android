@@ -72,6 +72,9 @@ private val submitLabel = Regex("""Submit (?:answers|responses)""", RegexOption.
  */
 private const val MAX_ROWS_BELOW_PROMPT = 8
 
+/** What a rule across the screen, or a box's top or bottom edge, is drawn with. */
+private const val RULE_CHARS = "─━╌┄╭╮╰╯┌┐└┘"
+
 /** A focus marker and its space ("❯ "): how far it can push an item's number right. */
 private const val MARKER_WIDTH = 2
 
@@ -90,7 +93,22 @@ internal fun parsePromptOptions(rows: Sequence<String>): List<PromptOption> = pa
  * after a checkbox item, which can hold the run's one focus marker instead of an item.
  */
 internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
-    val lines = rows.map(::unboxed).toList()
+    val raw = rows.toList()
+    val lines = raw.map(::unboxed)
+    // The screen's width, from the rules Claude draws across it (and the demo too). Without one the
+    // width is unknown and no label is joined. A row inside a box ends at its border.
+    val columns = raw.filter { row -> row.isNotBlank() && row.trim().all { it in RULE_CHARS } }
+        .maxOfOrNull { it.trimEnd().length }
+    fun limit(row: Int): Int? {
+        val text = raw[row].trimEnd()
+        return if (text.endsWith("│")) text.length - 2 else columns
+    }
+    // Rows that continue the label above them, wrapped to the screen width: not prompt rows of their own.
+    val joined = HashSet<Int>()
+    // The run's last item's row or its last continuation, while a wrapped label can still continue.
+    var wrapFrom = -1
+    // Where a wrapped label's text continues: at the item's label or, for a checkbox, after "[ ] ".
+    var textColumn = 0
     var last = PromptOptions()
     var lastRow = -1
     var lastIndent = 0
@@ -124,6 +142,14 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     for ((row, body) in lines.withIndex()) {
         val trimmed = body.trimStart()
         val match = promptItem.matchEntire(trimmed)
+        if (match == null && wrapFrom >= 0 && isWrapOf(lines[wrapFrom], limit(wrapFrom), body, setOf(0, labelColumn, textColumn))) {
+            val item = run.last()
+            run[run.lastIndex] = item.copy(label = item.label + " " + trimmed)
+            joined += row
+            wrapFrom = row
+            continue
+        }
+        wrapFrom = -1
         if (match == null) {
             // Only under a checkbox item (past its wrapped label), and only once: elsewhere "Submit"
             // is ordinary text.
@@ -162,6 +188,8 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
             runEnd = row
             underLastItem = true
             labelColumn = body.length - trimmed.length + match.groups[3]!!.range.first
+            textColumn = labelColumn + (box?.range?.last?.plus(1) ?: 0)
+            wrapFrom = row
         }
         seenItem = true
     }
@@ -170,9 +198,26 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     // Rows indented under the last item (its description, wrapped lines) belong to the prompt.
     val below = (lastRow + 1 until lines.size).count { row ->
         val line = lines[row]
+        if (row in joined) return@count false
         line.isNotBlank() && line.length - line.trimStart().length <= lastIndent
     }
     return if (below <= MAX_ROWS_BELOW_PROMPT) last else PromptOptions()
+}
+
+/**
+ * Whether [next] carries on [previous]'s text, wrapped at [limit] columns: it starts at one of the
+ * label's [columns] (column 0 when the terminal wrapped it, the label's column when the program did),
+ * isn't an item, and its first word wouldn't have fit at the end of [previous]. A description, hint or
+ * footer under a short item is its own row; a rule or a "Next" row is never a continuation.
+ */
+private fun isWrapOf(previous: String, limit: Int?, next: String, columns: Set<Int>): Boolean {
+    if (limit == null) return false
+    val text = next.trimStart()
+    if (text.isEmpty() || (next.length - text.length) !in columns) return false
+    if (advanceItem.matchEntire(text) != null) return false
+    val word = text.substringBefore(' ')
+    if (word.none { it.isLetterOrDigit() }) return false
+    return previous.trimEnd().length + 1 + word.length > limit
 }
 
 /** [line] without trailing spaces and box borders; a leading border counts as indentation. */

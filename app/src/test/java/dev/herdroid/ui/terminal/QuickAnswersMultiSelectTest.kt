@@ -47,9 +47,9 @@ class QuickAnswersMultiSelectTest {
         var current by mutableStateOf(prompt(*fruits))
         compose.setContent { WoolooMobileTheme { QuickAnswers(current.options, current.advance) { keys.add(it) } } }
 
-        compose.onNodeWithText("Banana").performScrollTo()
+        compose.onNodeWithText("Banana").assertIsDisplayed()
             .assert(role(Role.Checkbox)).assert(state(ToggleableState.On))
-        compose.onNodeWithText("Apple").performScrollTo()
+        compose.onNodeWithText("Apple").assertIsDisplayed()
             .assert(role(Role.Checkbox)).assert(state(ToggleableState.Off)).assertIsSelected()
             .assert(SemanticsMatcher("click label") { it.config[SemanticsActions.OnClick].label == "Toggle 1" })
             .performClick()
@@ -59,7 +59,7 @@ class QuickAnswersMultiSelectTest {
 
         current = prompt(*fruits.map { it.replace("[ ] Apple", "[✔] Apple") }.toTypedArray())
         compose.onNodeWithText("Apple").assert(state(ToggleableState.On))
-        compose.onNodeWithText("Type something").performScrollTo()
+        compose.onNodeWithText("Type something").assertIsDisplayed()
             .assert(role(Role.Checkbox)).assert(state(ToggleableState.Off))
     }
 
@@ -77,11 +77,11 @@ class QuickAnswersMultiSelectTest {
             WoolooMobileTheme { prompt(*fruits).let { QuickAnswers(it.options, it.advance) { k -> keys.add(k) } } }
         }
         // Chat about this stays a plain button with its digit.
-        compose.onNodeWithText("Chat about this").performScrollTo()
+        compose.onNodeWithText("Chat about this").assertIsDisplayed()
             .assert(role(Role.Button))
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
             .performClick()
-        compose.onNodeWithText("Next").performScrollTo()
+        compose.onNodeWithText("Next").assertIsDisplayed()
             .assert(role(Role.Button)).assertIsNotSelected()
             .assert(SemanticsMatcher("click label") { it.config[SemanticsActions.OnClick].label == "Next question" })
             .performClick()
@@ -93,7 +93,7 @@ class QuickAnswersMultiSelectTest {
         val focused = prompt("  1. [✔] Hammer", "  2. [ ] Saw", "  3. [ ] Type something", "❯    Submit", "  4. Chat about this")
         compose.setContent { WoolooMobileTheme { QuickAnswers(focused.options, focused.advance) { keys.add(it) } } }
         compose.onNodeWithText("Hammer").assertIsNotSelected()
-        compose.onNodeWithText("Submit").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Submit").assertIsDisplayed().assertIsSelected()
             .assert(SemanticsMatcher("click label") { it.config[SemanticsActions.OnClick].label == "Submit" })
             .performClick()
         assertEquals(listOf("\r"), keys)
@@ -118,21 +118,21 @@ class QuickAnswersMultiSelectTest {
         val keys = mutableListOf<String>()
         var current by mutableStateOf(prompt(*fruits))
         compose.setContent { WoolooMobileTheme { QuickAnswers(current.options, current.advance) { keys.add(it) } } }
-        compose.onNodeWithText("Next").performScrollTo().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         // The intermediate frame: the focus is on Next, the question hasn't changed yet.
         current = prompt(*fruitsFocusOnNext)
-        compose.onNodeWithText("Next").performScrollTo().assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().assertIsNotEnabled().performClick()
         // A toggle or digit now would land on the next question.
-        compose.onNodeWithText("Cherry").performScrollTo().assertIsNotEnabled().performClick()
-        compose.onNodeWithText("Chat about this").performScrollTo().assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Cherry").assertIsDisplayed().assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Chat about this").assertIsDisplayed().assertIsNotEnabled().performClick()
         assertEquals("arrows or digits sent now would answer the next question", listOf(next), keys)
     }
 
     @Test fun tapsBeforeTheNextCompositionAreHeldToo() {
         val keys = mutableListOf<String>()
         compose.setContent { WoolooMobileTheme { prompt(*fruits).let { QuickAnswers(it.options, it.advance) { k -> keys.add(k) } } } }
-        val nextButton = compose.onNodeWithText("Next").performScrollTo()
-        val cherry = compose.onNodeWithText("Cherry").performScrollTo()
+        val nextButton = compose.onNodeWithText("Next").assertIsDisplayed()
+        val cherry = compose.onNodeWithText("Cherry").assertIsDisplayed()
         // Fetch both nodes first: a query waits for idle, which would recompose in between.
         val nextClick = nextButton.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         val cherryClick = cherry.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
@@ -148,7 +148,7 @@ class QuickAnswersMultiSelectTest {
         val keys = mutableListOf<String>()
         var current by mutableStateOf(prompt(*fruits))
         compose.setContent { WoolooMobileTheme { QuickAnswers(current.options, current.advance) { keys.add(it) } } }
-        compose.onNodeWithText("Next").performScrollTo().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         current = prompt("Pick a color", "❯ 1. Red", "  2. Blue", "  3. Type something.", "  4. Chat about this")
         compose.onNodeWithText("Blue").assertIsEnabled().performClick()
         assertEquals(listOf(next, "2"), keys)
@@ -158,7 +158,7 @@ class QuickAnswersMultiSelectTest {
         val keys = mutableListOf<String>()
         val lock = AnswerLock { compose.mainClock.currentTime }
         compose.setContent { WoolooMobileTheme { prompt(*fruits).let { QuickAnswers(it.options, it.advance, lock = lock) { k -> keys.add(k) } } } }
-        val nextButton = compose.onNodeWithText("Next").performScrollTo()
+        val nextButton = compose.onNodeWithText("Next").assertIsDisplayed()
         // The same screen keeps coming, as if the keys were lost; only the clock moves.
         compose.mainClock.autoAdvance = false
         // A gesture needs frames the paused clock doesn't give; the click action runs right away.
@@ -181,7 +181,7 @@ class QuickAnswersMultiSelectTest {
         var current by mutableStateOf(field)
         compose.setContent { WoolooMobileTheme { QuickAnswers(current.options, current.advance, claude = true) { keys.add(it) } } }
         for ((number, label) in listOf(1 to "Apple", 4 to "Type something", 5 to "Chat about this")) {
-            compose.onNodeWithText(label).performScrollTo().performClick()
+            compose.onNodeWithText(label).assertIsDisplayed().performClick()
             // The focus moved: as if the screen showed it (anything else), so the next tap counts.
             current = PromptOptions(current.options.map { it.copy(focused = false) }, current.advance)
             compose.waitForIdle()
@@ -198,8 +198,8 @@ class QuickAnswersMultiSelectTest {
             it.replace("❯ 1. [ ] Apple", "  1. [ ] Apple").replace("  4. [ ] Type something", "❯ 4. [ ] Type something")
         }.toTypedArray())
         compose.setContent { WoolooMobileTheme { QuickAnswers(field.options, field.advance, claude = false) { keys.add(it) } } }
-        compose.onNodeWithText("Apple").performScrollTo().performClick()
-        compose.onNodeWithText("Banana").performScrollTo().performClick()
+        compose.onNodeWithText("Apple").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Banana").assertIsDisplayed().performClick()
         assertEquals(listOf("1", "2"), keys)
     }
 
@@ -208,8 +208,8 @@ class QuickAnswersMultiSelectTest {
         val keys = mutableListOf<String>()
         var current by mutableStateOf(claudeMultiSelectFrame("51-digit2-on-type"))
         compose.setContent { WoolooMobileTheme { QuickAnswers(current.options, current.advance, claude = true) { keys.add(it) } } }
-        val apple = compose.onNodeWithText("Apple").performScrollTo()
-        val nextButton = compose.onNodeWithText("Next").performScrollTo()
+        val apple = compose.onNodeWithText("Apple").assertIsDisplayed()
+        val nextButton = compose.onNodeWithText("Next").assertIsDisplayed()
         val appleClick = apple.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         val nextClick = nextButton.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnUiThread { appleClick(); nextClick() }
@@ -217,8 +217,8 @@ class QuickAnswersMultiSelectTest {
         assertEquals("Down+Enter from the stale focus 4 would uncheck the field", listOf("\u001b[A1"), keys)
         // A plain digit doesn't move the focus and doesn't hold.
         current = claudeMultiSelectFrame("52-up-then-digit1-from-type")
-        compose.onNodeWithText("Banana").performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithText("Next").performScrollTo().performClick()
+        compose.onNodeWithText("Banana").assertIsDisplayed().assertIsEnabled().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         assertEquals(listOf("\u001b[A1", "2", "\u001b[B\u001b[B\r"), keys)
     }
 
@@ -235,14 +235,14 @@ class QuickAnswersMultiSelectTest {
                     fromScreen = options.isNotEmpty(), lock = lock) { keys.add(it) }
             }
         }
-        compose.onNodeWithText("Next").performScrollTo().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         current = PromptOptions()
         compose.onAllNodes(role(Role.Button)).onFirst().assertIsNotEnabled().performClick()
         shown = false
         compose.waitForIdle()
         shown = true
         current = prompt(*fruitsFocusOnNext)
-        compose.onNodeWithText("Next").performScrollTo().assertIsNotEnabled().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().assertIsNotEnabled().performClick()
         assertEquals("a second Enter would answer the next question", listOf(next), keys)
         current = prompt("Pick a color", "❯ 1. Red", "  2. Blue", "  3. Type something.", "  4. Chat about this")
         compose.onNodeWithText("Blue").assertIsEnabled().performClick()
@@ -262,10 +262,10 @@ class QuickAnswersMultiSelectTest {
         }
         // ↑ on the extra keys, as the screen's listener reports it: the focus goes 2 → 1 remotely.
         lock.inputSent(remote)
-        compose.onNodeWithText("Next").performScrollTo().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         assertEquals("3×Down from the stale focus 2 would land on Type something", emptyList<String>(), keys)
         remote = prompt(*fruits)
-        compose.onNodeWithText("Next").performScrollTo().assertIsEnabled().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().assertIsEnabled().performClick()
         assertEquals(listOf(next), keys)
     }
 
@@ -276,7 +276,7 @@ class QuickAnswersMultiSelectTest {
         compose.setContent {
             WoolooMobileTheme { QuickAnswers(composed.options, composed.advance, current = { latest }) { keys.add(it) } }
         }
-        compose.onNodeWithText("Next").performScrollTo().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         assertEquals("from the focus on 1", listOf(next), keys)
     }
 
@@ -285,12 +285,12 @@ class QuickAnswersMultiSelectTest {
         val first = prompt(*fruits)
         var current by mutableStateOf(first)
         compose.setContent { WoolooMobileTheme { QuickAnswers(current.options, current.advance) { keys.add(it) } } }
-        compose.onNodeWithText("Next").performScrollTo().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         // The next question, then back (←) to the same screen as before.
         current = prompt("❯ 1. Red", "  2. Blue", "  3. Type something.", "  4. Chat about this")
         compose.waitForIdle()
         current = first
-        compose.onNodeWithText("Next").performScrollTo().performClick()
+        compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         assertEquals(List(2) { "\u001b[B".repeat(4) + "\r" }, keys)
     }
 }
