@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +58,8 @@ internal sealed interface SessionDialog {
 
 /**
  * Dialogs and sheets the spaces and space screens share, plus how they run connection actions.
- * [screenSnackbar] is the screen's own host, which outlives every sheet.
+ * [screenSnackbar] is the screen's own host, which outlives every sheet; [sheetSnackbar] is the
+ * host of the composer sheet on screen, if any.
  */
 @Stable
 internal class SessionUi(
@@ -67,6 +69,10 @@ internal class SessionUi(
     var dialog by mutableStateOf<SessionDialog?>(null)
     var paneSheet by mutableStateOf<PaneInfo?>(null)
     var composeFor by mutableStateOf<AgentInfo?>(null)
+    var sheetSnackbar by mutableStateOf<SnackbarHostState?>(null)
+
+    /** The host the user can see now: an open sheet covers the screen's. */
+    val visibleSnackbar: SnackbarHostState get() = sheetSnackbar ?: screenSnackbar
 }
 
 @Composable
@@ -112,6 +118,11 @@ internal fun SessionOverlays(
 
     ui.composeFor?.let { agent ->
         val snackbar = remember(agent.paneId) { SnackbarHostState() }
+        DisposableEffect(snackbar) {
+            ui.sheetSnackbar = snackbar
+            // Another sheet may have taken over already; only clear our own.
+            onDispose { if (ui.sheetSnackbar === snackbar) ui.sheetSnackbar = null }
+        }
         ComposerSheet(
             snackbar = snackbar,
             title = "Message ${agent.displayName}",
@@ -121,10 +132,9 @@ internal fun SessionOverlays(
             onQuickReply = { reply ->
                 scope.launch {
                     sendQuickReply(agent.paneId, reply.input).onFailure {
-                        // The sheet's host leaves with the sheet, and a snackbar no host shows
-                        // never returns: report on the screen once the sheet is gone.
-                        val host = if (ui.composeFor?.paneId == agent.paneId) snackbar else ui.screenSnackbar
-                        host.showSnackbar("Send failed: ${it.message}")
+                        // The sheet may have closed, reopened or changed agent since the tap, and a
+                        // snackbar no host shows never returns: use whichever host is up now.
+                        ui.visibleSnackbar.showSnackbar("Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }
             },
