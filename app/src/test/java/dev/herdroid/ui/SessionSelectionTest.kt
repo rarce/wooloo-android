@@ -163,7 +163,10 @@ class SessionSelectionTest {
         compose.setContent { WoolooMobileTheme {
             SpaceContent(snapshot, "w1", false, {}, {}, {}, {}, { _, _ -> })
         } }
-        compose.onNodeWithText("Panes").assertIsDisplayed()
+        compose.onNodeWithText("Terminals").assertIsDisplayed()
+        // One pane: no count and no number.
+        compose.onNodeWithText("1 panes").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Pane 1", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Tab 1").assertDoesNotExist()
         assertEquals(listOf("reviewer"), rowTitles())
         compose.onNodeWithContentDescription("Actions for Tab 1").assertDoesNotExist()

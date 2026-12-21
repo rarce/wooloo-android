@@ -16,6 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -230,12 +236,22 @@ internal fun SpaceContent(
                         modifier = Modifier.padding(top = if (groupIndex == 0) 0.dp else 20.dp),
                     )
                 }
+                // A split tab's map opens its card, on the rows' surface: it shows where they sit.
+                val mapped = (snapshot.layout(group.tab.tabId)?.panes?.size ?: 0) > 1
+                if (mapped) {
+                    item(key = "map-" + group.tab.tabId) {
+                        TabMap(snapshot, group, plain, onOpenPane)
+                    }
+                }
+                val numbers = snapshot.paneNumbers(group.tab.tabId)
                 itemsIndexed(group.panes, key = { _, it -> "pane-" + it.paneId }) { index, pane ->
                     val agent = snapshot.agentFor(pane.paneId)
-                    val position = ListRowPosition.at(index, group.panes.size)
+                    val position = ListRowPosition.at(index, group.panes.size).let { if (mapped) it.copy(first = false) else it }
+                    val number = numbers[pane.paneId]
                     if (agent != null) {
                         AgentRow(
                             agent = agent,
+                            number = number,
                             position = position,
                             canReply = !stale,
                             onOpen = { onOpenPane(pane.paneId) },
@@ -245,6 +261,7 @@ internal fun SpaceContent(
                     } else {
                         ShellRow(
                             pane = pane,
+                            number = number,
                             position = position,
                             onOpen = { onOpenPane(pane.paneId) },
                             onLongClick = onPaneMenu?.let { menuAction -> { menuAction(pane) } },
@@ -257,7 +274,29 @@ internal fun SpaceContent(
     }
 }
 
-/** A tab's name, state and menu, with its layout when it is split. [plain] keeps only the menu. */
+/**
+ * A split tab's layout, as the first block of its card. Touch still opens a tile, but screen readers
+ * get one node: the rows below carry the actions.
+ */
+@Composable
+private fun TabMap(snapshot: SessionSnapshot, group: TabPanes, plain: Boolean, onOpenPane: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val description = "Layout of ${if (plain) "this space" else group.tab.displayLabel}, ${group.panes.size} panes"
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+            .background(colors.surfaceContainer),
+    ) {
+        LayoutPreview(snapshot, group.tab.tabId, onOpenPane,
+            Modifier.padding(10.dp).clearAndSetSemantics { contentDescription = description })
+        HorizontalDivider(Modifier.padding(start = 14.dp), color = colors.outlineVariant.copy(alpha = 0.65f))
+    }
+}
+
+/** How many panes a tab holds, when it holds more than one. */
+internal fun paneCountLabel(count: Int): String? = if (count > 1) "$count panes" else null
+
+/** A tab's name, state, pane count and menu. [plain], a lone unnamed tab, is titled "Terminals". */
 @Composable
 private fun TabHeader(
     group: TabPanes,
@@ -270,12 +309,12 @@ private fun TabHeader(
 ) {
     val tab = group.tab
     var menu by remember { mutableStateOf(false) }
-    Column(modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.padding(bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!plain) StatusDot(tab.agentStatus, size = 8.dp)
                 Text(
-                    if (plain) "Panes" else tab.displayLabel,
+                    if (plain) "Terminals" else tab.displayLabel,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (plain || tab.focused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -283,11 +322,14 @@ private fun TabHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                Text(
-                    group.panes.size.toString(),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                paneCountLabel(group.panes.size)?.let { count ->
+                    Text(
+                        count,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
             }
             if (onAction != null || onSplit != null) {
                 Box {
@@ -324,20 +366,31 @@ private fun TabHeader(
                 }
             }
         }
-        // The miniature shows where the panes listed below sit; it is not a second list of them.
-        // Touch still opens a tile, but screen readers get one node: the rows carry the actions.
-        if ((snapshot.layout(tab.tabId)?.panes?.size ?: 0) > 1) {
-            val description = "Layout of ${tab.displayLabel}, ${group.panes.size} panes"
-            LayoutPreview(snapshot, tab.tabId, onOpenPane,
-                Modifier.clearAndSetSemantics { contentDescription = description })
-        }
     }
 }
 
-/** Agent and shell rows share a leading slot, so their names line up within a tab. */
+/**
+ * Agent and shell rows share a leading slot, so their names line up within a tab. In a split tab the
+ * pane's number follows the mark, in a fixed width; screen readers hear "Pane 3" before the name.
+ */
 @Composable
-private fun LeadingSlot(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Box(modifier.size(18.dp), contentAlignment = Alignment.Center) { content() }
+private fun LeadingSlot(number: Int?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { content() }
+        if (number != null) {
+            Text(
+                number.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = Mono,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.widthIn(min = 14.dp).clearAndSetSemantics { contentDescription = paneNumberDescription(number) },
+            )
+        }
+    }
 }
 
 /** All agent states use one compact row, so state changes never resize or reorder the list. */
@@ -345,6 +398,7 @@ private fun LeadingSlot(modifier: Modifier = Modifier, content: @Composable () -
 internal fun AgentRow(
     agent: AgentInfo,
     position: ListRowPosition,
+    number: Int? = null,
     canReply: Boolean,
     onOpen: () -> Unit,
     onReply: () -> Unit,
@@ -359,7 +413,7 @@ internal fun AgentRow(
         leading = {
             val largeText = LocalDensity.current.fontScale > 1.3f
             val nameLine = with(LocalDensity.current) { MaterialTheme.typography.titleMedium.lineHeight.toDp() }
-            LeadingSlot(if (largeText) Modifier.padding(top = ((nameLine - 18.dp) / 2).coerceAtLeast(0.dp)) else Modifier) {
+            LeadingSlot(number, if (largeText) Modifier.padding(top = ((nameLine - 18.dp) / 2).coerceAtLeast(0.dp)) else Modifier) {
                 StatusDot(agent.agentStatus, size = 8.dp)
             }
         },
@@ -397,14 +451,14 @@ internal fun AgentRow(
 
 /** A pane without an agent (shell, server, logs): terminal glyph, title and working directory. */
 @Composable
-private fun ShellRow(pane: PaneInfo, position: ListRowPosition, onOpen: () -> Unit, onLongClick: (() -> Unit)?) {
+private fun ShellRow(pane: PaneInfo, number: Int?, position: ListRowPosition, onOpen: () -> Unit, onLongClick: (() -> Unit)?) {
     SessionListRow(
         onOpen = onOpen,
         onLongClick = onLongClick,
         actionLabel = "Pane actions",
         position = position,
         leading = {
-            LeadingSlot { Icon(Icons.Outlined.Terminal, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            LeadingSlot(number) { Icon(Icons.Outlined.Terminal, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         },
         focused = pane.focused,
     ) {
