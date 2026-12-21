@@ -29,6 +29,8 @@ class KeyboardNavigationTest {
         compose.onNodeWithText("Host").performClick().performTextInput("example.invalid")
         compose.waitUntil(5_000) { keyboardVisible() }
         compose.onNodeWithContentDescription("Back").performClick()
+        // A filled draft asks before it is dropped.
+        compose.onNodeWithText("Discard", substring = false).performClick()
         compose.onNodeWithText("Machines").assertIsDisplayed()
         compose.waitUntil(5_000) { !keyboardVisible() }
         // Inputs must still be usable on a second visit after the selection cleared focus.
@@ -36,6 +38,7 @@ class KeyboardNavigationTest {
         compose.onNodeWithText("Host").performClick().performTextInput("second.invalid")
         compose.waitUntil(5_000) { keyboardVisible() }
         compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Discard", substring = false).performClick()
         compose.waitUntil(5_000) { !keyboardVisible() }
     }
 }

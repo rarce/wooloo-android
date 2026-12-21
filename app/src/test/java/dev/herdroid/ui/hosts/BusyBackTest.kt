@@ -52,7 +52,7 @@ class BusyBackTest {
                 assertEquals(1, edits.heldBacks)
             }
             release.countDown()
-            compose.waitUntil(5000) { !edits.busy }
+            compose.waitUntilMain { !edits.busy }
             compose.runOnIdle { dispatcher.onBackPressed() }
             compose.runOnIdle { assertEquals(1, leftScreen) }
         } finally {
@@ -77,7 +77,7 @@ class BusyBackTest {
             compose.runOnIdle { edits.holdBack() }
             compose.onNodeWithText(HELD_BACK_MESSAGE).assertExists()
             release.countDown()
-            compose.waitUntil(5000) { !edits.busy }
+            compose.waitUntilMain { !edits.busy }
             compose.onNodeWithText(HELD_BACK_MESSAGE).assertDoesNotExist()
 
             // A back press during the last operation says nothing about the next one.
@@ -85,7 +85,7 @@ class BusyBackTest {
             compose.onNodeWithText("Importing…").assertExists()
             compose.onNodeWithText(HELD_BACK_MESSAGE).assertDoesNotExist()
             second.countDown()
-            compose.waitUntil(5000) { !edits.busy }
+            compose.waitUntilMain { !edits.busy }
         } finally {
             release.countDown()
             second.countDown()

@@ -76,7 +76,7 @@ class HostEditStateRestorationTest {
         compose.onNodeWithText("Save", substring = false).performClick()
         compose.onNodeWithText("Trust changed connection?").assertExists()
         compose.onNodeWithText("Trust & save", substring = false).performClick()
-        compose.waitUntil(5000) { navigations == 1 }
+        compose.waitUntilMain { navigations == 1 }
         compose.runOnIdle {
             assertEquals("new.example", app.hosts.get(original.id)!!.hostname)
             assertEquals(encryptedBefore, prefs.all)
