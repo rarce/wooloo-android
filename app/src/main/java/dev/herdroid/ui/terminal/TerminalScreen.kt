@@ -857,13 +857,14 @@ private fun SwitcherChip(snapshot: SessionSnapshot, pane: PaneInfo, number: Int?
             }
         }
         // In a split tab, the pane's number from the space screen's map and rows: "2 api" and "3 api"
-        // are different shells.
+        // are different shells. Quieter than the label, so a prompt's numbered answers stay the digits
+        // that stand out on this screen.
         if (number != null) {
             Text(
                 number.toString(),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 fontFamily = Mono,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,

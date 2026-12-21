@@ -221,7 +221,7 @@ fun LayoutPreview(
             // up to [MaxGrownPreviewHeight]. Proportions bend, the arrangement stays herdr's.
             val thinnest = tiles.minOf { it.h }.coerceAtLeast(0.01f)
             val minTile = maxOf(MinTileHeight, line + 4.dp)
-            maxWidth to ((minTile + 4.dp) / thinnest).coerceIn(honest, MaxGrownPreviewHeight).coerceAtLeast(honest)
+            maxWidth to ((minTile + 4.dp) / thinnest).coerceIn(honest, MaxGrownPreviewHeight)
         }
         TabMiniature(
             snapshot = snapshot,
