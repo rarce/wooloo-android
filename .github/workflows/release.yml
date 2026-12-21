@@ -8,11 +8,13 @@ name: Release
 # The build job runs Gradle with a read-only token and no signing key; only the publish job, which
 # builds nothing, can write releases and read the keystore. See docs/updates.md.
 #
-# The same tag also uploads the Google Play app (dev.wooloo.mobile) to Play's internal track:
-# build-play builds the unsigned AAB and its release notes without secrets, and the play job, in the
-# protected `play` environment, signs it with the upload key and uploads it without checking out or
-# running anything from the repository. It waits for build (tests, coverage, lint), so a broken tag
-# never uses up a Play versionCode, and is skipped with a notice while no Play secret is set.
+# The same tag also uploads the Google Play app (dev.wooloo.mobile) to Play's internal track and puts
+# that release on closed testing (Alpha): build-play builds the unsigned AAB and its release notes
+# without secrets, and the play job, in the protected `play` environment, signs it with the upload key,
+# uploads it, and promotes it with scripts/play_promote.py, the only file it takes from the repository
+# (from the tagged commit, never a build output); it runs no Gradle. It waits for build (tests,
+# coverage, lint), so a broken tag never uses up a Play versionCode, and is skipped with a notice while
+# no Play secret is set.
 # It is independent of publish: one failing never affects the other. Rehearsals build the AAB but
 # never sign or upload it. See docs/play.md.
 on:
@@ -303,7 +305,8 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "build/release/$apk" build/release/update.json \
             --verify-tag --title "wooloo mobile $VERSION" --notes-file build/release/body.md --latest="$make_latest"
 
-  # Uploads to Play's internal track only; promotion to closed testing and production stays manual.
+  # Uploads to Play's internal track, then makes that release closed testing's (Alpha). One approval
+  # covers both; production stays manual (the service account has no production rights).
   play:
     name: Sign and upload to Google Play
     needs: [authorize, build, build-play]
@@ -347,6 +350,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      # Only the Alpha promotion script, from the tagged commit: source, never a build output.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+          ref: ${{ needs.authorize.outputs.commit }}
+          path: promote
+          sparse-checkout: scripts/play_promote.py
+          sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.secrets.outputs.ready == 'true'
@@ -417,5 +430,19 @@ jobs:
           status: completed
           mappingFile: build/play/mapping.txt
           whatsNewDirectory: build/play/whatsnew
+
       # upload-google-play leaves the service account key in the workspace (serviceAccountJson.json):
-      # never add a step or an artifact upload after it.
+      # delete it first, even if the upload failed. Never upload the workspace as an artifact.
+      - name: Remove the key the upload left behind
+        if: always() && steps.secrets.outputs.ready == 'true'
+        run: rm -f "$GITHUB_WORKSPACE/serviceAccountJson.json"
+
+      # The same release (same versionCode, no new upload) becomes the whole Alpha track: one edit,
+      # insert -> tracks.update alpha -> commit. Rerunning for a version Alpha holds changes nothing.
+      # If the upload succeeded but this failed, a job rerun fails at the upload (the versionCode is
+      # taken): promote by hand instead, see docs/play.md.
+      - name: Put the release on closed testing (Alpha)
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: python3 promote/scripts/play_promote.py --version "$VERSION" --notes build/play/whatsnew/whatsnew-en-US
