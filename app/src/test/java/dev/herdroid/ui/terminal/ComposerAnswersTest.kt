@@ -127,4 +127,40 @@ class ComposerAnswersTest {
         compose.onNodeWithContentDescription("Send").assertIsEnabled()
         compose.runOnIdle { assertEquals(listOf("\u0003"), keys) }
     }
+
+    private fun open(isAgent: Boolean, answers: List<dev.herdroid.ui.components.QuickReply>) {
+        compose.setContent {
+            WoolooMobileTheme {
+                ComposerSheet("Message", null, isAgent, onDismiss = {}, onQuickReply = {},
+                    onSend = { _, _, _ -> Result.success(Unit) }, answers = answers)
+            }
+        }
+    }
+
+    @Test fun overAPromptsAnswersTheFieldWaitsForATap() {
+        open(isAgent = true, answers = six.map { it.asQuickReply() })
+        compose.onNodeWithText("1 Postgres").assertExists()
+        compose.onNode(hasSetTextAction()).assertIsNotFocused()
+    }
+
+    @Test fun withoutAnswersTheFieldTakesFocus() {
+        open(isAgent = true, answers = emptyList())
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+    }
+
+    @Test fun aShellTakesFocus() {
+        open(isAgent = false, answers = emptyList())
+        compose.onNode(hasSetTextAction()).assertIsFocused()
+    }
+
+    @Test fun anAgentHasOneHelperLine() {
+        open(isAgent = true, answers = emptyList())
+        compose.onNodeWithText("Quick keys send immediately to the pane.").assertExists()
+        compose.onNodeWithText("Send a message to this agent.").assertDoesNotExist()
+    }
+
+    @Test fun aShellKeepsItsHelper() {
+        open(isAgent = false, answers = emptyList())
+        compose.onNodeWithText("Runs in this pane when you send.").assertExists()
+    }
 }

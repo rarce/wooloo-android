@@ -1,5 +1,12 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.heading
@@ -147,7 +154,6 @@ fun ComposerSheet(
     onDismiss: () -> Unit,
     onQuickReply: (QuickReply) -> Unit,
     onSend: suspend (text: String, images: List<File>, uploads: AttachmentUploads) -> Result<Unit>,
-    pickImagesOnOpen: Boolean = false,
     answers: List<QuickReply> = emptyList(),
     watchOnly: Boolean = false,
     canTakeControl: Boolean = true,
@@ -197,11 +203,6 @@ fun ComposerSheet(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_IMAGES)) { uris ->
         uris.take(MAX_IMAGES - images.size).forEach { attach(it) }
     }
-    LaunchedEffect(Unit) {
-        if (pickImagesOnOpen && !shellWatching) {
-            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        }
-    }
     // Images committed by the keyboard (Gboard clipboard, screenshots, stickers) or pasted.
     val receiver = remember {
         ReceiveContentListener { content ->
@@ -209,6 +210,8 @@ fun ComposerSheet(
             content.consume { item -> item.uri?.let { attach(it) } ?: false }
         }
     }
+    // Decided once, on open: a prompt answered or appearing later doesn't pop the keyboard up.
+    val focusOnOpen = remember { !shellWatching && !(isAgent && answers.isNotEmpty()) }
     val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && preparing == 0 && !sending && !shellWatching
 
     ModalBottomSheet(
@@ -220,6 +223,7 @@ fun ComposerSheet(
         modifier = Modifier.statusBarsPadding(),
     ) {
         SnackbarHost(snackbar)
+        SheetSystemBarsFollowTheme()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -316,7 +320,8 @@ fun ComposerSheet(
                         attachEnabled = !sending && !shellWatching && images.size + preparing < MAX_IMAGES,
                         enabled = !sending,
                         // A watched shell can't run what is typed: don't pop the keyboard up for it.
-                        autoFocus = !shellWatching,
+                        // Nor over a prompt's answers, which are what the sheet opened for.
+                        autoFocus = focusOnOpen,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 56.dp, max = 220.dp)
@@ -350,17 +355,21 @@ fun ComposerSheet(
                     }
                 }
                 sendError?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
-                Text(
-                    when {
-                        shellWatching -> "Watching only: take control to run commands here."
-                        images.isNotEmpty() -> "Images are sent to this machine with your message."
-                        isAgent -> "Send a message to this agent."
-                        else -> "Runs in this pane when you send."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
+                // One helper line is enough: for an agent, the placeholder already says what the field is for.
+                val helper = when {
+                    shellWatching -> "Watching only: take control to run commands here."
+                    images.isNotEmpty() -> "Images are sent to this machine with your message."
+                    isAgent -> null
+                    else -> "Runs in this pane when you send."
+                }
+                if (helper != null) {
+                    Text(
+                        helper,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                }
             }
         }
     }
@@ -453,3 +462,23 @@ internal fun AttachmentThumbnail(file: File, enabled: Boolean, onRemove: () -> U
 
 private const val MAX_IMAGES = 5
 private val THUMB_SIZE = 64.dp
+
+/**
+ * The sheet is its own window, whose status- and navigation-bar icons Material sets once from the
+ * system theme. Over the always-dark terminal in light mode that gave dark icons on a dark scrim:
+ * make them follow the theme the sheet is drawn in instead.
+ */
+@Composable
+private fun SheetSystemBarsFollowTheme() {
+    val view = LocalView.current
+    val lightBars = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    DisposableEffect(view, lightBars) {
+        val window = generateSequence(view.parent) { it.parent }
+            .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
+        window?.let { WindowCompat.getInsetsController(it, it.decorView) }?.apply {
+            isAppearanceLightStatusBars = lightBars
+            isAppearanceLightNavigationBars = lightBars
+        }
+        onDispose {}
+    }
+}

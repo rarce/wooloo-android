@@ -43,6 +43,8 @@ internal fun SessionListRow(
     focused: Boolean = false,
     position: ListRowPosition = ListRowPosition(),
     leading: (@Composable () -> Unit)? = null,
+    // Centred on the row by default; a row whose text runs to several lines can put it by its first.
+    leadingAlignment: Alignment.Vertical = Alignment.CenterVertically,
     trailing: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -72,7 +74,7 @@ internal fun SessionListRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            leading?.let { Box(contentAlignment = Alignment.Center) { it() } }
+            leading?.let { Box(Modifier.align(leadingAlignment), contentAlignment = Alignment.Center) { it() } }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp), content = content)
             trailing()
         }

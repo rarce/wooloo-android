@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -136,10 +137,12 @@ internal fun HostMeters(stats: HostStats, collapsed: Boolean) {
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Usage needs two samples: until the second, say so plainly rather than show an empty bar.
         Meter(
             "CPU", stats.cpuUsage,
-            (stats.cpuUsage?.let { percent(it) + "%" } ?: "…") +
-                (sample.cpuCount?.let { " / $it cores" } ?: ""),
+            stats.cpuUsage?.let { percent(it) + "%" + (sample.cpuCount?.let { n -> " / $n cores" } ?: "") }
+                ?: ("—" + (sample.cpuCount?.let { " · $it cores" } ?: "")),
+            showBar = stats.cpuUsage != null,
         )
         if (sample.memoryUsed != null && sample.memoryTotal != null) {
             Meter(
@@ -245,7 +248,7 @@ private fun Bar(fraction: Double?, modifier: Modifier) {
 internal fun largeText(fontScale: Float) = fontScale >= 1.5f
 
 @Composable
-internal fun Meter(label: String, fraction: Double?, value: String, labelWidth: Dp = 44.dp) {
+internal fun Meter(label: String, fraction: Double?, value: String, labelWidth: Dp = 44.dp, showBar: Boolean = true) {
     Column(
         Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "$label $value" },
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -273,7 +276,8 @@ internal fun Meter(label: String, fraction: Double?, value: String, labelWidth: 
                 )
             }
         }
-        Bar(fraction, Modifier.fillMaxWidth())
+        // Hidden, the bar still keeps its height, so the card doesn't jump when the reading arrives.
+        if (showBar) Bar(fraction, Modifier.fillMaxWidth()) else Spacer(Modifier.height(5.dp))
     }
 }
 

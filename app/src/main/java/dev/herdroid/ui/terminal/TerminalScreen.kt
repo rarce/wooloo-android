@@ -265,7 +265,6 @@ private fun TerminalScreenContent(
 
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
     var composer by remember { mutableStateOf(false) }
-    var pickComposerImages by remember { mutableStateOf(false) }
     var readingTerminal by remember(controller) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var longPress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -493,11 +492,17 @@ private fun TerminalScreenContent(
                         ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
                     if (imeVisible) view.hideKeyboard() else view.showKeyboard()
                 },
-                onComposer = { pickComposerImages = false; composer = true },
-                onAttachImage = { pickComposerImages = true; composer = true },
+                onComposer = { composer = true },
                 composerHighlighted = agent?.agentStatus == AgentStatus.BLOCKED,
                 inputMode = inputMode,
-                onInputModeChange = app.preferences::setTerminalInputMode,
+                onInputModeChange = { mode ->
+                    app.preferences.setTerminalInputMode(mode)
+                    // Say what changed: only the keyboard's layout, never how keys reach the pane.
+                    scope.launch {
+                        snackbar.currentSnackbarData?.dismiss()
+                        snackbar.showSnackbar(InputModeCopy.switched(mode), duration = SnackbarDuration.Short)
+                    }
+                },
             )
         }
     }
@@ -519,7 +524,6 @@ private fun TerminalScreenContent(
             agentStatus = agent?.agentStatus,
             isAgent = isAgent,
             onDismiss = { composer = false },
-            pickImagesOnOpen = pickComposerImages,
             answers = if (detectOptions) composerAnswers(controller.promptOptions, claudeAgent) else emptyList(),
             watchOnly = controller.readOnly,
             canTakeControl = controller.state == PaneState.Live,
@@ -1095,10 +1099,22 @@ internal fun QuickAnswers(
                 horizontalArrangement = if (inRow) Arrangement.Center else Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.width(markerWidth)) {
-                    if (marked) Text("❯", style = labelStyle, fontWeight = FontWeight.Bold, color = blocked)
+                val marker = @Composable {
+                    Box(Modifier.width(markerWidth)) {
+                        if (marked) Text("❯", style = labelStyle, fontWeight = FontWeight.Bold, color = blocked)
+                    }
                 }
-                content()
+                if (inRow) {
+                    marker()
+                    content()
+                } else {
+                    // Centred in the button as a whole, but a label that wraps keeps its marker,
+                    // number and checkbox on its first line.
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.Top) {
+                        marker()
+                        content()
+                    }
+                }
             }
         }
 

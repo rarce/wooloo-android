@@ -1,5 +1,6 @@
 package dev.herdroid
 
+import android.content.res.Configuration
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -44,6 +45,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * uiMode is handled here, not by recreating the activity: re-apply edge to edge so the system
+     * bars' icons and scrims follow a live light/dark switch. Screens that force their own (the
+     * terminal) re-apply theirs as they recompose for the new configuration.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onResume() {

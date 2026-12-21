@@ -1,5 +1,18 @@
 package dev.herdroid.ui.terminal
 
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -19,7 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.Icon
@@ -74,7 +86,6 @@ fun ExtraKeysBar(
     onInputModeChange: (TerminalInputMode) -> Unit,
     modifier: Modifier = Modifier,
     onModifier: () -> Unit = {},
-    onAttachImage: () -> Unit = onComposer,
 ) {
     var ctrl by remember(modifiers) { mutableStateOf(modifiers.ctrl) }
     var alt by remember(modifiers) { mutableStateOf(modifiers.alt) }
@@ -103,9 +114,16 @@ fun ExtraKeysBar(
             .padding(start = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+        val keys = rememberScrollState()
+        Row(Modifier.weight(1f).scrollFade(keys).horizontalScroll(keys)) {
             KeyButton("esc", "Escape", onTap = { buzz(); onSpecial(SpecialKey.ESCAPE) })
             KeyButton("tab", "Tab", onTap = { buzz(); onSpecial(SpecialKey.TAB) })
+            // Arrows and Enter come right after esc and tab: the arrows fit without scrolling on a phone.
+            KeyButton("←", "Left arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.LEFT) })
+            KeyButton("↓", "Down arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.DOWN) })
+            KeyButton("↑", "Up arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.UP) })
+            KeyButton("→", "Right arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.RIGHT) })
+            KeyButton("⏎", "Enter", onTap = { buzz(); onSpecial(SpecialKey.ENTER) })
             ModifierKey("ctrl", "Control", ctrl, ctrlLocked,
                 onTap = {
                     buzz(); onModifier()
@@ -134,10 +152,6 @@ fun ExtraKeysBar(
                     modifiers.onChange?.invoke()
                 },
             )
-            KeyButton("←", "Left arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.LEFT) })
-            KeyButton("↓", "Down arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.DOWN) })
-            KeyButton("↑", "Up arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.UP) })
-            KeyButton("→", "Right arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.RIGHT) })
             ModifierKey("alt", "Alt", alt, altLocked,
                 onTap = {
                     buzz(); onModifier()
@@ -153,7 +167,6 @@ fun ExtraKeysBar(
                 },
             )
             KeyButton("^C", "Control C", onTap = { buzz(); onText("\u0003") })
-            KeyButton("⏎", "Enter", onTap = { buzz(); onSpecial(SpecialKey.ENTER) })
             listOf("/" to "Slash", "|" to "Pipe", "-" to "Hyphen", "~" to "Tilde",
                 "_" to "Underscore", ":" to "Colon").forEach { (symbol, description) ->
                 KeyButton(symbol, description, onTap = { buzz(); onText(symbol) })
@@ -163,13 +176,14 @@ fun ExtraKeysBar(
             KeyButton("pgup", "Page up", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_UP) })
             KeyButton("pgdn", "Page down", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.PAGE_DOWN) })
             IconKey(Icons.Outlined.ContentPaste, "Paste", onTap = { buzz(); onPaste() })
-        }
-        InputModeKey(inputMode) { next ->
-            buzz()
-            onInputModeChange(next)
+            // Set once and rarely changed, so it scrolls: the fixed tail stays two keys wide and the
+            // row shows esc, tab and all four arrows on a phone. Images attach from the composer.
+            InputModeTooltip { InputModeKey(inputMode) { next ->
+                buzz()
+                onInputModeChange(next)
+            } }
         }
         IconKey(Icons.Outlined.Keyboard, "Toggle keyboard", onTap = onToggleKeyboard)
-        IconKey(Icons.Outlined.AddPhotoAlternate, "Attach images", onTap = { buzz(); onAttachImage() })
         IconKey(
             Icons.AutoMirrored.Outlined.Chat,
             "Compose prompt",
@@ -340,4 +354,54 @@ private fun KeyCap(background: Color, minWidth: Dp, content: @Composable () -> U
             .background(background),
         contentAlignment = Alignment.Center,
     ) { content() }
+}
+
+/**
+ * Fades the row's ends where more keys are scrolled out of view, so a row cut at a key's edge
+ * reads as one that scrolls.
+ */
+private fun Modifier.scrollFade(state: ScrollState): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val edge = ScrollFadeWidth.toPx()
+        if (state.canScrollForward) {
+            drawRect(
+                Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - edge, endX = size.width),
+                topLeft = Offset(size.width - edge, 0f), size = Size(edge, size.height), blendMode = BlendMode.DstIn,
+            )
+        }
+        if (state.canScrollBackward) {
+            drawRect(
+                Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = edge),
+                size = Size(edge, size.height), blendMode = BlendMode.DstIn,
+            )
+        }
+    }
+
+private val ScrollFadeWidth = 28.dp
+
+/** What the input mode key changes, in a line for its toggle and a tooltip on long press. */
+internal object InputModeCopy {
+    /** The long-press tooltip: what both modes do. */
+    const val TOOLTIP = "Changes only your keyboard's layout. Cmd: its layout for web addresses, " +
+        "handy for commands and paths. Prose: its normal layout, for writing and dictation. " +
+        "Keys reach the pane the same way in both."
+
+    /** Said on switching to [mode]. */
+    fun switched(mode: TerminalInputMode) = when (mode) {
+        TerminalInputMode.COMMAND -> "Cmd: keyboard layout for commands and paths"
+        TerminalInputMode.PROSE -> "Prose: normal keyboard layout, for writing and dictation"
+    }
+}
+
+/** A long press on the input mode key explains it; a tap still switches the mode. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InputModeTooltip(content: @Composable () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(InputModeCopy.TOOLTIP) } },
+        state = rememberTooltipState(),
+        content = content,
+    )
 }

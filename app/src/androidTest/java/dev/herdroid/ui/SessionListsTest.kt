@@ -96,7 +96,7 @@ class SessionListsTest {
                         )) {
                             EmptyState(Icons.Outlined.Dns, "Add your first machine",
                                 "Scan the Remote Access QR in wooloo, or add a machine to see its spaces and agents.") {
-                                Button(onClick = { scans++ }) { Text("Scan Wooloo QR") }
+                                Button(onClick = { scans++ }) { Text("Scan wooloo QR") }
                                 Button(onClick = { manualAdds++ }) { Text("Add a machine") }
                             }
                         }
@@ -104,7 +104,7 @@ class SessionListsTest {
                 }
             }
         }
-        compose.onNodeWithText("Scan Wooloo QR").performScrollTo().performClick()
+        compose.onNodeWithText("Scan wooloo QR").performScrollTo().performClick()
         compose.runOnIdle { shortViewport.value = true }
         compose.onNodeWithText("Add a machine").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, scans); assertEquals(1, manualAdds) }

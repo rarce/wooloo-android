@@ -109,7 +109,7 @@ fun HostsScreen(
                 expandedHeight = maxOf(64.dp, 48.dp * LocalDensity.current.fontScale),
                 title = { Text("Machines") },
                 actions = {
-                    IconButton(onClick = onScanQr) { Icon(Icons.Outlined.QrCodeScanner, "Scan Wooloo QR") }
+                    IconButton(onClick = onScanQr) { Icon(Icons.Outlined.QrCodeScanner, "Scan wooloo QR") }
                     IconButton(onClick = onKeys) { Icon(Icons.Outlined.Key, "SSH keys") }
                     IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
                 },
@@ -137,7 +137,7 @@ fun HostsScreen(
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = onScanQr) {
                     Icon(Icons.Outlined.QrCodeScanner, null)
-                    Text("  Scan Wooloo QR")
+                    Text("  Scan wooloo QR")
                 }
                 OutlinedButton(onClick = onAddHost) {
                     Icon(Icons.Outlined.Add, null)
@@ -342,13 +342,20 @@ internal fun HostItem(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (snapshot == null) {
-                Text("", style = MaterialTheme.typography.bodySmall)
-            } else {
-                if (!live || snapshotStale) Text(stringResource(R.string.snapshot_cached_agents),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AgentStatusSummary(snapshot.agents)
+        // A machine on its way to a snapshot keeps the summary's line, so the cards below don't jump
+        // when it arrives; an idle or failed one without agents to sum up has none ("Last connected…"
+        // was followed by an empty line).
+        val awaitingSnapshot = status is ConnectionStatus.Connected || status is ConnectionStatus.Connecting ||
+            status is ConnectionStatus.Reconnecting
+        if (snapshot != null || awaitingSnapshot) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (snapshot == null) {
+                    Text("", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    if (!live || snapshotStale) Text(stringResource(R.string.snapshot_cached_agents),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    AgentStatusSummary(snapshot.agents)
+                }
             }
         }
     }
