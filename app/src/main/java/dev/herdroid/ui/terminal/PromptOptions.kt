@@ -114,8 +114,14 @@ private const val MARKER_WIDTH = 2
 /** The most rows between a prompt's first item and the rule or box edge above it, blank rows included. */
 private const val MAX_CONTEXT_ROWS = 10
 
-/** The most lines of [PromptOptions.context] kept: the first ones (what) and the last ones (the question). */
+/**
+ * The most lines of [PromptOptions.context] kept: the first ones (what) and the last ones (the
+ * question), with a [CONTEXT_GAP] line between them when some were left out.
+ */
 private const val MAX_CONTEXT_LINES = 6
+
+/** Stands for the lines left out of a long [PromptOptions.context], so its halves don't read as one block. */
+internal const val CONTEXT_GAP = "…"
 
 /**
  * The options of the active numbered prompt in [rows] (top to bottom): the last run of consecutive
@@ -252,7 +258,7 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
  * The text between the prompt's top edge (a rule or a box's top) and its first item at row [first]:
  * what it asks. Empty without such an edge close above, as when the prompt scrolled off the top:
  * nothing is guessed. Blank rows are left out and indentation is kept relative to the least
- * indented line; a long one keeps its first and last lines.
+ * indented line; a long one keeps its first and last lines with a [CONTEXT_GAP] line between them.
  */
 private fun promptContext(raw: List<String>, lines: List<String>, first: Int): List<String> {
     if (first <= 0) return emptyList()
@@ -266,7 +272,7 @@ private fun promptContext(raw: List<String>, lines: List<String>, first: Int): L
     val text = rows.map { it.drop(indent) }
     if (text.size <= MAX_CONTEXT_LINES) return text
     val head = MAX_CONTEXT_LINES / 2
-    return text.take(head) + text.takeLast(MAX_CONTEXT_LINES - head)
+    return text.take(head) + CONTEXT_GAP + text.takeLast(MAX_CONTEXT_LINES - head)
 }
 
 /**

@@ -124,6 +124,18 @@ class TerminalCritiqueTest {
         assertEquals(listOf("Allow this command?"), boxed.context)
     }
 
+    @Test fun aLongQuestionKeepsItsEndsAndMarksTheGap() {
+        val prompt = parsePrompt((listOf("─".repeat(40), " Edit file") + (1..6).map { "   line $it" } +
+            listOf(" Do you want to make this edit?", " ❯ 1. Yes", "   2. No")).asSequence())
+        assertEquals(listOf("Edit file", "  line 1", "  line 2", "…", "  line 5", "  line 6", "Do you want to make this edit?"),
+            prompt.context)
+        // Six lines or fewer are kept whole, without a gap.
+        val short = parsePrompt((listOf("─".repeat(40), " Edit file") + (1..4).map { "   line $it" } +
+            listOf(" Proceed?", " ❯ 1. Yes", "   2. No")).asSequence())
+        assertEquals(6, short.context.size)
+        assertFalse(CONTEXT_GAP in short.context)
+    }
+
     @Test fun withoutTheTopEdgeNothingIsGuessed() {
         // No rule above: the question can't be told from output.
         assertEquals(emptyList<String>(), parsePrompt(sequenceOf(
