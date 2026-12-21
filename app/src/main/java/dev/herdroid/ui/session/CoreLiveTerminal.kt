@@ -87,7 +87,8 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
                                 }
                             }
                             override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) {
-                                if (!observe && synchronized(model.lock) { model.emulator.alternateScreen }) send((if (up) "\u001b[A" else "\u001b[B").repeat(lines.coerceIn(1, 32)))
+                                synchronized(model.lock) { ScrollInput.encode(model.emulator, up, lines, column, row, watching = observe) }
+                                    ?.let { active?.writeBytes(it) }
                             }
                             override fun onTap(column: Int, row: Int) = Unit
                             override fun onLongPress(column: Int, row: Int) = Unit

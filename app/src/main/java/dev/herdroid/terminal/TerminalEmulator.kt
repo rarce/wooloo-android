@@ -70,6 +70,16 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private var primary: Screen? = null
     val alternateScreen: Boolean get() = primary != null
 
+    /** The DECSET mouse tracking mode the app turned on (9, 1000, 1002 or 1003), or 0. */
+    var mouseTracking: Int = 0
+        private set
+    /** DECSET 1006: mouse reports in SGR form rather than the legacy X10 bytes. */
+    var mouseSgr: Boolean = false
+        private set
+    /** DECSET 1007: wheel turns into cursor keys while the alternate screen is up. */
+    var alternateScroll: Boolean = false
+        private set
+
     private fun alternate(on: Boolean, saveRendition: Boolean) {
         if (on && primary == null) {
             primary = Screen(cols, rows, text, fgs, bgs, attrs, linkIds, cursorX, cursorY,
@@ -127,6 +137,9 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
 
     fun reset() {
         primary = null
+        mouseTracking = 0
+        mouseSgr = false
+        alternateScroll = false
         graphics.clear()
         apcBuffer.setLength(0)
         utf8Remaining = 0
@@ -490,6 +503,13 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                     25 -> cursorVisible = on
                     47, 1047 -> alternate(on, false)
                     1049 -> alternate(on, true)
+                    // Modes are exclusive: turning one on replaces another; turning off the current one stops tracking.
+                    9, 1000, 1002, 1003 -> {
+                        val mode = group.first()
+                        if (on) mouseTracking = mode else if (mouseTracking == mode) mouseTracking = 0
+                    }
+                    1006 -> mouseSgr = on
+                    1007 -> alternateScroll = on
                     else -> Unit
                 }
             }

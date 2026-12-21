@@ -9,6 +9,7 @@ import dev.herdroid.ui.components.bannerOffersRecovery
 import dev.herdroid.herdr.TerminalEvent
 import dev.herdroid.herdr.TerminalStream
 import dev.herdroid.terminal.ModifierState
+import dev.herdroid.terminal.ScrollInput
 import dev.herdroid.terminal.TerminalModel
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
@@ -314,8 +315,11 @@ class TerminalController internal constructor(
         val active = stream ?: return
         if (active.supportsServerScroll) {
             active.scroll(up, lines, column, row)
-        } else if (!readOnly && synchronized(model.lock) { model.emulator.alternateScreen }) {
-            active.input((if (up) "\u001b[A" else "\u001b[B").repeat(lines.coerceIn(1, 32)))
+        } else {
+            // herdr-core: only what the app asked for, never keys it didn't (see ScrollInput).
+            val watching = readOnly || active.readOnly
+            synchronized(model.lock) { ScrollInput.encode(model.emulator, up, lines, column, row, watching) }
+                ?.let(active::inputBytes)
         }
     }
 
