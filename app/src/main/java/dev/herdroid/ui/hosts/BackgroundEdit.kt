@@ -24,7 +24,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Owned by one screen/dialog; submit and callbacks run on its UI scope. */
+/**
+ * Owned by one screen/dialog. [submit] runs the work on IO; the state changes and callbacks run on the
+ * main thread, cancelled with the owner's scope.
+ */
 internal class BackgroundEdit {
     var busy by mutableStateOf(false)
         private set
@@ -47,7 +50,10 @@ internal class BackgroundEdit {
         error = null
         // A back press held during the last operation says nothing about this one.
         heldBacks = 0
-        scope.launch {
+        // Pinned to the main thread rather than inheriting the scope's dispatcher: a composition's scope is
+        // unconfined under Compose UI tests, so the code after withContext(IO) would continue on the IO
+        // worker, write this state there and recompose off the main thread, which corrupts the slot table.
+        scope.launch(Dispatchers.Main.immediate) {
             try {
                 val result = withContext(Dispatchers.IO) { work() }
                 success(result)

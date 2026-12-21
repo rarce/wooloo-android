@@ -2,12 +2,17 @@ package dev.herdroid.ui.hosts
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -16,9 +21,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class BackgroundEditTest {
+    // submit() completes on Dispatchers.Main: here that is the owner's single "ui" thread.
+    @After fun resetMainDispatcher() = Dispatchers.resetMain()
+
     @Test fun blockedStorageKeepsOwnerResponsiveAndDropsDoubleTap() = runBlocking {
         Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "edit-ui") }.asCoroutineDispatcher().use { ui ->
+            Dispatchers.setMain(ui)
             val scope = CoroutineScope(SupervisorJob() + ui)
             val edit = BackgroundEdit()
             val started = CountDownLatch(1)
@@ -54,6 +64,7 @@ class BackgroundEditTest {
 
     @Test fun failedMutationIsRetryableAndCancelledOwnerNeverNavigates() = runBlocking {
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { ui ->
+            Dispatchers.setMain(ui)
             val scope = CoroutineScope(SupervisorJob() + ui)
             val edit = BackgroundEdit()
             val failed = CountDownLatch(1)

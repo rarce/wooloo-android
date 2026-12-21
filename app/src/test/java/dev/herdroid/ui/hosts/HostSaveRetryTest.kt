@@ -35,7 +35,7 @@ class HostSaveRetryTest {
         val failure = "Could not save this machine. Your changes are still here."
         // A new machine saves without connecting from the button under "Save & connect".
         compose.onNodeWithText("Save without connecting").performScrollTo().performClick()
-        compose.waitUntil(5000) { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntilMain { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(app.hosts.hosts.value.isEmpty())
         compose.onNodeWithText("dev.example.test").assertExists()
         compose.onNodeWithText("alice").assertExists()
@@ -45,7 +45,7 @@ class HostSaveRetryTest {
         // The failure's short snackbar still covers the bottom of the form; it times out by itself.
         compose.onNodeWithText("Save without connecting").performScrollTo()
             .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
-        compose.waitUntil(5000) { navigations == 1 }
+        compose.waitUntilMain { navigations == 1 }
         compose.runOnIdle {
             assertEquals("dev.example.test", app.hosts.hosts.value.single().hostname)
             assertEquals("alice", app.hosts.hosts.value.single().username)
@@ -81,7 +81,7 @@ class HostSaveRetryTest {
         compose.onNodeWithText("Save", substring = false).performClick()
         compose.onNodeWithText("New: SSH alice@third.example").assertExists()
         compose.onNodeWithText("Trust & save", substring = false).performClick()
-        compose.waitUntil(5000) { navigations == 1 }
+        compose.waitUntilMain { navigations == 1 }
         compose.runOnIdle {
             assertFalse(connected)
             assertEquals("third.example", app.hosts.get(original.id)!!.hostname)
@@ -101,7 +101,7 @@ class HostSaveRetryTest {
             }
         }
         compose.onNodeWithText("Save", substring = false).performClick()
-        compose.waitUntil(5000) { navigations == 1 }
+        compose.waitUntilMain { navigations == 1 }
         compose.onNodeWithText("Trust changed connection?").assertDoesNotExist()
     }
 
