@@ -149,7 +149,12 @@ class Play:
             # The response may echo the request, never the token; keep it short anyway.
             detail = raw.decode("utf-8", "replace")[:500] if raw else ""
             raise PromoteError(f"{method} {url.split('?')[0]} failed with HTTP {status}: {detail}")
-        return json.loads(raw) if raw else {}
+        if not raw:
+            return {}
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise PromoteError(f"{method} {url.split('?')[0]} returned HTTP {status} with a body that is not JSON") from None
 
     def authorize(self, account, now, sign=openssl_sign, mask=False):
         assertion = make_jwt(account, now, sign)
@@ -183,7 +188,9 @@ def promote(play, version, notes, package=PACKAGE, log=print):
     code = version_code(version)
     body = track_body(version, code, notes)
     edits = f"{API}/{package}/edits"
-    edit = play.call("POST", edits, body={})["id"]
+    edit = play.call("POST", edits, body={}).get("id")
+    if not edit:
+        raise PromoteError("Play created an edit without an id")
     committed = False
     try:
         current = play.call("GET", f"{edits}/{edit}/tracks/{TRACK}")
@@ -202,9 +209,10 @@ def promote(play, version, notes, package=PACKAGE, log=print):
         return True
     finally:
         if not committed:
+            # Best effort: an abandoned edit expires by itself, and its failure must not hide the real one.
             try:
                 play.call("DELETE", f"{edits}/{edit}")
-            except PromoteError:
+            except (PromoteError, OSError):
                 pass
 
 

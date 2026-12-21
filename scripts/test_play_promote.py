@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -28,9 +29,11 @@ def b64json(part):
 class FakePlay:
     """A stubbed HTTP layer: records every request and answers from a table."""
 
-    def __init__(self, alpha=None, fail=None):
+    def __init__(self, alpha=None, fail=None, replies=None, raises=None):
         self.alpha = alpha or {"track": "alpha", "releases": []}
         self.fail = fail or {}
+        self.replies = replies or {}  # (method, url suffix) -> (status, body)
+        self.raises = raises or {}  # (method, url suffix) -> exception
         self.requests = []
 
     def __call__(self, method, url, headers, data):
@@ -39,6 +42,12 @@ class FakePlay:
         for (m, suffix), status in self.fail.items():
             if m == method and url.endswith(suffix):
                 return status, b'{"error": {"message": "nope"}}'
+        for (m, suffix), error in self.raises.items():
+            if m == method and url.endswith(suffix):
+                raise error
+        for (m, suffix), reply in self.replies.items():
+            if m == method and url.endswith(suffix):
+                return reply
         if url == ACCOUNT["token_uri"]:
             return 200, b'{"access_token": "ya29.secret-token", "expires_in": 3599}'
         if method == "POST" and url == EDITS:
@@ -187,6 +196,23 @@ class PromoteTest(unittest.TestCase):
         with self.assertRaisesRegex(PromoteError, "HTTP 400"):
             promote(self.play(fake), "0.1.10", "What's new", log=lambda _: None)
 
+    def test_a_successful_reply_that_is_not_json_is_an_error(self):
+        fake = FakePlay(replies={("GET", "/tracks/alpha"): (200, b"<html>proxy</html>")})
+        with self.assertRaisesRegex(PromoteError, "not JSON"):
+            promote(self.play(fake), "0.1.10", "What's new", log=lambda _: None)
+        self.assertEqual(("DELETE", "edits/e1"), fake.calls()[-1])
+
+    def test_an_edit_without_an_id_is_an_error(self):
+        fake = FakePlay(replies={("POST", "/edits"): (200, b"{}")})
+        with self.assertRaisesRegex(PromoteError, "without an id"):
+            promote(self.play(fake), "0.1.10", "What's new", log=lambda _: None)
+
+    def test_a_network_error_while_discarding_the_edit_keeps_the_real_error(self):
+        fake = FakePlay(fail={("PUT", "/tracks/alpha"): 403},
+                        raises={("DELETE", "/edits/e1"): urllib.error.URLError("connection reset")})
+        with self.assertRaisesRegex(PromoteError, "HTTP 403"):
+            promote(self.play(fake), "0.1.10", "What's new", log=lambda _: None)
+
     def test_a_failed_token_request_is_an_error(self):
         with self.assertRaisesRegex(PromoteError, "HTTP 401"):
             self.play(FakePlay(fail={("POST", "/token"): 401}))
@@ -233,6 +259,18 @@ class MainTest(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("::error::Alpha promotion failed", out)
         self.assertNotIn("not a key", out)
+
+    def test_unexpected_replies_and_network_errors_become_an_annotation(self):
+        env = {"PLAY_SERVICE_ACCOUNT_JSON": json.dumps(ACCOUNT), "GITHUB_ACTIONS": "true"}
+        for fake in [
+            FakePlay(replies={("POST", "/edits"): (200, b"not json")}),
+            FakePlay(replies={("POST", "/edits"): (200, b'{"kind": "edit"}')}),
+            FakePlay(raises={("GET", "/tracks/alpha"): urllib.error.URLError("timed out")}),
+        ]:
+            with self.subTest(fake.replies or fake.raises):
+                code, out = self.run_main(fake=fake, env=env)
+                self.assertEqual(1, code)
+                self.assertIn("::error::Alpha promotion failed", out)
 
     def test_missing_or_broken_credentials_fail(self):
         with mock.patch.dict(os.environ, {}, clear=False):

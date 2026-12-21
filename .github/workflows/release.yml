@@ -431,9 +431,10 @@ jobs:
           mappingFile: build/play/mapping.txt
           whatsNewDirectory: build/play/whatsnew
 
-      # upload-google-play leaves the service account key in the workspace (serviceAccountJson.json):
-      # delete it first, even if the upload failed. Never upload the workspace as an artifact.
-      - name: Remove the key the upload left behind
+      # upload-google-play writes the service account key to the workspace (serviceAccountJson.json)
+      # and deletes it in its own cleanup; this is a defense in case the action was killed before that
+      # cleanup ran. It runs even if the upload failed. Never upload the workspace as an artifact.
+      - name: Make sure the upload's key file is gone
         if: always() && steps.secrets.outputs.ready == 'true'
         run: rm -f "$GITHUB_WORKSPACE/serviceAccountJson.json"
 

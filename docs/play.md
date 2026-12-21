@@ -24,7 +24,8 @@ Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`:
    - checks that the tag still points at the built commit;
    - uploads the AAB, the mapping file and the notes to the **internal** track with status
      `completed` and release name `X.Y.Z`;
-   - deletes the service account key the upload action leaves in the workspace;
+   - deletes the upload action's service account key file from the workspace, in case the action was
+     killed before its own cleanup;
    - puts that same release (same version code, no second upload) on **closed testing (Alpha)** with
      `scripts/play_promote.py`: one Play edit (insert, `tracks.update alpha`, commit) that makes it
      Alpha's only release, status `completed`, name `X.Y.Z`, the same notes. Whatever Alpha held is
@@ -60,9 +61,9 @@ that track.
 
 ### When the Alpha step fails
 
-Rerunning the step for a version Alpha already holds succeeds without changing anything, and it fails
-clearly, without changing anything, if Alpha holds a higher version code. If the internal upload
-succeeded but the Alpha step failed, rerunning the job fails at the upload (Play has taken that
+Running the script again for a version Alpha already holds succeeds without changing anything, and
+it fails clearly, without changing anything, if Alpha holds a higher version code. If the internal
+upload succeeded but the Alpha step failed, rerunning the job fails at the upload (Play has taken that
 version code), so promote it another way:
 
 ```bash
