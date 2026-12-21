@@ -588,7 +588,7 @@ fun HostEditScreen(
                         onValueChange = { herdrPath = it },
                         label = { Text("herdr executable") },
                         placeholder = { Text("~/.local/bin/herdr") },
-                        supportingText = { Text("Leave empty to search the usual install locations.") },
+                        supportingText = { Text("Only for herdr TUI. Leave empty to search the usual install locations.") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     )

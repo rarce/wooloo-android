@@ -143,7 +143,7 @@ class HostEditUxTest {
         compose.onNodeWithText("Advanced").performScrollTo().performClick()
         compose.onNodeWithText("herdr mode").performScrollTo().assertExists()
         compose.onNodeWithText("TUI: connects to the herdr app on the machine.").assertExists()
-        compose.onNodeWithText("Leave empty to search the usual install locations.").performScrollTo().assertExists()
+        compose.onNodeWithText("Only for herdr TUI. Leave empty to search the usual install locations.").performScrollTo().assertExists()
         assertEquals("herdr is never capitalized", 0, compose.onAllNodesWithText("Herdr", substring = true).fetchSemanticsNodes().size)
     }
 
