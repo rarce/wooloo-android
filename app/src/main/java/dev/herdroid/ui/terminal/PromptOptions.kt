@@ -9,7 +9,32 @@ import dev.herdroid.terminal.SpecialKey
  * is the state of a multi-select checkbox item ("[ ]", "[✔]"), and null for an ordinary item.
  */
 @Immutable
-data class PromptOption(val number: Int, val label: String, val focused: Boolean = false, val checked: Boolean? = null)
+data class PromptOption(val number: Int, val label: String, val focused: Boolean = false, val checked: Boolean? = null) {
+    /** Whether choosing it grants a standing permission ("Yes, and don't ask again"); see [isStandingGrant]. */
+    val grantsStanding: Boolean get() = isStandingGrant(label)
+}
+
+// "don't ask again", "don’t ask me again", "do not ask again", "never ask again".
+private val askAgain = Regex("""\b(?:don['’]?t|do not|never) ask(?: me)? again\b""", RegexOption.IGNORE_CASE)
+// "Always allow", "Allow always".
+private val alwaysAllow = Regex("""\b(?:always allow|allow always)\b""", RegexOption.IGNORE_CASE)
+// The whole label is "Always", "Yes, always" or "Always approve …": not "Always on top".
+private val alwaysAnswer = Regex("""^(?:yes[,.]?\s+(?:and\s+)?)?always(?:\s+(?:allow|approve)\b.*)?$""", RegexOption.IGNORE_CASE)
+// Claude Code's "Yes, allow all edits during this session".
+private val allowSession = Regex("""\ballow all\b.*\b(?:this|the) session\b""", RegexOption.IGNORE_CASE)
+
+/**
+ * Whether an answer labelled [label] grants a standing permission, so later requests go ahead
+ * without asking: "Yes, and don't ask again", "Always allow", "Yes, allow all edits during this
+ * session". Conservative: only those phrasings, never an answer starting with "No", and false when
+ * unsure, which keeps an answer's ordinary style.
+ */
+internal fun isStandingGrant(label: String): Boolean {
+    val text = label.trim()
+    if (text.isEmpty() || Regex("""^no\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)) return false
+    return askAgain.containsMatchIn(text) || alwaysAllow.containsMatchIn(text) ||
+        alwaysAnswer.matches(text) || allowSession.containsMatchIn(text)
+}
 
 /**
  * Claude Code's unnumbered "Next" or "Submit" row right under a multi-select question's checkboxes:
@@ -18,9 +43,17 @@ data class PromptOption(val number: Int, val label: String, val focused: Boolean
 @Immutable
 data class AdvanceRow(val label: String, val focused: Boolean = false)
 
-/** The active prompt: its numbered [options] and, for a multi-select question, its [advance] row. */
+/**
+ * The active prompt: its numbered [options] and, for a multi-select question, its [advance] row.
+ * [context] is what it asks, as drawn above its first item ("Bash command", the command indented
+ * under it, "Do you want to proceed?"), and empty when that couldn't be read.
+ */
 @Immutable
-data class PromptOptions(val options: List<PromptOption> = emptyList(), val advance: AdvanceRow? = null) {
+data class PromptOptions(
+    val options: List<PromptOption> = emptyList(),
+    val advance: AdvanceRow? = null,
+    val context: List<String> = emptyList(),
+) {
     /**
      * What activates [advance] from the current focus: Enter when it has the focus, otherwise the
      * arrows that move the focus onto it first (one step per item: checkbox items above it, items
@@ -78,6 +111,12 @@ private const val RULE_CHARS = "─━╌┄╭╮╰╯┌┐└┘"
 /** A focus marker and its space ("❯ "): how far it can push an item's number right. */
 private const val MARKER_WIDTH = 2
 
+/** The most rows between a prompt's first item and the rule or box edge above it, blank rows included. */
+private const val MAX_CONTEXT_ROWS = 10
+
+/** The most lines of [PromptOptions.context] kept: the first ones (what) and the last ones (the question). */
+private const val MAX_CONTEXT_LINES = 6
+
 /**
  * The options of the active numbered prompt in [rows] (top to bottom): the last run of consecutive
  * items with exactly one focus marker, ending near the bottom of the screen. Runs start at 1, except
@@ -112,6 +151,8 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     var last = PromptOptions()
     var lastRow = -1
     var lastIndent = 0
+    var lastStart = -1
+    var runStart = -1
     var run = ArrayList<PromptOption>()
     var runAdvance: AdvanceRow? = null
     // Whether only rows under the run's last item (indented deeper, not blank) have passed since it.
@@ -127,14 +168,16 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
         if (broken || run.size >= 2) {
             val focus = run.count { it.focused } + if (runAdvance?.focused == true) 1 else 0
             last = if (!broken && focus == 1) PromptOptions(run, runAdvance) else PromptOptions()
+            lastStart = runStart
             lastRow = runEnd
             lastIndent = runIndent
         }
         run = ArrayList()
         runAdvance = null
     }
-    fun start(option: PromptOption, indent: Int, fromTop: Boolean) {
+    fun start(option: PromptOption, row: Int, indent: Int, fromTop: Boolean) {
         run = arrayListOf(option)
+        runStart = row
         runAdvance = null
         runIndent = indent
         runFromTop = fromTop
@@ -178,10 +221,10 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
         val next = (run.lastOrNull()?.number ?: 0) + 1
         when {
             // The top line was a scrolled-off item's description: the prompt's items start here.
-            runFromTop && run.size == 1 && indent < runIndent - MARKER_WIDTH -> start(option, indent, fromTop = true)
+            runFromTop && run.size == 1 && indent < runIndent - MARKER_WIDTH -> start(option, row, indent, fromTop = true)
             // A checkbox under the advance row would put that row between items: not Claude's layout.
             option.number == next && run.isNotEmpty() -> { run.add(option); if (option.checked != null) runAdvance = null }
-            option.number == 1 || !seenItem -> { close(); start(option, indent, fromTop = !seenItem) }
+            option.number == 1 || !seenItem -> { close(); start(option, row, indent, fromTop = !seenItem) }
             else -> close(broken = true)
         }
         if (run.lastOrNull() === option) {
@@ -201,7 +244,29 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
         if (row in joined) return@count false
         line.isNotBlank() && line.length - line.trimStart().length <= lastIndent
     }
-    return if (below <= MAX_ROWS_BELOW_PROMPT) last else PromptOptions()
+    if (below > MAX_ROWS_BELOW_PROMPT) return PromptOptions()
+    return last.copy(context = promptContext(raw, lines, lastStart))
+}
+
+/**
+ * The text between the prompt's top edge (a rule or a box's top) and its first item at row [first]:
+ * what it asks. Empty without such an edge close above, as when the prompt scrolled off the top:
+ * nothing is guessed. Blank rows are left out and indentation is kept relative to the least
+ * indented line; a long one keeps its first and last lines.
+ */
+private fun promptContext(raw: List<String>, lines: List<String>, first: Int): List<String> {
+    if (first <= 0) return emptyList()
+    val top = (first - 1 downTo maxOf(0, first - MAX_CONTEXT_ROWS)).firstOrNull { row ->
+        val text = raw[row].trim()
+        text.isNotEmpty() && text.all { it in RULE_CHARS }
+    } ?: return emptyList()
+    val rows = (top + 1 until first).map { lines[it].trimEnd() }.filter { it.isNotEmpty() }
+    // Kept relative to the least indented line: a command indented under its tool stays indented.
+    val indent = rows.minOfOrNull { it.length - it.trimStart().length } ?: 0
+    val text = rows.map { it.drop(indent) }
+    if (text.size <= MAX_CONTEXT_LINES) return text
+    val head = MAX_CONTEXT_LINES / 2
+    return text.take(head) + text.takeLast(MAX_CONTEXT_LINES - head)
 }
 
 /**

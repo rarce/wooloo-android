@@ -26,10 +26,13 @@ class ComposerAnswersTest {
     @Test fun promptOptionsReplaceOneToThreeAndComeBeforeTheKeys() {
         val labels = agentQuickReplies(six.map { it.asQuickReply() }).map { it.label }
         assertEquals(
+            // y and n answer nothing in a numbered menu: left out.
             listOf("1 Postgres", "2 MySQL", "3 SQLite", "4 DuckDB", "5 Type something.", "6 Submit",
-                "⏎ Enter", "y", "n", "Esc", "⇧Tab", "Ctrl‑C"),
+                "⏎ Enter", "Esc", "⇧Tab", "Ctrl‑C"),
             labels,
         )
+        // Without a menu read from the screen, y and n stay.
+        assertEquals(listOf("1", "2", "3", "⏎ Enter", "y", "n", "Esc", "⇧Tab", "Ctrl‑C"), agentQuickReplies().map { it.label })
         assertEquals((1..6).map { "$it" }, six.map { it.asQuickReply().input })
         assertEquals(listOf("1", "2", "3"), agentQuickReplies().map { it.label }.filter { it.length == 1 && it[0].isDigit() })
     }

@@ -19,20 +19,20 @@ class PaneMetricsFunctionalTest {
         val states = mapOf(
             AgentProvider.CODEX to AgentQuotaMonitor.State(AgentQuota(listOf(QuotaWindow("codex", "5H", 0.3, null)), null, 1)),
             AgentProvider.CLAUDE to AgentQuotaMonitor.State(AgentQuota(listOf(QuotaWindow("claude", "5H", 0.8, null)), null, 1)))
-        // Stacked as in the pane header on narrow screens, where the metrics take the full width.
+        // One metrics line, as in the pane header: the agent's quota stays when space runs out.
         compose.setContent { WoolooMobileTheme { Column {
             PaneMetricsContent(HostStats(HostSample("host", memoryUsed = 50, memoryTotal = 100), 0.25),
                 paneQuotaText(provider.value, states[provider.value], true, true, 1))
             StatusPill(AgentStatus.WORKING, "working")
         } } }
-        compose.onNodeWithText("CPU 25% · RAM 50%").assertIsDisplayed()
         compose.onNodeWithText("working").assertIsDisplayed()
-        compose.onNodeWithText("Codex 5H 70% left").assertIsDisplayed()
+        compose.onNodeWithText("Codex 5H 70% left", substring = true).assertIsDisplayed()
         compose.onAllNodes(hasText("Claude", substring = true)).assertCountEquals(0)
         compose.runOnIdle { provider.value = AgentProvider.CLAUDE }
-        compose.onNodeWithText("Claude 5H 20% left").assertIsDisplayed()
+        compose.onNodeWithText("Claude 5H 20% left", substring = true).assertIsDisplayed()
         compose.onAllNodes(hasText("Codex", substring = true)).assertCountEquals(0)
         compose.runOnIdle { provider.value = null }
         compose.onAllNodes(hasText("left", substring = true)).assertCountEquals(0)
+        compose.onNodeWithText("CPU 25% · RAM 50%").assertIsDisplayed()
     }
 }

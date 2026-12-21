@@ -103,11 +103,17 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.AssistChipDefaults
+import dev.herdroid.ui.theme.Mono
 import androidx.compose.ui.unit.dp
 import dev.herdroid.herdr.AgentStatus
 
-/** A quick reply that is typed straight into the pane (raw terminal input). */
-data class QuickReply(val label: String, val input: String)
+/**
+ * A quick reply that is typed straight into the pane (raw terminal input). A [quiet] one, an answer
+ * granting a standing permission, is shown with less weight than the others.
+ */
+data class QuickReply(val label: String, val input: String, val quiet: Boolean = false)
 
 private val DefaultAnswers = listOf(QuickReply("1", "1"), QuickReply("2", "2"), QuickReply("3", "3"))
 
@@ -124,9 +130,16 @@ val AgentKeyReplies = listOf(
     QuickReply("Ctrl‑C", "\u0003"),
 )
 
+/**
+ * The keys offered to an agent: without y and n while the prompt is a numbered menu (its [answers]
+ * were read from the screen), where a letter answers nothing.
+ */
+fun agentKeyReplies(answers: List<QuickReply> = emptyList()): List<QuickReply> =
+    if (answers.isEmpty()) AgentKeyReplies else AgentKeyReplies.filter { it.input != "y" && it.input != "n" }
+
 /** Everything the composer offers an agent: its [answers] first, then the keys. */
 fun agentQuickReplies(answers: List<QuickReply> = emptyList()): List<QuickReply> =
-    agentAnswerReplies(answers) + AgentKeyReplies
+    agentAnswerReplies(answers) + agentKeyReplies(answers)
 
 // After [AgentKeyReplies]: top-level values initialize in order.
 val AgentQuickReplies = agentQuickReplies()
@@ -155,6 +168,8 @@ fun ComposerSheet(
     onQuickReply: (QuickReply) -> Unit,
     onSend: suspend (text: String, images: List<File>, uploads: AttachmentUploads) -> Result<Unit>,
     answers: List<QuickReply> = emptyList(),
+    // What the [answers] answer, as the prompt shows it above them; see [PromptQuestion].
+    question: List<String> = emptyList(),
     watchOnly: Boolean = false,
     canTakeControl: Boolean = true,
     onTakeControl: () -> Unit = {},
@@ -257,8 +272,13 @@ fun ComposerSheet(
                                 onClick = { onQuickReply(reply) },
                                 label = {
                                     Text(reply.label, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (reply.quiet) FontWeight.Normal else null,
                                         modifier = Modifier.padding(vertical = 4.dp))
                                 },
+                                // A standing grant reads as the lesser answer, as in the terminal's bar.
+                                colors = if (reply.quiet) AssistChipDefaults.assistChipColors(
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ) else AssistChipDefaults.assistChipColors(),
                             )
                         }
                     }
@@ -266,7 +286,11 @@ fun ComposerSheet(
                 if (isAgent) {
                     // The answers as their own group, in the terminal bar's order; the raw keys (y and n
                     // among them) after a label, so neither reads as part of the other.
-                    replies(agentAnswerReplies(answers), Modifier.semantics { isTraversalGroup = true })
+                    Column(Modifier.semantics { isTraversalGroup = true }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // The sheet covers the prompt: what it asks comes with its answers.
+                        if (answers.isNotEmpty() && question.isNotEmpty()) PromptQuestion(question)
+                        replies(agentAnswerReplies(answers))
+                    }
                     Column(Modifier.semantics { isTraversalGroup = true }) {
                         Text(
                             "Keys",
@@ -274,7 +298,7 @@ fun ComposerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.semantics { heading() },
                         )
-                        replies(AgentKeyReplies)
+                        replies(agentKeyReplies(answers))
                     }
                 } else {
                     replies(ShellQuickReplies)
@@ -480,5 +504,34 @@ private fun SheetSystemBarsFollowTheme() {
             isAppearanceLightNavigationBars = lightBars
         }
         onDispose {}
+    }
+}
+
+/**
+ * What a prompt asks, as read from the screen above its answers: the tool, the command indented
+ * under it (in the mono face, as code), and the question. Shown as drawn; never summarized.
+ */
+@Composable
+internal fun PromptQuestion(lines: List<String>, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        lines.forEach { line ->
+            val indented = line.startsWith(" ")
+            Text(
+                line.trim(),
+                style = if (indented) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                fontFamily = if (indented) Mono else null,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (indented) Modifier.padding(start = 8.dp) else Modifier,
+            )
+        }
     }
 }

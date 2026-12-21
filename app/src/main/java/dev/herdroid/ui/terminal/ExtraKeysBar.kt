@@ -23,6 +23,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -71,6 +77,10 @@ import kotlinx.coroutines.isActive
 /**
  * The keys a phone keyboard lacks. Ctrl/Alt/Shift are sticky (tap = next key, double-tap = lock),
  * arrows auto-repeat while held, and the composer button opens the prompt sheet.
+ *
+ * esc, tab, the four arrows and Enter are always in view without scrolling, beside the pinned
+ * keyboard and composer keys: on a screen narrower than nine 48 dp keys (432 dp) those nine share its
+ * width, down to 40 dp each (360 dp), still 48 dp tall. The rest scroll after Enter.
  */
 @Composable
 fun ExtraKeysBar(
@@ -106,24 +116,26 @@ fun ExtraKeysBar(
     val haptic = LocalHapticFeedback.current
     fun buzz() { if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
+    BoxWithConstraints(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
+    val key = guaranteedKeyWidth(constraints.maxWidth, LocalDensity.current)
     Row(
-        modifier
+        Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            // The last cap's own 2dp half-gap keeps it off the edge.
-            .padding(start = 2.dp),
+            // The last cap's own 2dp half-gap keeps it off the edge; no room for more when the keys share the width.
+            .padding(start = (maxWidth - key * GUARANTEED_KEYS).coerceIn(0.dp, 2.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val keys = rememberScrollState()
-        Row(Modifier.weight(1f).scrollFade(keys).horizontalScroll(keys)) {
-            KeyButton("esc", "Escape", onTap = { buzz(); onSpecial(SpecialKey.ESCAPE) })
-            KeyButton("tab", "Tab", onTap = { buzz(); onSpecial(SpecialKey.TAB) })
-            // Arrows and Enter come right after esc and tab: the arrows fit without scrolling on a phone.
-            KeyButton("←", "Left arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.LEFT) })
-            KeyButton("↓", "Down arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.DOWN) })
-            KeyButton("↑", "Up arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.UP) })
-            KeyButton("→", "Right arrow", repeat = true, onTap = { buzz(); onSpecial(SpecialKey.RIGHT) })
-            KeyButton("⏎", "Enter", onTap = { buzz(); onSpecial(SpecialKey.ENTER) })
+        val clear = with(LocalDensity.current) { (key * SCROLLING_GUARANTEED_KEYS).toPx() }
+        Row(Modifier.weight(1f).scrollFade(keys, clear).horizontalScroll(keys)) {
+            KeyButton("esc", "Escape", width = key, onTap = { buzz(); onSpecial(SpecialKey.ESCAPE) })
+            KeyButton("tab", "Tab", width = key, onTap = { buzz(); onSpecial(SpecialKey.TAB) })
+            // Arrows and Enter come right after esc and tab, all in view without scrolling.
+            KeyButton("←", "Left arrow", width = key, repeat = true, onTap = { buzz(); onSpecial(SpecialKey.LEFT) })
+            KeyButton("↓", "Down arrow", width = key, repeat = true, onTap = { buzz(); onSpecial(SpecialKey.DOWN) })
+            KeyButton("↑", "Up arrow", width = key, repeat = true, onTap = { buzz(); onSpecial(SpecialKey.UP) })
+            KeyButton("→", "Right arrow", width = key, repeat = true, onTap = { buzz(); onSpecial(SpecialKey.RIGHT) })
+            KeyButton("⏎", "Enter", width = key, onTap = { buzz(); onSpecial(SpecialKey.ENTER) })
             ModifierKey("ctrl", "Control", ctrl, ctrlLocked,
                 onTap = {
                     buzz(); onModifier()
@@ -183,13 +195,54 @@ fun ExtraKeysBar(
                 onInputModeChange(next)
             } }
         }
-        IconKey(Icons.Outlined.Keyboard, "Toggle keyboard", onTap = onToggleKeyboard)
+        IconKey(Icons.Outlined.Keyboard, "Toggle keyboard", width = key, onTap = onToggleKeyboard)
         IconKey(
             Icons.AutoMirrored.Outlined.Chat,
             "Compose prompt",
+            width = key,
             highlighted = composerHighlighted,
             onTap = { buzz(); onComposer() },
         )
+    }
+    }
+}
+
+/** esc, tab, four arrows and Enter: the keys in view without scrolling. */
+private const val SCROLLING_GUARANTEED_KEYS = 7
+
+/** Those and the pinned keyboard and composer keys. */
+internal const val GUARANTEED_KEYS = SCROLLING_GUARANTEED_KEYS + 2
+
+/**
+ * How wide each always-visible key's touch box is on a bar [widthPx] wide: 48 dp, or a ninth of the
+ * width when that is less (in whole pixels, so nine never overflow it), down to 40 dp. Deliberately
+ * below the 48 dp guideline in width only, and only under 432 dp, so Enter and the arrows need no
+ * scroll; the height stays 48 dp.
+ */
+internal fun guaranteedKeyWidth(widthPx: Int, density: Density): Dp =
+    with(density) { (widthPx / GUARANTEED_KEYS).toDp() }.coerceIn(MinGuaranteedKeyWidth, 48.dp)
+
+internal val MinGuaranteedKeyWidth = 40.dp
+
+/**
+ * labelLarge in the mono face, sized for a glyph key [room] wide: it follows the font scale while the
+ * label fits, otherwise stays at its own unscaled size (smaller still only if even that wouldn't fit).
+ * These are glyphs, never ellipsized or clipped.
+ */
+@Composable
+private fun glyphStyle(label: String, room: Dp): TextStyle {
+    val base = MaterialTheme.typography.labelLarge.copy(fontFamily = Mono)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(label, room, base, density) {
+        val roomPx = with(density) { room.toPx() }
+        fun width(style: TextStyle) = measurer.measure(label, style, maxLines = 1, softWrap = false).size.width
+        if (width(base) <= roomPx) return@remember base
+        val scale = density.fontScale.coerceAtLeast(1f)
+        val own = base.copy(fontSize = base.fontSize / scale, lineHeight = base.lineHeight / scale)
+        val ownWidth = width(own)
+        if (ownWidth <= roomPx) own
+        else own.copy(fontSize = own.fontSize * (roomPx / ownWidth), lineHeight = own.lineHeight * (roomPx / ownWidth))
     }
 }
 
@@ -228,7 +281,14 @@ private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) 
 }
 
 @Composable
-private fun KeyButton(label: String, description: String = label, repeat: Boolean = false, onTap: () -> Unit) {
+private fun KeyButton(
+    label: String,
+    description: String = label,
+    // A fixed touch box width (always-visible keys), or null for at least 48 dp.
+    width: Dp? = null,
+    repeat: Boolean = false,
+    onTap: () -> Unit,
+) {
     val currentOnTap by rememberUpdatedState(onTap)
     var pressed by remember { mutableStateOf(false) }
     if (repeat && pressed) {
@@ -242,7 +302,7 @@ private fun KeyButton(label: String, description: String = label, repeat: Boolea
     }
     Box(
         Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .keySize(width)
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = description
@@ -261,8 +321,13 @@ private fun KeyButton(label: String, description: String = label, repeat: Boolea
         contentAlignment = Alignment.Center,
     ) {
         val colors = MaterialTheme.colorScheme
-        KeyCap(if (pressed) colors.primaryContainer else colors.surfaceContainerHighest, minWidth = 44.dp) {
+        val background = if (pressed) colors.primaryContainer else colors.surfaceContainerHighest
+        if (width == null) KeyCap(background, minWidth = 44.dp) {
             Text(label, Modifier.padding(horizontal = 7.dp), fontFamily = Mono, style = MaterialTheme.typography.labelLarge)
+        } else KeyCap(background, minWidth = width - KeyCapInset * 2) {
+            val padding = 2.dp
+            Text(label, Modifier.padding(horizontal = padding), maxLines = 1, softWrap = false,
+                style = glyphStyle(label, width - KeyCapInset * 2 - padding * 2))
         }
     }
 }
@@ -324,11 +389,11 @@ private fun ModifierKey(
 }
 
 @Composable
-private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean = false, onTap: () -> Unit) {
+private fun IconKey(icon: ImageVector, description: String, width: Dp? = null, highlighted: Boolean = false, onTap: () -> Unit) {
     val currentOnTap by rememberUpdatedState(onTap)
     Box(
         Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .keySize(width)
             .semantics {
                 role = Role.Button
                 contentDescription = description
@@ -338,17 +403,25 @@ private fun IconKey(icon: ImageVector, description: String, highlighted: Boolean
         contentAlignment = Alignment.Center,
     ) {
         val colors = MaterialTheme.colorScheme
-        KeyCap(if (highlighted) colors.tertiaryContainer else colors.surfaceContainerHighest, minWidth = 44.dp) {
+        KeyCap(if (highlighted) colors.tertiaryContainer else colors.surfaceContainerHighest,
+            minWidth = width?.let { it - KeyCapInset * 2 } ?: 44.dp) {
             Icon(icon, null, tint = if (highlighted) colors.onTertiaryContainer else colors.onSurface)
         }
     }
 }
 
+/** A key's whole touch box: [width] exactly, or at least 48 dp, and at least 48 dp tall. */
+private fun Modifier.keySize(width: Dp?): Modifier =
+    if (width == null) sizeIn(minWidth = 48.dp, minHeight = 48.dp) else width(width).heightIn(min = 48.dp)
+
+/** Each adjacent touch box owns half the visible gap between caps. */
+private val KeyCapInset = 2.dp
+
 @Composable
 private fun KeyCap(background: Color, minWidth: Dp, content: @Composable () -> Unit) {
     Box(
-        // Each adjacent touch box owns half the visible gap.
-        Modifier.padding(horizontal = 2.dp)
+        // Inset inside the touch box, which stays whole.
+        Modifier.padding(horizontal = KeyCapInset)
             .sizeIn(minWidth = minWidth, minHeight = 38.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(background),
@@ -358,16 +431,18 @@ private fun KeyCap(background: Color, minWidth: Dp, content: @Composable () -> U
 
 /**
  * Fades the row's ends where more keys are scrolled out of view, so a row cut at a key's edge
- * reads as one that scrolls.
+ * reads as one that scrolls. The end fade never covers the first [clear] px of the row (the
+ * always-visible keys, Enter last) while they are in view: it only fades what follows them.
  */
-private fun Modifier.scrollFade(state: ScrollState): Modifier =
+private fun Modifier.scrollFade(state: ScrollState, clear: Float = 0f): Modifier =
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
         val edge = ScrollFadeWidth.toPx()
-        if (state.canScrollForward) {
+        val from = maxOf(size.width - edge, clear - state.value)
+        if (state.canScrollForward && from < size.width) {
             drawRect(
-                Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - edge, endX = size.width),
-                topLeft = Offset(size.width - edge, 0f), size = Size(edge, size.height), blendMode = BlendMode.DstIn,
+                Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = from, endX = size.width),
+                topLeft = Offset(from, 0f), size = Size(size.width - from, size.height), blendMode = BlendMode.DstIn,
             )
         }
         if (state.canScrollBackward) {
