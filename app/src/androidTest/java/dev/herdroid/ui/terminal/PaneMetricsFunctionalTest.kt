@@ -33,6 +33,7 @@ class PaneMetricsFunctionalTest {
         compose.onAllNodes(hasText("Codex", substring = true)).assertCountEquals(0)
         compose.runOnIdle { provider.value = null }
         compose.onAllNodes(hasText("left", substring = true)).assertCountEquals(0)
-        compose.onNodeWithText("CPU 25% · RAM 50%").assertIsDisplayed()
+        // CPU stays first; RAM joins it only where the line has room (not on a 320 dp screen).
+        compose.onNodeWithText("CPU 25%", substring = true).assertIsDisplayed()
     }
 }
