@@ -175,6 +175,8 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
                         }
                     },
                     onImportKey = { nav.navigate(Routes.keys(import = true)) },
+                    // Scanning replaces this editor: a scanned link opens its own, prefilled.
+                    onScanQr = { nav.navigate(Routes.SCAN) { popUpTo(Routes.HOSTS) } },
                 )
             }
             composable(

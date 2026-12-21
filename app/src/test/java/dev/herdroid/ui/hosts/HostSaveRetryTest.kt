@@ -33,7 +33,8 @@ class HostSaveRetryTest {
         compose.onNodeWithText("Password", substring = false).performScrollTo().performClick()
         compose.onNode(hasSetTextAction() and hasText("Password", substring = false)).performTextInput("retained secret")
         val failure = "Could not save this machine. Your changes are still here."
-        compose.onNodeWithText("Save", substring = false).performClick()
+        // A new machine saves without connecting from the button under "Save & connect".
+        compose.onNodeWithText("Save without connecting").performScrollTo().performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithText(failure).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(app.hosts.hosts.value.isEmpty())
         compose.onNodeWithText("dev.example.test").assertExists()
@@ -41,7 +42,9 @@ class HostSaveRetryTest {
         compose.runOnIdle { assertEquals(0, navigations) }
         // Choose to be prompted at connect time instead of saving a password, then retry.
         compose.onNode(hasSetTextAction() and hasText("Password", substring = false)).performTextClearance()
-        compose.onNodeWithText("Save", substring = false).performClick()
+        // The failure's short snackbar still covers the bottom of the form; it times out by itself.
+        compose.onNodeWithText("Save without connecting").performScrollTo()
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         compose.waitUntil(5000) { navigations == 1 }
         compose.runOnIdle {
             assertEquals("dev.example.test", app.hosts.hosts.value.single().hostname)

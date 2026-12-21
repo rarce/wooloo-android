@@ -22,6 +22,8 @@ class AppNavigationTest {
         compose.onNodeWithText("Host").performTextInput("example.invalid")
         compose.onNodeWithText("User").performTextInput("alice")
         compose.onNodeWithContentDescription("Back").performClick()
+        // A filled draft asks before it is dropped.
+        compose.onNodeWithText("Discard", substring = false).performClick()
         compose.onNodeWithText("Add your first machine").assertIsDisplayed()
         compose.onNodeWithText("Add a machine", substring = true).performClick()
         compose.onNodeWithText("example.invalid").assertDoesNotExist()

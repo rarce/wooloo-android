@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
@@ -159,7 +160,8 @@ fun HostsScreen(
                 )
             }
         } else {
-            var expanded by rememberSaveable { mutableStateOf(false) }
+            // Agents waiting on the user are the reason to open the app: show them, and remember a collapse.
+            var expanded by rememberSaveable { mutableStateOf(true) }
             val waiting = hosts.flatMap { host ->
                 key(host.id) {
                     val connection = connections[host.id]
@@ -172,6 +174,8 @@ fun HostsScreen(
                     }
                 }
             }
+            // Once nobody waits, the next agent that does is shown again.
+            LaunchedEffect(waiting.isEmpty()) { if (waiting.isEmpty()) expanded = true }
             ReadableWidth { gutter ->
                 LazyColumn(
                     contentPadding = PaddingValues(
@@ -182,22 +186,7 @@ fun HostsScreen(
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(hosts, key = { _, host -> host.id }) { index, host ->
-                        HostCard(
-                            host = host,
-                            position = ListRowPosition.at(index, hosts.size),
-                            connection = connections[host.id],
-                            onOpen = { onOpenHost(host.id) },
-                            onEdit = { onEditHost(host.id) },
-                            onDisconnect = {
-                                edits.submit(scope, "Could not disconnect this machine. Try again.",
-                                    work = { app.connections.disconnect(host.id) })
-                            },
-                            onDelete = { if (!edits.busy) pendingDelete = host },
-                        )
-                    }
                     if (waiting.isNotEmpty()) {
-                        item { Spacer(Modifier.height(12.dp)) }
                         item {
                             Row(
                                 Modifier.fillMaxWidth()
@@ -228,7 +217,7 @@ fun HostsScreen(
                                             verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                             Text(row.agent.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(row.agent.subtitle.orEmpty(), style = MaterialTheme.typography.bodyMedium,
-                                                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                minLines = 1, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                             Text(listOfNotNull(row.host.displayName, row.space, "Cached".takeUnless { row.live })
                                                 .joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -238,6 +227,21 @@ fun HostsScreen(
                                 }
                             }
                         }
+                        item { Spacer(Modifier.height(12.dp)) }
+                    }
+                    itemsIndexed(hosts, key = { _, host -> host.id }) { index, host ->
+                        HostCard(
+                            host = host,
+                            position = ListRowPosition.at(index, hosts.size),
+                            connection = connections[host.id],
+                            onOpen = { onOpenHost(host.id) },
+                            onEdit = { onEditHost(host.id) },
+                            onDisconnect = {
+                                edits.submit(scope, "Could not disconnect this machine. Try again.",
+                                    work = { app.connections.disconnect(host.id) })
+                            },
+                            onDelete = { if (!edits.busy) pendingDelete = host },
+                        )
                     }
                 }
             }

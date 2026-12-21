@@ -4,9 +4,13 @@ import android.os.Build
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,6 +49,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -104,6 +110,7 @@ fun HostEditScreen(
     onDone: (savedId: String?, connect: Boolean) -> Unit,
     onImportKey: () -> Unit,
     link: String? = null,
+    onScanQr: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val app = context.app
@@ -131,15 +138,19 @@ fun HostEditScreen(
     // Joined with newlines: a plain String is always saveable.
     var pinnedKeys by rememberSaveable { mutableStateOf(initial.hostKeyFingerprints.joinToString("\n")) }
     var auth by rememberSaveable { mutableStateOf(initial.auth) }
-    var keyId by rememberSaveable { mutableStateOf(existing?.keyId ?: keys.lastOrNull()?.id) }
+    val initialKeyId by rememberSaveable(hostId, link) { mutableStateOf(existing?.keyId ?: keys.lastOrNull()?.id) }
+    var keyId by rememberSaveable { mutableStateOf(initialKeyId) }
     var password by remember(hostId, link) { mutableStateOf("") }
     var session by rememberSaveable { mutableStateOf(initial.session) }
     var sessionModeName by rememberSaveable { mutableStateOf(initial.sessionMode?.name.orEmpty()) }
     var herdrPath by rememberSaveable { mutableStateOf(initial.herdrPath.orEmpty()) }
     var notifyBlocked by rememberSaveable { mutableStateOf(initial.notifyWhenBlocked) }
     var notifyDone by rememberSaveable { mutableStateOf(initial.notifyWhenDone) }
-    // A link that sets the herdr executable shows it up front: it runs on every connection.
-    var advanced by rememberSaveable { mutableStateOf(imported?.herdrPath != null && imported.herdrPath != existing?.herdrPath) }
+    // A link that sets the herdr executable shows it up front: it runs on every connection. So does a
+    // mode other than Auto, whether saved or imported, which now lives under Advanced.
+    var advanced by rememberSaveable {
+        mutableStateOf((imported?.herdrPath != null && imported.herdrPath != existing?.herdrPath) || initial.sessionMode != null)
+    }
     var showErrors by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val hostFocus = remember { FocusRequester() }
@@ -197,6 +208,23 @@ fun HostEditScreen(
     val keyError = auth == AuthMethod.KEY && keys.none { it.id == keyId }
 
     var pendingTrust by remember(hostId, link) { mutableStateOf<HostSaveReview?>(null) }
+
+    // Anything that saving would keep, credential drafts included (they still never enter saved state).
+    val dirty = label != initial.label || transport != initial.transport || hostname != initial.hostname ||
+        port != initial.port.toString() || username != initial.username ||
+        accessClientId != initial.accessClientId.orEmpty() ||
+        pinnedKeys != initial.hostKeyFingerprints.joinToString("\n") || auth != initial.auth ||
+        keyId != initialKeyId || session != initial.session ||
+        sessionModeName != initial.sessionMode?.name.orEmpty() || herdrPath != initial.herdrPath.orEmpty() ||
+        notifyBlocked != initial.notifyWhenBlocked || notifyDone != initial.notifyWhenDone ||
+        password.isNotEmpty() || accessSecret.isNotEmpty()
+    // Where to go once the user agrees to drop their changes; null while no discard is pending.
+    var pendingLeave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun leave(action: () -> Unit) {
+        if (edits.busy) return
+        if (dirty) pendingLeave = action else action()
+    }
+    BackHandler(enabled = dirty && !edits.busy) { leave { onDone(null, false) } }
 
     fun save(connect: Boolean, approved: HostSaveReview? = null) {
         if (edits.busy) return
@@ -294,20 +322,36 @@ fun HostEditScreen(
         )
     }
 
+    pendingLeave?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pendingLeave = null },
+            title = { Text("Discard changes?") },
+            text = { Text(if (existing == null) "This machine hasn't been saved yet." else "Your changes to this machine haven't been saved.") },
+            confirmButton = { TextButton(onClick = { pendingLeave = null; action() }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { pendingLeave = null }) { Text("Keep editing") } },
+        )
+    }
+
     val snackbar = remember { SnackbarHostState() }
+    // At large text a wrapped segment label leaves its check mark stranded: the fill shows the choice.
+    val largeText = LocalDensity.current.fontScale >= 1.3f
     Scaffold(
         snackbarHost = { EditSnackbarHost(edits, snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(if (existing == null) "Add machine" else "Edit machine") },
                 navigationIcon = {
-                    IconButton(enabled = !edits.busy, onClick = { if (!edits.busy) onDone(null, false) }) {
+                    IconButton(enabled = !edits.busy, onClick = { leave { onDone(null, false) } }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                     }
                 },
                 actions = {
-                    TextButton(enabled = !edits.busy, onClick = { save(connect = imported != null) }) {
-                        Text(if (imported != null) "Connect" else "Save")
+                    // A new machine has one primary action at the bottom; its "Save without connecting"
+                    // sits right under it rather than competing up here.
+                    if (existing != null) {
+                        TextButton(enabled = !edits.busy, onClick = { save(connect = imported != null) }) {
+                            Text(if (imported != null) "Connect" else "Save")
+                        }
                     }
                 },
             )
@@ -324,6 +368,17 @@ fun HostEditScreen(
             if (secretReadError) Text("Saved credentials could not be read. Enter them again to replace them.",
                 color = MaterialTheme.colorScheme.error)
             imported?.let { ImportNotice(updating = existing?.displayName) }
+            if (existing == null && imported == null && onScanQr != null) {
+                FilledTonalButton(
+                    enabled = !edits.busy,
+                    onClick = { leave(onScanQr) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Outlined.QrCodeScanner, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Scan wooloo QR")
+                }
+            }
 
             SectionTitle("Machine")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
@@ -331,9 +386,14 @@ fun HostEditScreen(
                     SegmentedButton(
                         enabled = !edits.busy,
                         selected = transport == option,
-                        onClick = { transport = option },
+                        onClick = {
+                            // The other transport's fields start clean: no errors for fields it doesn't have.
+                            if (transport != option) showErrors = false
+                            transport = option
+                        },
                         shape = SegmentedButtonDefaults.itemShape(index, Transport.entries.size),
                         modifier = Modifier.fillMaxHeight(),
+                        icon = { if (!largeText) SegmentedButtonDefaults.Icon(transport == option) },
                     ) { Text(if (option == Transport.SSH) "SSH" else "Cloudflare Tunnel", textAlign = TextAlign.Center) }
                 }
             }
@@ -432,6 +492,7 @@ fun HostEditScreen(
                         onClick = { auth = method },
                         shape = SegmentedButtonDefaults.itemShape(index, AuthMethod.entries.size),
                         modifier = Modifier.fillMaxHeight(),
+                        icon = { if (!largeText) SegmentedButtonDefaults.Icon(auth == method) },
                     ) { Text(if (method == AuthMethod.KEY) "SSH key" else "Password", textAlign = TextAlign.Center) }
                 }
             }
@@ -474,45 +535,62 @@ fun HostEditScreen(
                 onValueChange = { session = it.trim() },
                 label = { Text("Session") },
                 singleLine = true,
-                supportingText = { Text("Use the session name from your machine. Usually \"default\".") },
+                supportingText = { Text("The session name herdr was started with (--session). Leave \"default\" if you never set one.") },
                 modifier = Modifier.fillMaxWidth(),
             )
-            val modeChoices = listOf(
-                "" to "Auto",
-                SessionMode.TUI.name to "TUI",
-                SessionMode.CORE.name to "Core",
-            )
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                modeChoices.forEachIndexed { index, (value, title) ->
-                    SegmentedButton(
-                        enabled = !edits.busy,
-                        selected = sessionModeName == value,
-                        onClick = { sessionModeName = value },
-                        shape = SegmentedButtonDefaults.itemShape(index, modeChoices.size),
-                        modifier = Modifier.fillMaxHeight(),
-                    ) { Text(title, textAlign = TextAlign.Center) }
-                }
-            }
-            Text(
-                "Auto detects Herdr TUI or herdr-core on the host.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
 
-            TextButton(enabled = !edits.busy, onClick = { advanced = !advanced }) {
+            SectionTitle("Notifications")
+            ToggleRow("Notify when an agent needs input", notifyBlocked, enabled = !edits.busy) { notifyBlocked = it }
+            ToggleRow("Notify when an agent finishes", notifyDone, enabled = !edits.busy) { notifyDone = it }
+
+            TextButton(
+                enabled = !edits.busy,
+                onClick = { advanced = !advanced },
+                // Flush with the section titles above.
+                contentPadding = PaddingValues(start = 0.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                modifier = Modifier.semantics { stateDescription = if (advanced) "Expanded" else "Collapsed" },
+            ) {
                 Icon(if (advanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
-                Text(" Advanced")
+                Spacer(Modifier.width(8.dp))
+                Text("Advanced")
             }
             AnimatedVisibility(advanced) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("herdr mode", style = MaterialTheme.typography.bodyMedium)
+                    val modeChoices = listOf(
+                        "" to "Auto",
+                        SessionMode.TUI.name to "TUI",
+                        SessionMode.CORE.name to "Core",
+                    )
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                        modeChoices.forEachIndexed { index, (value, title) ->
+                            SegmentedButton(
+                                enabled = !edits.busy,
+                                selected = sessionModeName == value,
+                                onClick = { sessionModeName = value },
+                                shape = SegmentedButtonDefaults.itemShape(index, modeChoices.size),
+                                modifier = Modifier.fillMaxHeight(),
+                            ) { Text(title, textAlign = TextAlign.Center) }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf(
+                            "Auto: uses whichever the machine runs, and asks if it runs both.",
+                            "TUI: connects to the herdr app on the machine.",
+                            "Core: connects to herdr-core (hc) on the machine.",
+                        ).forEach {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     OutlinedTextField(
                         enabled = !edits.busy,
                         value = herdrPath,
                         onValueChange = { herdrPath = it },
                         label = { Text("herdr executable") },
-                        placeholder = { Text("auto-detect (~/.local/bin/herdr, PATH, …)") },
+                        placeholder = { Text("~/.local/bin/herdr") },
+                        supportingText = { Text("Leave empty to search the usual install locations.") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     )
                     if (pinnedKeys.isNotBlank()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -525,8 +603,6 @@ fun HostEditScreen(
                             TextButton(enabled = !edits.busy, onClick = { pinnedKeys = "" }) { Text("Forget") }
                         }
                     }
-                    ToggleRow("Notify when an agent needs input", notifyBlocked, enabled = !edits.busy) { notifyBlocked = it }
-                    ToggleRow("Notify when an agent finishes", notifyDone, enabled = !edits.busy) { notifyDone = it }
                 }
             }
 
@@ -537,6 +613,13 @@ fun HostEditScreen(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 shape = RoundedCornerShape(16.dp),
             ) { Text(if (imported != null) "Connect" else "Save & connect") }
+            if (existing == null) {
+                TextButton(
+                    enabled = !edits.busy,
+                    onClick = { save(connect = false) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Save without connecting") }
+            }
             Spacer(Modifier.navigationBarsPadding().height(24.dp))
         }
     }
@@ -644,15 +727,20 @@ private fun KeyPicker(
                 Text("Import", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (isError && keys.isEmpty()) {
+        // Said before any submit, so nobody fills the form only to learn a key is needed; a failed
+        // submit turns the same words into the error.
+        if (keys.isEmpty()) {
             Text(
-                "Generate a key here, then paste its public key into wooloo Remote Access for the selected machine.",
-                color = MaterialTheme.colorScheme.error,
+                NO_KEY_HELP,
+                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
     }
 }
+
+internal const val NO_KEY_HELP = "This machine must accept a key from this phone. Tap New key, then add its public key " +
+    "in wooloo Remote Access or to ~/.ssh/authorized_keys on the machine. Or import a key it already accepts."
 
 /** Shares only the public key so wooloo can authorize it on the reviewed SSH destination. */
 @Composable
@@ -666,7 +754,7 @@ fun PublicKeyCard(key: SshKeyInfo, onCopied: () -> Unit = {}) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Authorize this key on the machine", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Copy this public key into wooloo Remote Access. Review the destination account, public key fingerprint and authorized_keys path before authorizing it.",
+                "Copy this public key into wooloo Remote Access, or add it to ~/.ssh/authorized_keys on the machine. In wooloo, review the destination account, public key fingerprint and authorized_keys path before authorizing it.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
