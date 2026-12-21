@@ -22,7 +22,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.herdroid.herdr.AgentStatus
@@ -32,6 +36,21 @@ import dev.herdroid.ui.theme.Mono
 
 /** One pane's place in a miniature, as fractions of the tab's area. */
 private data class Tile(val paneId: String, val x: Float, val y: Float, val w: Float, val h: Float)
+
+/**
+ * Each pane's number in its tab: its 1-based place in the tab's pane order, the order the space
+ * screen lists them in (herdr's layout, top to bottom then left to right; herdr's own order without a
+ * layout). The map, the rows and the terminal's switcher all show it, so a tile, a row and a chip can
+ * be matched, and identical shells told apart. A tab with one pane has no numbers.
+ */
+fun SessionSnapshot.paneNumbers(tabId: String): Map<String, Int> {
+    val panes = panesOf(tabId)
+    if (panes.size < 2) return emptyMap()
+    return panes.mapIndexed { index, pane -> pane.paneId to index + 1 }.toMap()
+}
+
+/** How a pane's number is announced, before its name. */
+internal fun paneNumberDescription(number: Int) = "Pane $number"
 
 /** Pane geometry from herdr's layout; without one, the tab's panes side by side. */
 private fun tiles(snapshot: SessionSnapshot, tabId: String): List<Tile> {
@@ -71,6 +90,10 @@ fun TabMiniature(
     val status = LocalStatusColors.current
     val scheme = MaterialTheme.colorScheme
     val tiles = tiles(snapshot, tabId)
+    val numbers = if (labels) snapshot.paneNumbers(tabId) else emptyMap()
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     BoxWithConstraints(modifier) {
         val shape = RoundedCornerShape(corner)
         val fullWidth = maxWidth
@@ -85,6 +108,13 @@ fun TabMiniature(
                 val state = agent?.agentStatus ?: pane?.agentStatus
                 val solid = state != null && status.isSolid(state)
                 val name = agent?.displayName ?: pane?.displayTitle ?: tile.paneId
+                val number = numbers[tile.paneId]
+                // One line, in a tile at least that tall: top-left with room to spare, else centred.
+                val tileHeight = fullHeight * tile.h - gap
+                val tileWidth = fullWidth * tile.w - gap
+                val line = with(density) { labelStyle.lineHeight.toDp() }
+                val roomy = tileHeight >= line + 12.dp
+                val padH = if (roomy) 8.dp else 6.dp
                 Box(
                     Modifier
                         .offset(maxWidth * tile.x, maxHeight * tile.y)
@@ -109,34 +139,56 @@ fun TabMiniature(
                             if (onPaneClick != null) {
                                 Modifier
                                     .clickable { onPaneClick(tile.paneId) }
-                                    .semantics { contentDescription = name + (state?.let { ", ${it.name.lowercase()}" } ?: "") }
+                                    .semantics {
+                                        contentDescription = listOfNotNull(number?.let(::paneNumberDescription), name).joinToString(", ") +
+                                            (state?.let { ", ${it.name.lowercase()}" } ?: "")
+                                    }
                             } else Modifier
                         )
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = padH, vertical = if (roomy) 6.dp else 0.dp),
+                    contentAlignment = if (roomy) Alignment.TopStart else Alignment.CenterStart,
                 ) {
-                    // As many whole lines as the tile has room for, at most two; none in a tile too small
-                    // to hold one, rather than a label cut through its glyphs.
-                    val labelStyle = MaterialTheme.typography.labelMedium
-                    val height = fullHeight * tile.h - gap - 12.dp
-                    val width = fullWidth * tile.w - gap - 16.dp
-                    val roomLines = with(LocalDensity.current) {
-                        if (width < labelStyle.fontSize.toDp() * 2) 0
-                        else (height / labelStyle.lineHeight.toDp()).toInt().coerceIn(0, 2)
-                    }
-                    if (labels && roomLines > 0) {
-                        Text(
-                            name,
-                            style = labelStyle,
-                            fontWeight = if (solid) FontWeight.Bold else FontWeight.Medium,
-                            fontFamily = if (agent == null) Mono else null,
-                            color = when {
-                                solid -> status.onSolid
-                                agent != null -> scheme.onSurface
-                                else -> scheme.onSurfaceVariant
-                            },
-                            maxLines = roomLines,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (labels) {
+                        val color = when {
+                            solid -> status.onSolid
+                            agent != null -> scheme.onSurface
+                            else -> scheme.onSurfaceVariant
+                        }
+                        val width = tileWidth - padH * 2
+                        val numberText = number?.toString()
+                        val numberWidth = numberText?.let { with(density) { measurer.measure(it, labelStyle.copy(fontFamily = Mono, fontWeight = FontWeight.Bold)).size.width.toDp() } } ?: 0.dp
+                        val spacing = if (numberText != null) 5.dp else 0.dp
+                        // A name shows only if a few of its letters fit beside the number; cut in the
+                        // middle of a word it would read as another name. Otherwise the number alone.
+                        val shortName = if (name.length > 4) name.take(3) + "…" else name
+                        val shortWidth = with(density) { measurer.measure(shortName, labelStyle).size.width.toDp() }
+                        val showName = tileHeight >= line && width - numberWidth - spacing >= shortWidth
+                        Row(horizontalArrangement = Arrangement.spacedBy(spacing), verticalAlignment = Alignment.CenterVertically) {
+                            if (numberText != null) {
+                                Text(
+                                    numberText,
+                                    style = labelStyle,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = Mono,
+                                    color = color,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                )
+                            }
+                            if (showName) {
+                                Text(
+                                    name,
+                                    style = labelStyle,
+                                    fontWeight = if (solid) FontWeight.Bold else FontWeight.Medium,
+                                    fontFamily = if (agent == null) Mono else null,
+                                    color = color,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -155,27 +207,43 @@ fun LayoutPreview(
     val area = snapshot.layout(tabId)?.area
     // Terminal cells are ~2x taller than wide; keep the preview's aspect honest but bounded.
     val aspect = area?.takeIf { it.height > 0 }?.let { it.width.toFloat() / (it.height * 2f) }?.coerceIn(1.6f, 3.2f) ?: 2.4f
-    // At most [MaxPreviewHeight] tall: a phone-wide map would take a quarter of the screen to repeat
-    // the list below. Capped, it is scaled down whole (narrower, centred), never stretched.
+    val tiles = tiles(snapshot, tabId)
+    val line = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-    // Sized here, not by aspectRatio: under a height cap with the full width forced, that leaves
-    // the tiles laid out for the uncapped height, spilling over what follows.
-    val width = minOf(maxWidth, MaxPreviewHeight * aspect)
-    TabMiniature(
-        snapshot = snapshot,
-        tabId = tabId,
-        modifier = Modifier.size(width, width / aspect),
-        highlightPaneId = snapshot.layout(tabId)?.focusedPaneId,
-        gap = 4.dp,
-        corner = 10.dp,
-        labels = true,
-        onPaneClick = onOpenPane,
-    )
+        // Sized here, not by aspectRatio: under a height cap with the full width forced, that leaves
+        // the tiles laid out for the uncapped height, spilling over what follows.
+        val honest = minOf(maxWidth / aspect, MaxPreviewHeight)
+        val (width, height) = if (tiles.size <= 3) {
+            // Two or three panes: at most [MaxPreviewHeight] tall, scaled down whole, never stretched.
+            honest * aspect to honest
+        } else {
+            // More: the readable width, and tall enough for the thinnest tile to hold its number,
+            // up to [MaxGrownPreviewHeight]. Proportions bend, the arrangement stays herdr's.
+            val thinnest = tiles.minOf { it.h }.coerceAtLeast(0.01f)
+            val minTile = maxOf(MinTileHeight, line + 4.dp)
+            maxWidth to ((minTile + 4.dp) / thinnest).coerceIn(honest, MaxGrownPreviewHeight).coerceAtLeast(honest)
+        }
+        TabMiniature(
+            snapshot = snapshot,
+            tabId = tabId,
+            modifier = Modifier.size(width, height),
+            highlightPaneId = snapshot.layout(tabId)?.focusedPaneId,
+            gap = 4.dp,
+            corner = 10.dp,
+            labels = true,
+            onPaneClick = onOpenPane,
+        )
     }
 }
 
-/** The tallest a tab's layout preview gets: about a sixth of a phone's height. */
+/** The tallest a two- or three-pane tab's layout preview gets: about a sixth of a phone's height. */
 internal val MaxPreviewHeight = 150.dp
+
+/** The tallest a preview grows so that a tab with many stacked panes keeps each tile readable. */
+internal val MaxGrownPreviewHeight = 220.dp
+
+/** The least height a tile is given room for, at default text size. */
+internal val MinTileHeight = 24.dp
 
 /** Small miniatures: a workspace's active tab, or an agent's tab with its pane outlined. */
 val MiniatureRow = Modifier.size(56.dp, 36.dp)

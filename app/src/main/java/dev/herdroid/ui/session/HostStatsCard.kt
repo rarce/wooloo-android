@@ -141,7 +141,7 @@ internal fun HostMeters(stats: HostStats, collapsed: Boolean) {
         Meter(
             "CPU", stats.cpuUsage,
             stats.cpuUsage?.let { percent(it) + "%" + (sample.cpuCount?.let { n -> " / $n cores" } ?: "") }
-                ?: ("—" + (sample.cpuCount?.let { " · $it cores" } ?: "")),
+                ?: ("measuring…" + (sample.cpuCount?.let { " · $it cores" } ?: "")),
             showBar = stats.cpuUsage != null,
         )
         if (sample.memoryUsed != null && sample.memoryTotal != null) {

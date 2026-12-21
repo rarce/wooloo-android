@@ -1,5 +1,9 @@
 package dev.herdroid.ui.terminal
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import dev.herdroid.ui.session.paneNumberDescription
+import dev.herdroid.ui.session.paneNumbers
 import android.os.Build
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -794,8 +798,9 @@ internal fun PaneSwitcher(snapshot: SessionSnapshot, current: PaneInfo, onSelect
             if (labelled) {
                 item(key = "tab-" + group.tab.tabId) { SwitcherTabLabel(paneSwitcherLabel(group.tab.displayLabel, snapshot.workspace(current.workspaceId)?.label.orEmpty()), divider = groupIndex > 0) }
             }
+            val numbers = snapshot.paneNumbers(group.tab.tabId)
             items(group.panes, key = { it.paneId }) { pane ->
-                SwitcherChip(snapshot, pane, selected = pane.paneId == current.paneId, onSelect = onSelect)
+                SwitcherChip(snapshot, pane, numbers[pane.paneId], selected = pane.paneId == current.paneId, onSelect = onSelect)
             }
         }
     }
@@ -817,7 +822,7 @@ private fun SwitcherTabLabel(label: String, divider: Boolean) {
 }
 
 @Composable
-private fun SwitcherChip(snapshot: SessionSnapshot, pane: PaneInfo, selected: Boolean, onSelect: (String) -> Unit) {
+private fun SwitcherChip(snapshot: SessionSnapshot, pane: PaneInfo, number: Int?, selected: Boolean, onSelect: (String) -> Unit) {
     val agent = snapshot.agentFor(pane.paneId)
     val shape = RoundedCornerShape(12.dp)
     val interactions = remember { MutableInteractionSource() }
@@ -850,6 +855,20 @@ private fun SwitcherChip(snapshot: SessionSnapshot, pane: PaneInfo, selected: Bo
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+        // In a split tab, the pane's number from the space screen's map and rows: "2 api" and "3 api"
+        // are different shells.
+        if (number != null) {
+            Text(
+                number.toString(),
+                style = MaterialTheme.typography.labelLarge,
+                fontFamily = Mono,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.clearAndSetSemantics { contentDescription = paneNumberDescription(number) },
+            )
         }
         Text(
             paneSwitcherLabel(agent?.displayName ?: pane.displayTitle, snapshot.workspace(pane.workspaceId)?.label.orEmpty()),
