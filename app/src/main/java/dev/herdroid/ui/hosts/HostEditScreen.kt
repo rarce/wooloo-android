@@ -165,8 +165,10 @@ fun HostEditScreen(
     var hasSavedPassword by remember(hostId) { mutableStateOf(false) }
     var hasSavedAccessSecret by remember(hostId) { mutableStateOf(false) }
     var secretReadError by remember(hostId) { mutableStateOf(false) }
+    // On the main thread, not the effect scope's dispatcher: unconfined under Compose UI tests, it would
+    // return from IO on the worker and write this state there (see BackgroundEdit.submit).
     LaunchedEffect(hostId) {
-        if (hostId != null) {
+        if (hostId != null) withContext(Dispatchers.Main.immediate) {
             try {
                 val presence = withContext(Dispatchers.IO) {
                     app.secrets.contains(SecretStore.passwordKey(hostId)) to
