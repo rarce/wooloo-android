@@ -2,6 +2,7 @@ package dev.herdroid.ui.terminal
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -105,8 +106,23 @@ class ScreenPromptTest {
     }
 
     @Test fun aPromptThatHidesPartOfItselfIsUnrecognized() {
-        assertNull(read(bash("cat <<EOF", "… +20 lines")))
-        assertNull(read(bash("cat <<EOF", "ctrl+o to expand")))
+        for (cut in listOf("echo ok; rm -rf /ho…", "… +20 lines", "⋮", "... 20 more", "+20 lines hidden",
+            "(output truncated)", "3 lines omitted", "ctrl+o to expand", "ctrl+r to see all")) {
+            assertNull(cut, read(bash("cat <<EOF", cut)))
+        }
+        // Accepted loss: a command that means its dots.
+        assertNull(read(bash("go test ./...")))
+        fun withOption(label: String) = read(listOf(rule, " Bash command", "   ls", " Do you want to proceed?",
+            " ❯ 1. Yes", "   2. $label", "   3. No"), hints)
+        assertNotNull(withOption("Yes, and don't ask again for ls"))
+        assertNull(withOption("Yes, and don't ask again for rm -rf /ho…"))
+    }
+
+    @Test fun invisibleFormatCharactersAreUnrecognized() {
+        for (character in listOf("\u202E", "\u200B", "\u2066")) {
+            assertNull(read(bash("ls ${character}txt.sh")))
+        }
+        assertNotNull(read(bash("ls txt.sh")))
     }
 
     @Test fun anythingUnknownBelowTheOptionsIsUnrecognized() {

@@ -578,7 +578,8 @@ private fun TerminalScreenContent(
                         isAgent -> {
                             val paths = ImageAttachments.upload(connection, images, uploads)
                             connection.checkStillOpen(draftKey, terminalId)
-                            connection.promptAgent(paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
+                            // Not the pane shown by now: a split may have finished during the upload.
+                            connection.promptAgent(draftKey.paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
                         }
                         else -> {
                             check(controller.state == PaneState.Live && !controller.readOnly) { "Terminal is not accepting input" }

@@ -174,7 +174,7 @@ internal fun ComposerSheet(
         onDispose { draft.sheetClosed() }
     }
     val sending = draft.sending
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !draft.sending })
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val text = draft.text
     val images = draft.images
     val focus = remember { FocusRequester() }
@@ -225,7 +225,8 @@ internal fun ComposerSheet(
     val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && draft.preparing == 0 && !sending && !shellWatching && !draft.paneClosed
 
     ModalBottomSheet(
-        onDismissRequest = { if (!sending) onDismiss() },
+        // Also while sending, which goes on without the sheet.
+        onDismissRequest = onDismiss,
         sheetState = sheetState,
         // Tall content (large text, the keyboard up) expands the sheet to the top of its edge-to-edge
         // window. Padded outside the surface, the sheet lays itself out in the window less the status
@@ -373,17 +374,18 @@ internal fun ComposerSheet(
                                     // To the end even if the screen goes away: a message that was
                                     // delivered must not come back as a draft and be sent again.
                                     withContext(NonCancellable) {
-                                        onSend(message, attachments, draft.uploads).getOrThrow()
-                                        text.clearText()
-                                        images.clear()
-                                        draft.sendEnded()
+                                        // Once, here: after it the draft can already be in another send.
+                                        try {
+                                            onSend(message, attachments, draft.uploads).getOrThrow()
+                                            text.clearText()
+                                            images.clear()
+                                        } finally { draft.sendEnded() }
                                         withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
                                     }
                                     // Only this sheet: by now another one may be open.
                                     if (isActive) onDismiss()
                                 } catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { sendError = e.message ?: "Couldn't send the message" }
-                                finally { draft.sendEnded() }
                             }
                         },
                     ) {

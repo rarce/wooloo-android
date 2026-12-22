@@ -131,7 +131,7 @@ class ComposerDraftsTest {
         assertFalse(image.exists())
     }
 
-    @Test fun aSendGoesOnWithoutItsScreenAndClearsTheDraft() {
+    @Test fun aSendGoesOnWithoutItsSheetAndClearsTheDraft() {
         val delivered = CompletableDeferred<Unit>()
         var sends = 0
         compose.setContent {
@@ -144,8 +144,10 @@ class ComposerDraftsTest {
         }
         write("only once")
         compose.onNodeWithContentDescription("Send").performClick()
-        // The screen goes away, not just the sheet, and the pane is opened again meanwhile.
-        open(null)
+        // Dismissed while sending, and the pane is opened again meanwhile.
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).onFirst()
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitUntil(5_000) { shownFor == null }
         open(first)
         compose.runOnIdle { assertTrue(drafts.of(first).sending) }
         compose.onNodeWithContentDescription("Send").assertDoesNotExist()

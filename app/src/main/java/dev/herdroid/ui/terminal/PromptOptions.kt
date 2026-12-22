@@ -269,8 +269,8 @@ private val permissionTitles = setOf(
 private val permissionQuestion = Regex("""Do you want to [^?]+\?""")
 /** The tabs over Claude Code's question forms: "←  ☒ Fruits  ☐ Color  ✔ Submit  →". */
 private val formTabs = Regex("""←\s+[☐☒✔] \S.*\s→""")
-/** Where a dialog says that it doesn't show everything. */
-private val hiddenContent = Regex("""(?:…|\.\.\.)\s*\+?\d+ (?:more )?(?:lines?|rows?)|\bto expand\b""", RegexOption.IGNORE_CASE)
+/** What may stand for content that isn't shown, wherever it is: "…", "+20 lines hidden", "ctrl+o to expand". */
+private val hiddenContent = Regex("""…|⋮|\.\.\.|\b(?:truncated|hidden|omitted)\b|\bctrl\+\S+ to\b""", RegexOption.IGNORE_CASE)
 private val focusedItem = Regex("""\s*[❯›]\s*[1-9][.)]\s.*""")
 /** What an agent's output, or an input line, starts with at the screen's edge. */
 private const val OUTPUT_MARKS = "●⏺⎿✻>❯›$"
@@ -298,7 +298,8 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
 
     val body = rows.subList(top + 1, located.firstRow)
     if (!isPermission(body) && !isQuestionForm(body)) return null
-    if (body.any { hiddenContent.containsMatchIn(it) || focusedItem.matches(it) }) return null
+    if (body.any(focusedItem::matches)) return null
+    if (raw.subList(top + 1, located.lastRow + 1).any { hiddenContent.containsMatchIn(it) || hasFormatCharacter(it) }) return null
     val described = describesOptions(rows, located) ?: return null
     if (!endsAt(rows, located)) return null
 
@@ -310,6 +311,10 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
 }
 
 private fun isScreenRule(row: String) = row.length >= MIN_RULE_WIDTH && row.all { it == '─' }
+
+/** Invisible characters, such as a right-to-left override, can make a command read as another. */
+private fun hasFormatCharacter(row: String) =
+    row.codePoints().anyMatch { Character.getType(it) == Character.FORMAT.toInt() }
 
 private fun isInnerRule(row: String) = row.isNotBlank() && row.trim().all { it in INNER_RULE_CHARS }
 
