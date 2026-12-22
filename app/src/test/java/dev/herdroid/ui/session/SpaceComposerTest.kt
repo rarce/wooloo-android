@@ -158,7 +158,9 @@ class SpaceComposerTest {
         compose.runOnIdle { answer.complete(Result.success(asking("npm test"))) }
         waitForText("npm test")
         compose.onNodeWithText("wait").assertExists()
-        assertAnsweringKeys(enabled = true)
+        listOf("⏎ Enter", "⇧Tab", "Esc", "Ctrl‑C").forEach { compose.onNodeWithText(it).assertIsEnabled() }
+        // They answer nothing in the numbered menu now shown.
+        listOf("y", "n").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
     }
 
     @Test fun aPaneThatCantBeReadTurnsTheAnsweringKeysOff() {

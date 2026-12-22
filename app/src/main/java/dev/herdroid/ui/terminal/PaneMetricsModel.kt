@@ -44,3 +44,30 @@ internal fun paneQuotaText(
         "${it.label} ${metricPercent(1.0 - it.usedFraction(now))}"
     }
 }
+
+/** One reading of the header's metrics line; a lower [priority] stays longer when space runs out. */
+internal data class MetricSegment(val text: String, val priority: Int)
+
+/**
+ * The header's readings in their order: CPU, RAM, GPU, then this agent's quota. When space runs out
+ * the remaining quota stays longest (it is about the agent in this pane), then CPU, RAM and GPU; a
+ * quota that is only "off" or "–" goes first.
+ */
+internal fun metricSegments(stats: HostStats?, quotaText: String?): List<MetricSegment> = listOfNotNull(
+    stats?.cpuUsage?.takeIf { it.isFinite() }?.let { MetricSegment("CPU ${metricPercent(it)}", 1) },
+    stats?.memoryFraction?.takeIf { it.isFinite() }?.let { MetricSegment("RAM ${metricPercent(it)}", 2) },
+    gpuMetricText(stats)?.let { MetricSegment(it, 3) },
+    quotaText?.let { MetricSegment(it, if (it.endsWith(" left")) 0 else 4) },
+)
+
+/**
+ * The most readings that [fits] on one line, taken by priority and joined in their order with " · ";
+ * null when not even the first fits.
+ */
+internal fun fitMetrics(segments: List<MetricSegment>, fits: (String) -> Boolean): String? {
+    val kept = HashSet<MetricSegment>()
+    for (segment in segments.sortedBy { it.priority }) {
+        if (fits(segments.filter { it in kept || it === segment }.joinToString(" · ") { it.text })) kept += segment
+    }
+    return segments.filter { it in kept }.joinToString(" · ") { it.text }.ifEmpty { null }
+}

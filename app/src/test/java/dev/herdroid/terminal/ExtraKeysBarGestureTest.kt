@@ -190,6 +190,23 @@ class ExtraKeysBarGestureTest {
         compose.runOnIdle { assertTrue(modifiers.ctrl) }
     }
 
+    @Config(qualifiers = "w360dp-h780dp")
+    @Test fun aSlippedTapOnANarrowKeySendsOnlyThatKey() {
+        show()
+        val keys = listOf("Escape" to "ESCAPE", "Tab" to "TAB", "Left arrow" to "LEFT", "Down arrow" to "DOWN",
+            "Up arrow" to "UP", "Right arrow" to "RIGHT", "Enter" to "ENTER", "Toggle keyboard" to "keyboard", "Compose prompt" to "composer")
+        for ((name, output) in keys) for (side in listOf(-1f, 1f)) {
+            key(name).performTouchInput {
+                // From just inside an edge to 5 dp into the next key.
+                down(center + Offset(side * (width / 2f - 1.dp.toPx()), 0f))
+                moveBy(Offset(side * 6.dp.toPx(), 0f))
+                up()
+            }
+            assertSent(output)
+            compose.runOnIdle { sent.clear() }
+        }
+    }
+
     @Test fun aFingerWellOffTheKeySendsNothing() {
         show()
         listOf("Escape", "Left arrow", "Paste", "Control").forEach { name ->

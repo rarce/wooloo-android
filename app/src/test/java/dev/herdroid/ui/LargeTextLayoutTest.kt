@@ -132,8 +132,8 @@ class LargeTextLayoutTest {
         composer(fontScale)
         val answers = labels.map { compose.onNodeWithText(it).getBoundsInRoot() }
         val heading = compose.onNodeWithText("Keys").assertIsDisplayed().getBoundsInRoot()
-        val keys = listOf("⏎ Enter", "y", "n", "Esc").map { compose.onNodeWithText(it).getBoundsInRoot() }
-        // The answers' group ends above the labelled keys: "y" and "n" never share a line with them.
+        val keys = listOf("⏎ Enter", "Esc", "⇧Tab").map { compose.onNodeWithText(it).getBoundsInRoot() }
+        // The answers' group ends above the labelled keys: no key shares a line with them.
         assertTrue(answers.all { it.bottom <= heading.top })
         assertTrue(keys.all { it.top >= heading.bottom })
     }

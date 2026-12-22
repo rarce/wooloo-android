@@ -85,6 +85,9 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarVisuals
+import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -307,12 +310,7 @@ private fun TerminalScreenContent(
             // A banner that waited may be about the pane opened meanwhile (Open on the blocked one).
             stillWanted = { it.paneId != paneId },
         ) { banner ->
-            val result = snackbar.showSnackbar(
-                message = banner.message,
-                actionLabel = "Open",
-                withDismissAction = true,
-                duration = if (banner.brief) SnackbarDuration.Short else SnackbarDuration.Long,
-            )
+            val result = snackbar.showSnackbar(AlertVisuals(banner))
             if (result == SnackbarResult.ActionPerformed) {
                 // Same space: switch in place. Another space: go through it, so back leads there.
                 if (banner.elsewhere) onOpenInSpace(banner.workspaceId, banner.paneId)
@@ -480,7 +478,7 @@ private fun TerminalScreenContent(
                 // Over the top rows of the terminal: the switcher, quick answers, extra keys and the
                 // prompt at the bottom of the pane stay visible and usable.
                 SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) { data ->
-                    Snackbar(data, shape = RoundedCornerShape(14.dp))
+                    TerminalSnackbar(data)
                 }
             }
             val prompt = if (detectOptions) controller.promptOptions else PromptOptions()
@@ -568,6 +566,7 @@ private fun TerminalScreenContent(
                 scope.launch { (composerSnackbar ?: snackbar).showMessageFailed(recipient, reason, closed) }
             },
             answers = if (detectOptions) composerAnswers(controller.promptOptions, claudeAgent) else emptyList(),
+            terminalExcerpt = if (detectOptions) controller.promptOptions.excerpt else emptyList(),
             watchOnly = controller.readOnly,
             canTakeControl = controller.state == PaneState.Live,
             onTakeControl = { controller.takeControl() },
@@ -759,7 +758,8 @@ internal fun TerminalTopBar(
                 )
                 if (agentStatus != null && agentLabel != null) StatusPill(agentStatus, agentLabel)
             }
-            if (!expanded) metrics()
+            // One line at most, beside the title at any font scale: never a row of its own.
+            metrics()
             if (readOnly) {
                 Icon(Icons.Outlined.Visibility, "Watching", Modifier.padding(horizontal = 6.dp), tint = MaterialTheme.colorScheme.tertiary)
             }
@@ -789,11 +789,6 @@ internal fun TerminalTopBar(
                     MenuItem(Icons.Outlined.Refresh, "Reconnect pane") { onMenu(false); onReconnect() }
                     onClosePane?.let { MenuItem(Icons.Outlined.Close, "Close pane") { onMenu(false); it() } }
                 }
-            }
-        }
-        if (expanded) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                metrics()
             }
         }
     }
@@ -998,9 +993,12 @@ internal fun paneRectIn(layout: PaneLayoutSnapshot?, paneId: String): PaneLayout
     return PaneLayoutRect(left, top, rects.maxOf { it.x + it.width } - left, rects.maxOf { it.y + it.height } - top)
 }
 
-/** A composer chip for [this] option: its number and label, sending [input] (the number). */
+/**
+ * A composer chip for [this] option: its number and label, sending [input] (the number), quiet when
+ * it grants a standing permission.
+ */
 internal fun PromptOption.asQuickReply(input: String = number.toString()) =
-    QuickReply(if (label.isEmpty()) "$number" else "$number $label", input)
+    QuickReply(if (label.isEmpty()) "$number" else "$number $label", input, quiet = grantsStanding)
 
 /**
  * The composer's chips for [prompt]: the same answers, in the same order, as the terminal's
@@ -1032,6 +1030,54 @@ internal fun TerminalController.sendReply(reply: QuickReply, claude: Boolean, lo
     // Also for the answers of agents and prompts that [AnswerLock.digit] doesn't hold.
     lock.inputSent(current)
     return Result.success(Unit)
+}
+
+/** An [AlertBanner] as a snackbar: its message, an Open action and a dismiss button, with the agent's state. */
+internal class AlertVisuals(val banner: AlertBanner) : SnackbarVisuals {
+    override val message: String get() = banner.message
+    override val actionLabel: String get() = "Open"
+    override val withDismissAction: Boolean get() = true
+    override val duration: SnackbarDuration get() = if (banner.brief) SnackbarDuration.Short else SnackbarDuration.Long
+    val status: AgentStatus get() = if (banner.blocked) AgentStatus.BLOCKED else AgentStatus.DONE
+}
+
+/**
+ * The terminal's snackbars in its own dark chrome rather than Material's light inverse surface: a
+ * raised container with an outline, the action in the cool accent and, for an agent alert, the
+ * agent's state mark beside the words that name it.
+ */
+@Composable
+internal fun TerminalSnackbar(data: SnackbarData) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
+    val visuals = data.visuals
+    Snackbar(
+        modifier = Modifier.padding(horizontal = 12.dp).border(1.dp, colors.outlineVariant, shape),
+        shape = shape,
+        containerColor = colors.surfaceContainerHigh,
+        contentColor = colors.onSurface,
+        action = visuals.actionLabel?.let { label ->
+            {
+                TextButton(
+                    onClick = { data.performAction() },
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.secondary),
+                ) { Text(label) }
+            }
+        },
+        dismissAction = if (visuals.withDismissAction) {
+            {
+                IconButton(onClick = { data.dismiss() }) {
+                    Icon(Icons.Outlined.Close, "Dismiss", tint = colors.onSurfaceVariant)
+                }
+            }
+        } else null,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The message says the state ("needs you", "finished"): the mark is only its color and shape.
+            if (visuals is AlertVisuals) StatusDot(visuals.status, size = 8.dp, description = null)
+            Text(visuals.message)
+        }
+    }
 }
 
 /** What an alert about another agent shows over the terminal. */
@@ -1099,7 +1145,9 @@ internal suspend fun presentAlerts(
 /**
  * One-tap answers for a blocked agent's numbered prompt, above the extra keys (which have esc).
  * Each button sends its option's number. All have the same outline, so none reads as the default;
- * the prompt's focused option gets a heavier outline and a ❯ marker. A multi-select question's
+ * the prompt's focused option gets a heavier outline and a ❯ marker. An answer that grants a standing
+ * permission ("Yes, and don't ask again") is quieter: a neutral outline and regular-weight text, still
+ * one tap. A multi-select question's
  * checkbox items are toggles (the number toggles that item; the next frame shows the result), and
  * its [advance] row ("Next"/"Submit") is the last button. They share the width when every label
  * fits whole in two lines, and stack one per row when one doesn't: never scrolled or cut short. [onAnswer] gets the exact keys to send, without modifiers, and
@@ -1171,6 +1219,7 @@ internal fun QuickAnswers(
         fun answer(
             modifier: Modifier,
             marked: Boolean,
+            quiet: Boolean = false,
             semantics: Modifier,
             role: Role,
             clickLabel: String,
@@ -1187,8 +1236,9 @@ internal fun QuickAnswers(
                     .heightIn(min = 44.dp)
                     .clip(shape)
                     // Every answer has the same outline: none looks like the default. The prompt's
-                    // own selection gets a heavier outline and a marker, never a fill.
-                    .border(if (marked) 2.dp else 1.dp, blocked, shape)
+                    // own selection gets a heavier outline and a marker, never a fill. A standing
+                    // grant's outline is neutral, so it doesn't read as the answer to reach for.
+                    .border(if (marked) 2.dp else 1.dp, if (quiet) MaterialTheme.colorScheme.outline else blocked, shape)
                     .indication(interactions, ripple())
                     .padding(horizontal = QuickAnswerPadding, vertical = 4.dp),
                 horizontalArrangement = if (inRow) Arrangement.Center else Arrangement.Start,
@@ -1215,10 +1265,11 @@ internal fun QuickAnswers(
 
         @Composable
         fun answers(slotModifier: Modifier) {
-            val color = MaterialTheme.colorScheme.onSurface
             options.forEach { option ->
                 // Only options read from the screen are marked; the fallback 1/2/3 has no selection.
                 val marked = fromScreen && option.focused
+                val quiet = fromScreen && option.grantsStanding
+                val color = if (quiet) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                 val checked = option.checked
                 val highlight = if (fromScreen) Modifier.semantics {
                     selected = marked
@@ -1231,6 +1282,7 @@ internal fun QuickAnswers(
                 answer(
                     modifier = slotModifier,
                     marked = marked,
+                    quiet = quiet,
                     // The next remote frame supplies the updated checkbox state.
                     semantics = if (checked == null) highlight else highlight.semantics { toggleableState = ToggleableState(checked) },
                     role = if (checked == null) Role.Button else Role.Checkbox,
@@ -1248,14 +1300,18 @@ internal fun QuickAnswers(
                     Text(
                         option.number.toString(),
                         style = labelStyle,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = if (quiet) FontWeight.Medium else FontWeight.Bold,
                         color = color,
                     )
                     if (option.label.isNotEmpty()) {
                         Text(
                             option.label,
                             style = labelStyle,
-                            fontWeight = if (marked) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = when {
+                                marked -> FontWeight.Bold
+                                quiet -> FontWeight.Normal
+                                else -> FontWeight.Medium
+                            },
                             color = color,
                             // Side by side they fit in two lines (checked above); stacked, a long
                             // label at large text gets the lines it needs, within reason.
@@ -1268,6 +1324,7 @@ internal fun QuickAnswers(
                 }
             }
             if (advance != null && advanceInput != null) {
+                val color = MaterialTheme.colorScheme.onSurface
                 val marked = fromScreen && advance.focused
                 val clickLabel = if (advance.label == "Submit") "Submit" else "Next question"
                 answer(
@@ -1375,7 +1432,7 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
         if (!sent(input, send)) return false
         when {
             // It moved the focus: Next and the field's position are stale until the screen shows it.
-            input != number.toString() -> hold(AdvancePendingMillis) { it.options.isNotEmpty() && it != current }
+            input != number.toString() -> hold(AdvancePendingMillis) { it.options.isNotEmpty() && !it.sameAnswers(current) }
             // It answered the question; a second tap would answer the next one. Toggles don't.
             claude && current.options.isNotEmpty() && current.options.none { it.checked != null } ->
                 untilAnotherQuestion(current)
@@ -1385,7 +1442,7 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
 
     /** Other input went to the pane while it showed [current]. */
     fun inputSent(current: PromptOptions) {
-        if (!sending) hold(StaleInputMillis, otherInput = true) { it != current }
+        if (!sending) hold(StaleInputMillis, otherInput = true) { !it.sameAnswers(current) }
     }
 
     /** A prompt read from the screen. */

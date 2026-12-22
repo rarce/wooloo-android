@@ -68,6 +68,15 @@ class AnswerLockTest {
         assertEquals(listOf("2", "1"), sent)
     }
 
+    @Test fun theExcerptAloneIsNotAnotherPrompt() {
+        // The terminal's prompt has the excerpt; what the quick answers observe doesn't.
+        val read = color.copy(excerpt = listOf("Pick a color"))
+        lock.inputSent(read)
+        lock.observe(color)
+        lock.digit(color, 1, claude = false, send)
+        assertEquals(emptyList<String>(), sent)
+    }
+
     @Test fun togglesAndOtherAgentsDigitsDoNotHold() {
         lock.digit(fruits, 2, claude = true, send)
         lock.digit(fruits, 1, claude = true, send)

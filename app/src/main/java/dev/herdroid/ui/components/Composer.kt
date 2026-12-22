@@ -103,11 +103,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.AssistChipDefaults
+import dev.herdroid.ui.theme.Mono
 import androidx.compose.ui.unit.dp
 import dev.herdroid.herdr.AgentStatus
 
-/** A quick reply that is typed straight into the pane (raw terminal input). */
-data class QuickReply(val label: String, val input: String)
+/**
+ * A quick reply that is typed straight into the pane (raw terminal input). A [quiet] one, an answer
+ * granting a standing permission, is shown with less weight than the others.
+ */
+data class QuickReply(val label: String, val input: String, val quiet: Boolean = false)
 
 /** The raw keys offered to an agent after its answers. */
 val AgentKeyReplies = listOf(
@@ -118,6 +125,13 @@ val AgentKeyReplies = listOf(
     QuickReply("⇧Tab", "\u001b[Z"),
     QuickReply("Ctrl‑C", "\u0003"),
 )
+
+/**
+ * The keys offered to an agent: without y and n while the prompt is a numbered menu (its [answers]
+ * were read from the screen), where a letter answers nothing.
+ */
+fun agentKeyReplies(answers: List<QuickReply> = emptyList()): List<QuickReply> =
+    if (answers.isEmpty()) AgentKeyReplies else AgentKeyReplies.filter { it.input != "y" && it.input != "n" }
 
 val ShellQuickReplies = listOf(
     QuickReply("Ctrl‑C", "\u0003"),
@@ -155,7 +169,10 @@ internal fun ComposerSheet(
     canTakeControl: Boolean = true,
     onTakeControl: () -> Unit = {},
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    /** Everything the [answers] answer, whole. */
     question: String? = null,
+    /** From the terminal's own composer only, instead of [question]: it can be shortened. */
+    terminalExcerpt: List<String> = emptyList(),
     readingPrompt: Boolean = false,
     onOpenTerminal: (() -> Unit)? = null,
     drafts: ComposerDrafts = remember { ComposerDrafts() },
@@ -269,8 +286,13 @@ internal fun ComposerSheet(
                                 enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
                                 onClick = { onQuickReply(reply) },
                                 label = {
-                                    Text(reply.label, modifier = Modifier.padding(vertical = 4.dp))
+                                    Text(reply.label, fontWeight = if (reply.quiet) FontWeight.Normal else null,
+                                        modifier = Modifier.padding(vertical = 4.dp))
                                 },
+                                // A standing grant reads as the lesser answer, as in the terminal's bar.
+                                colors = if (reply.quiet) AssistChipDefaults.assistChipColors(
+                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ) else AssistChipDefaults.assistChipColors(),
                             )
                         }
                     }
@@ -283,7 +305,9 @@ internal fun ComposerSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (answers.isNotEmpty()) {
+                            // The sheet covers the prompt: what it asks comes with its answers.
                             question?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                            if (terminalExcerpt.isNotEmpty()) TerminalPromptExcerpt(terminalExcerpt)
                             replies(answers)
                         } else if (readingPrompt) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -303,7 +327,7 @@ internal fun ComposerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.semantics { heading() },
                         )
-                        replies(AgentKeyReplies) { !unseenPrompt || it.input in CancelInputs }
+                        replies(agentKeyReplies(answers)) { !unseenPrompt || it.input in CancelInputs }
                         if (unseenPrompt) Text(
                             "Enter, y, n and ⇧Tab are off: they could answer a question you can't see here.",
                             style = MaterialTheme.typography.bodySmall,
@@ -534,5 +558,35 @@ private fun SheetSystemBarsFollowTheme() {
             isAppearanceLightNavigationBars = lightBars
         }
         onDispose {}
+    }
+}
+
+/**
+ * What a prompt asks, as read from the terminal's screen above its answers: the tool, the command
+ * indented under it (in the mono face, as code), and the question. It can be shortened
+ * (`PromptOptions.excerpt`), so only over the terminal that shows it whole, never from a space.
+ */
+@Composable
+private fun TerminalPromptExcerpt(lines: List<String>, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        lines.forEach { line ->
+            val indented = line.startsWith(" ")
+            Text(
+                line.trim(),
+                style = if (indented) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                fontFamily = if (indented) Mono else null,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (indented) Modifier.padding(start = 8.dp) else Modifier,
+            )
+        }
     }
 }

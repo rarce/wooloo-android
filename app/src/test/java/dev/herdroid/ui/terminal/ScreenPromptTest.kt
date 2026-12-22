@@ -55,7 +55,8 @@ class ScreenPromptTest {
         captures.forEach { (name, question) ->
             val rows = claudeMultiSelectScreen(name)
             val screen = parseScreenPrompt(rows.joinToString("\n"), rows.size)
-            assertEquals(name, claudeMultiSelectFrame(name), screen?.prompt)
+            // Never the terminal's excerpt, which can be shortened: only the whole question.
+            assertEquals(name, claudeMultiSelectFrame(name).copy(excerpt = emptyList()), screen?.prompt)
             assertTrue(name, screen!!.question.contains(question))
         }
     }

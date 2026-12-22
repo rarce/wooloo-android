@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -102,7 +103,7 @@ class ExtraKeysBarInputTest {
     }
 
     @Config(qualifiers = "w411dp-h891dp-night-xxhdpi")
-    @Test fun allFourArrowsFitBeforeScrollingAtTerminalScreenshotWidth() {
+    @Test fun escTabArrowsAndEnterFitBeforeScrollingAtTerminalScreenshotWidth() {
         val modifiers = ModifierState().apply { ctrl = true }
         compose.setContent {
             WoolooMobileTheme(darkTheme = true) {
@@ -111,16 +112,15 @@ class ExtraKeysBarInputTest {
                     composerHighlighted = true, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
-        compose.onNodeWithContentDescription("Tab").assertTouchWidthIsEqualTo(48.dp)
-        // esc, tab and every arrow are whole on screen without scrolling.
-        listOf("Escape", "Tab", "Left arrow", "Down arrow", "Up arrow", "Right arrow").forEach { name ->
+        // Narrower than nine 48 dp keys: they share the width (1233 px / 9).
+        compose.onNodeWithContentDescription("Tab").assertWidthIsEqualTo(with(compose.density) { 137.toDp() })
+        // esc, tab, every arrow and Enter are whole on screen without scrolling.
+        listOf("Escape", "Tab", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "Enter").forEach { name ->
             val key = compose.onNodeWithContentDescription(name).fetchSemanticsNode()
             assertEquals("$name is cut", key.size.width.toFloat(), key.boundsInRoot.width, 0f)
         }
-        // Enter shows at least in part, under the fade, which says the row scrolls.
-        val enter = compose.onNodeWithContentDescription("Enter").fetchSemanticsNode()
-        assertTrue("Enter is ${enter.boundsInRoot.width}px visible", enter.boundsInRoot.width >= 1f)
-        assertTrue(enter.boundsInRoot.width < enter.size.width)
+        // Control C comes next, scrolled out of view.
+        assertEquals(0f, compose.onNodeWithContentDescription("Control C").fetchSemanticsNode().boundsInRoot.width, 0f)
     }
 
     @Test fun everyKeyIsANamedButtonWithAtLeastA48dpTouchBox() {
@@ -136,11 +136,15 @@ class ExtraKeysBarInputTest {
         // esc … page down and input mode, then keyboard and composer.
         assertEquals(25, keys.size)
         val min = with(compose.density) { 48.dp.roundToPx() }
+        // The keys always in view share a bar narrower than nine 48 dp keys, down to 40 dp wide.
+        val shared = setOf("Escape", "Tab", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "Enter",
+            "Toggle keyboard", "Compose prompt")
+        val minShared = with(compose.density) { 40.dp.roundToPx() }
         keys.forEach { key ->
             val name = key.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull()
             assertFalse("Unnamed key", name.isNullOrBlank())
             assertTrue("$name has no click action", key.config.contains(SemanticsActions.OnClick))
-            assertTrue("$name is ${key.size.width}px wide", key.size.width >= min)
+            assertTrue("$name is ${key.size.width}px wide", key.size.width >= if (name in shared) minShared else min)
             assertTrue("$name is ${key.size.height}px tall", key.size.height >= min)
         }
         listOf("Control", "Shift", "Alt").forEach { modifier ->

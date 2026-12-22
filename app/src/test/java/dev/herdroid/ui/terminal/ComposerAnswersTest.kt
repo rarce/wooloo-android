@@ -4,6 +4,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.ui.components.agentKeyReplies
 import dev.herdroid.ui.components.composerKeyboard
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import dev.herdroid.ui.theme.WoolooMobileTheme
@@ -26,12 +27,15 @@ class ComposerAnswersTest {
     ))
 
     @Test fun promptOptionsAreLabelledAndTheKeysHaveNoDigits() {
-        val labels = (six.map { it.asQuickReply() } + AgentKeyReplies).map { it.label }
+        val labels = six.map { it.asQuickReply() }.let { it + agentKeyReplies(it) }.map { it.label }
         assertEquals(
+            // y and n answer nothing in a numbered menu: left out.
             listOf("1 Postgres", "2 MySQL", "3 SQLite", "4 DuckDB", "5 Type something.", "6 Submit",
-                "⏎ Enter", "y", "n", "Esc", "⇧Tab", "Ctrl‑C"),
+                "⏎ Enter", "Esc", "⇧Tab", "Ctrl‑C"),
             labels,
         )
+        // Without a menu read from the screen, y and n stay.
+        assertEquals(listOf("⏎ Enter", "y", "n", "Esc", "⇧Tab", "Ctrl‑C"), agentKeyReplies().map { it.label })
         assertEquals((1..6).map { "$it" }, six.map { it.asQuickReply().input })
         assertEquals(emptyList<String>(), AgentKeyReplies.map { it.label }.filter { it[0].isDigit() })
     }
