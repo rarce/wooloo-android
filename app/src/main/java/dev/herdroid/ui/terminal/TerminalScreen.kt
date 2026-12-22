@@ -554,9 +554,7 @@ private fun TerminalScreenContent(
             draftKey = DraftKey(hostId, connection.profile.session, paneId),
             terminalId = openPanes(status, snapshotHealth, snapshot)?.get(paneId).orEmpty(),
             onQuickReply = { reply ->
-                val current = controller.promptOptions
-                val result = controller.sendReply(reply, claudeAgent)
-                if (result.isSuccess) answerLock.inputSent(current)
+                val result = controller.sendReply(reply, claudeAgent, answerLock)
                 scope.launch {
                     result.onSuccess { replies.showReplySent("Sent ${reply.label}") }
                         .onFailure { replies.showReplyFailed(it.message.orEmpty()) }
@@ -989,15 +987,26 @@ internal fun composerAnswers(prompt: PromptOptions, claude: Boolean): List<Quick
         listOfNotNull(prompt.advance?.let { row -> prompt.advanceInput?.let { QuickReply(row.label, it) } })
 
 /**
- * Sends the composer's [reply] to the pane, unless it is an answer to a prompt no longer on screen
- * or the pane takes no input now: then nothing was sent, and the failure says so.
+ * Sends the composer's [reply] to the pane, unless it is an answer to a prompt no longer on screen,
+ * [lock] holds the answers (a second tap would answer the next prompt), or the pane takes no input
+ * now: then nothing was sent, and the failure says so.
  */
-internal fun TerminalController.sendReply(reply: QuickReply, claude: Boolean): Result<Unit> = when {
-    reply !in AgentKeyReplies && reply !in ShellQuickReplies && reply !in composerAnswers(promptOptions, claude) ->
-        Result.failure(PromptChangedException())
-    state != PaneState.Live || readOnly || !tryInput(reply.input) ->
-        Result.failure(IllegalStateException("Not sent: this pane isn't taking input."))
-    else -> Result.success(Unit)
+internal fun TerminalController.sendReply(reply: QuickReply, claude: Boolean, lock: AnswerLock): Result<Unit> {
+    val current = promptOptions
+    val key = reply in AgentKeyReplies || reply in ShellQuickReplies
+    val answer = composerAnswers(current, claude).indexOf(reply)
+    if (!key && answer < 0) return Result.failure(PromptChangedException())
+    if (!key && lock.held) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
+    val option = current.options.getOrNull(answer)
+    val sent = state == PaneState.Live && !readOnly && when {
+        key -> tryInput(reply.input)
+        option != null -> lock.digit(current, option.number, claude, ::tryInput)
+        else -> lock.advance(current, ::tryInput)
+    }
+    if (!sent) return Result.failure(IllegalStateException("Not sent: this pane isn't taking input."))
+    // Also for the answers of agents and prompts that [AnswerLock.digit] doesn't hold.
+    lock.inputSent(current)
+    return Result.success(Unit)
 }
 
 /** What an alert about another agent shows over the terminal. */
@@ -1303,7 +1312,7 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
     // While the quick answers send, so their own keys don't count as other input.
     private var sending = false
 
-    private val held: Boolean get() = now().let { t -> holds.any { t < it.until } }
+    internal val held: Boolean get() = now().let { t -> holds.any { t < it.until } }
 
     // Expired holds go first, and other input replaces its previous hold: typing without a prompt on
     // screen (nothing observes or expires them) keeps at most one.
@@ -1326,17 +1335,19 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
         hold(AdvancePendingMillis) { it.options.isNotEmpty() && it.question != question }
     }
 
-    /** A Next on [current], unless held. */
-    fun advance(current: PromptOptions, send: (String) -> Boolean) {
-        val input = current.advanceInput ?: return
-        if (!held && sent(input, send)) untilAnotherQuestion(current)
+    /** A Next on [current], unless held. Whether it went out. */
+    fun advance(current: PromptOptions, send: (String) -> Boolean): Boolean {
+        val input = current.advanceInput ?: return false
+        if (held || !sent(input, send)) return false
+        untilAnotherQuestion(current)
+        return true
     }
 
-    /** Digit [number] on [current], unless held. */
-    fun digit(current: PromptOptions, number: Int, claude: Boolean, send: (String) -> Boolean) {
-        if (held) return
+    /** Digit [number] on [current], unless held. Whether it went out. */
+    fun digit(current: PromptOptions, number: Int, claude: Boolean, send: (String) -> Boolean): Boolean {
+        if (held) return false
         val input = current.digitInput(number, claude)
-        if (!sent(input, send)) return
+        if (!sent(input, send)) return false
         when {
             // It moved the focus: Next and the field's position are stale until the screen shows it.
             input != number.toString() -> hold(AdvancePendingMillis) { it.options.isNotEmpty() && it != current }
@@ -1344,6 +1355,7 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
             claude && current.options.isNotEmpty() && current.options.none { it.checked != null } ->
                 untilAnotherQuestion(current)
         }
+        return true
     }
 
     /** Other input went to the pane while it showed [current]. */

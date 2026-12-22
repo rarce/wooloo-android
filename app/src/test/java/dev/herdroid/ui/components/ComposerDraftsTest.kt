@@ -27,6 +27,7 @@ import dev.herdroid.connection.SnapshotHealth
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.ui.theme.WoolooMobileTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -122,6 +123,33 @@ class ComposerDraftsTest {
         assertEquals("", written(first))
         compose.runOnIdle { assertTrue(drafts.images.isEmpty()) }
         assertFalse(image.exists())
+    }
+
+    @Test fun aSendGoesOnWithoutItsScreenAndClearsTheDraft() {
+        val delivered = CompletableDeferred<Unit>()
+        var sends = 0
+        compose.setContent {
+            WoolooMobileTheme {
+                shownFor?.let { key ->
+                    ComposerSheet("Message", null, true, onDismiss = { shownFor = null }, onQuickReply = {},
+                        onSend = { _, _, _ -> sends++; delivered.await(); result }, drafts = drafts, draftKey = key)
+                }
+            }
+        }
+        write("only once")
+        compose.onNodeWithContentDescription("Send").performClick()
+        // The screen goes away, not just the sheet, and the pane is opened again meanwhile.
+        open(null)
+        open(first)
+        compose.runOnIdle { assertTrue(drafts.of(first).sending) }
+        compose.onNodeWithContentDescription("Send").assertDoesNotExist()
+        compose.runOnIdle { delivered.complete(Unit) }
+        compose.waitUntil(5_000) { !drafts.of(first).sending }
+        assertEquals("", written(first))
+        compose.runOnIdle {
+            assertEquals(1, sends)
+            assertEquals("the new sheet stays open", first, shownFor)
+        }
     }
 
     @Test fun emptyingTheFieldEmptiesTheDraft() {

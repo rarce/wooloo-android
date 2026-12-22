@@ -16,10 +16,11 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * The prompt a blocked agent waits on, for a composer without a terminal behind it: read from the
- * pane's recent output with [read], and read again right before anything answers it.
+ * pane's recent output with [read], and read again right before anything answers it. [screenRows] is
+ * the pane's height, or 0 while it isn't known: then nothing tells its screen from its history.
  */
 @Stable
-internal class PanePrompt(private val read: suspend () -> Result<String>) {
+internal class PanePrompt(private val screenRows: () -> Int, private val read: suspend (lines: Int) -> Result<String>) {
     sealed interface State {
         data object Reading : State
         /** The pane couldn't be read, or shows no prompt whose question and options are known. */
@@ -40,7 +41,7 @@ internal class PanePrompt(private val read: suspend () -> Result<String>) {
         lock.withLock {
             var screen: ScreenPrompt? = null
             for (attempt in 1..READS) {
-                screen = read().getOrNull()?.let(::parseScreenPrompt)
+                screen = readScreen().getOrNull()
                 if (screen != null && screen != answered) break
                 if (attempt < READS) delay(READ_INTERVAL_MS)
             }
@@ -59,8 +60,7 @@ internal class PanePrompt(private val read: suspend () -> Result<String>) {
         return lock.withLock {
             // Answered already (a second tap), or replaced since the tap.
             if (shown == null || (state as? State.Shown)?.screen != shown) return@withLock Result.failure(PromptChangedException())
-            val text = read().getOrElse { return@withLock Result.failure(it) }
-            val current = parseScreenPrompt(text)
+            val current = readScreen().getOrElse { return@withLock Result.failure(it) }
             if (current != shown) {
                 show(current)
                 return@withLock Result.failure(PromptChangedException())
@@ -70,6 +70,12 @@ internal class PanePrompt(private val read: suspend () -> Result<String>) {
                 state = State.Reading
             }
         }
+    }
+
+    private suspend fun readScreen(): Result<ScreenPrompt?> {
+        val rows = screenRows()
+        if (rows <= 0) return Result.success(null)
+        return read(rows).map { parseScreenPrompt(it, rows) }
     }
 
     private fun show(screen: ScreenPrompt?) {

@@ -119,24 +119,48 @@ class TerminalRecoveryTest {
 
     @Test(timeout = 10_000) fun aComposerReplyIsOnlySentToALivePaneInControl(): Unit = runBlocking {
         val esc = QuickReply("Esc", "\u001b")
-        assertTrue("not open yet", controller.sendReply(esc, claude = true).isFailure)
+        val lock = AnswerLock()
+        assertTrue("not open yet", controller.sendReply(esc, claude = true, lock).isFailure)
         startLive()
-        assertTrue(controller.sendReply(esc, claude = true).isSuccess)
+        assertTrue(controller.sendReply(esc, claude = true, lock).isSuccess)
         controller.setObserveOnly(true)
-        assertTrue("watching", controller.sendReply(esc, claude = true).isFailure)
+        assertTrue("watching", controller.sendReply(esc, claude = true, lock).isFailure)
         connection.status.value = ConnectionStatus.Reconnecting(1, "fixture", 0)
         assertEquals(PaneState.Offline, controller.state)
-        assertTrue("offline", controller.sendReply(esc, claude = true).isFailure)
+        assertTrue("offline", controller.sendReply(esc, claude = true, lock).isFailure)
+    }
+
+    /** Draws "❯ 1. Yes / 2. No" on the open pane. */
+    private suspend fun drawPrompt() {
+        connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":24,"full":true,"bytes":"4p2vIDEuIFllcw0KICAyLiBObw=="}""")
+        await { controller.promptOptions.options.isNotEmpty() }
     }
 
     @Test(timeout = 10_000) fun aComposerAnswerIsOnlySentWhileItsPromptIsOnScreen(): Unit = runBlocking {
         startLive()
-        // "❯ 1. Yes\r\n  2. No"
-        connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":24,"full":true,"bytes":"4p2vIDEuIFllcw0KICAyLiBObw=="}""")
-        await { controller.promptOptions.options.isNotEmpty() }
-        assertTrue(controller.sendReply(QuickReply("2 No", "2"), claude = true).isSuccess)
-        val stale = controller.sendReply(QuickReply("2 Maybe", "2"), claude = true)
+        drawPrompt()
+        val stale = controller.sendReply(QuickReply("2 Maybe", "2"), claude = true, AnswerLock())
         assertTrue(stale.exceptionOrNull() is PromptChangedException)
+        assertTrue(controller.sendReply(QuickReply("2 No", "2"), claude = true, AnswerLock()).isSuccess)
+    }
+
+    @Test(timeout = 10_000) fun aDoubleTapOnAComposerAnswerSendsOnce(): Unit = runBlocking {
+        startLive()
+        drawPrompt()
+        for (claude in listOf(true, false)) {
+            var now = 0L
+            val lock = AnswerLock { now }
+            val yes = QuickReply("1 Yes", "1")
+            assertTrue(controller.sendReply(yes, claude, lock).isSuccess)
+            now += 200
+            val second = controller.sendReply(yes, claude, lock)
+            assertEquals("Not sent: the last input is still going through.", second.exceptionOrNull()?.message)
+            // The quick answers over the terminal wait too, and the keys that cancel don't.
+            assertFalse(lock.digit(controller.promptOptions, 1, claude) { error("sent") })
+            assertTrue(controller.sendReply(QuickReply("Esc", "\u001b"), claude, lock).isSuccess)
+            now += AdvancePendingMillis
+            assertTrue(controller.sendReply(yes, claude, lock).isSuccess)
+        }
     }
 
     @Test(timeout = 10_000) fun choosingToWatchReleasesTheModifiers(): Unit = runBlocking {

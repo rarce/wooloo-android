@@ -55,8 +55,9 @@ class SpaceComposerTest {
     private var reads = 0
     private lateinit var ui: SessionUi
 
-    private fun asking(command: String) =
-        "────────────\n$command\nDo you want to proceed?\n❯ 1. Yes\n  2. No, and tell Claude what to do"
+    /** Synthetic. */
+    private fun asking(command: String) = "${"─".repeat(60)}\n Bash command\n   $command\n Do you want to proceed?\n" +
+        " ❯ 1. Yes\n   2. No, and tell Claude what to do\n\n Esc to cancel"
 
     /** Never started: the overlays only need it for their defaults. */
     private fun connection(): HerdrConnection {
@@ -80,7 +81,7 @@ class SpaceComposerTest {
                 ui = remember { SessionUi(screen) { _, _ -> } }
                 SnackbarHost(screen)
                 SessionOverlays(ui, connection, onOpenPane = { opened += it }, drafts = drafts,
-                    readPane = { _, _ -> reads++; read() }) { _, input ->
+                    readPane = { _, _ -> reads++; read() }, screenRows = { _, _ -> 50 }) { _, input ->
                     sent += input
                     reply
                 }
@@ -112,6 +113,7 @@ class SpaceComposerTest {
     @Test fun theQuestionAndItsOptionsShowAndAnAnswerIsConfirmed() {
         show { Result.success(asking("npm run migrate")) }
         waitForText("npm run migrate")
+        compose.onNodeWithText("Bash command", substring = true).assertExists()
         compose.onNodeWithText("2 No, and tell Claude what to do").assertExists()
         compose.onNodeWithText("1 Yes").performClick()
         waitForText("Sent 1 Yes to reviewer")

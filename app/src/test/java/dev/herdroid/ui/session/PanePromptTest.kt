@@ -14,12 +14,16 @@ import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PanePromptTest {
-    private fun asking(command: String) = "────────────\n$command\nDo you want to proceed?\n❯ 1. Yes\n  2. No"
+    /** Synthetic. */
+    private fun asking(command: String) =
+        "${"─".repeat(40)}\n Bash command\n   $command\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel"
+    private fun question(command: String) = "Bash command\n  $command\nDo you want to proceed?"
 
     private var screen: Result<String> = Result.success(asking("npm test"))
     private var reads = 0
     private val sent = mutableListOf<String>()
-    private val prompt = PanePrompt { reads++; screen }
+    private var rows = 50
+    private val prompt = PanePrompt({ rows }) { lines -> assertEquals(rows, lines); reads++; screen }
     private val yes = QuickReply("1 Yes", "1")
 
     private val shown: ScreenPrompt? get() = (prompt.state as? PanePrompt.State.Shown)?.screen
@@ -28,7 +32,7 @@ class PanePromptTest {
 
     @Test fun anAnswerGoesOutWhileItsPromptIsStillThere() = runTest {
         prompt.refresh()
-        assertEquals("npm test\nDo you want to proceed?", shown?.question)
+        assertEquals(question("npm test"), shown?.question)
         assertTrue(send(yes).isSuccess)
         assertEquals(listOf("1"), sent)
         assertEquals("read once to show it and once to confirm it", 2, reads)
@@ -40,7 +44,7 @@ class PanePromptTest {
         screen = Result.success(asking("rm -rf dist"))
         assertTrue(send(yes).exceptionOrNull() is PromptChangedException)
         assertEquals(emptyList<String>(), sent)
-        assertEquals("rm -rf dist\nDo you want to proceed?", shown?.question)
+        assertEquals(question("rm -rf dist"), shown?.question)
     }
 
     @Test fun aPromptThatIsGoneOrUnreadableSendsNothing() = runTest {
@@ -80,6 +84,12 @@ class PanePromptTest {
         assertEquals(4, reads)
     }
 
+    @Test fun withoutThePanesHeightNothingIsRecognized() = runTest {
+        rows = 0
+        prompt.refresh()
+        assertEquals(PanePrompt.State.Unrecognized, prompt.state)
+    }
+
     @Test fun afterAnAnswerTheOldPromptIsNotOfferedWhileItIsStillDrawn() = runTest {
         prompt.refresh()
         send(yes)
@@ -88,7 +98,7 @@ class PanePromptTest {
         assertEquals(PanePrompt.State.Reading, prompt.state)
         screen = Result.success(asking("npm run lint"))
         refresh.join()
-        assertEquals("npm run lint\nDo you want to proceed?", shown?.question)
+        assertEquals(question("npm run lint"), shown?.question)
     }
 
     @Test fun aFailedDeliveryKeepsThePrompt() = runTest {

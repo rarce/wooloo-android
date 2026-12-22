@@ -7,6 +7,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
@@ -26,6 +27,8 @@ class ComposerDraft {
     /** Images still being copied; they join [images] even if the sheet closes meanwhile. */
     var preparing by mutableIntStateOf(0)
     val uploads = AttachmentUploads()
+    /** Being sent, which goes on if the sheet closes: opened again, it must not send twice. */
+    var sending by mutableStateOf(false)
 
     /** The terminal it was written for, once known: herdr could give a closed pane's id to a new one. */
     internal var terminalId = ""

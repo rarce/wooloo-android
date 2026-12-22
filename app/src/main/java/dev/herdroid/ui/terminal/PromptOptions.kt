@@ -1,6 +1,7 @@
 package dev.herdroid.ui.terminal
 
 import androidx.compose.runtime.Immutable
+import dev.herdroid.terminal.CharWidth
 import dev.herdroid.terminal.KeyEncoder
 import dev.herdroid.terminal.SpecialKey
 
@@ -94,8 +95,13 @@ internal fun parsePromptOptions(rows: Sequence<String>): List<PromptOption> = pa
  */
 internal fun parsePrompt(rows: Sequence<String>): PromptOptions = locatePrompt(rows).prompt
 
-/** A prompt and where it sits: the rows of its first item and of its last item's end, or -1 without one. */
-private class LocatedPrompt(val prompt: PromptOptions, val firstRow: Int = -1, val lastRow: Int = -1)
+/**
+ * A prompt and where it sits: the rows of its first item and of its last item's end, or -1 without
+ * one, and the rows [joined] to the label above them.
+ */
+private class LocatedPrompt(
+    val prompt: PromptOptions, val firstRow: Int = -1, val lastRow: Int = -1, val joined: Set<Int> = emptySet(),
+)
 
 /** [unwrapped]: the terminal's own line wraps are already joined, so a row can be wider than the screen. */
 private fun locatePrompt(rows: Sequence<String>, unwrapped: Boolean = false): LocatedPrompt {
@@ -214,7 +220,7 @@ private fun locatePrompt(rows: Sequence<String>, unwrapped: Boolean = false): Lo
     if (below > MAX_ROWS_BELOW_PROMPT) return LocatedPrompt(PromptOptions())
     var end = lastRow
     while (end + 1 in joined) end++
-    return LocatedPrompt(last, lastStart, end)
+    return LocatedPrompt(last, lastStart, end, joined)
 }
 
 /**
@@ -243,43 +249,131 @@ private fun unboxed(line: String): String {
     return if (text.startsWith("│", lead)) text.replaceRange(lead, lead + 1, " ") else text
 }
 
-/** A prompt read as text: its options and the [question] above them, with what it is about (the command). */
+/**
+ * A prompt read as text. [question] is everything it asks about, to show whole; [text] is the prompt
+ * from its title to its last option, which tells it from any other.
+ */
 @Immutable
-internal data class ScreenPrompt(val prompt: PromptOptions, val question: String)
+internal data class ScreenPrompt(val prompt: PromptOptions, val question: String, val text: String)
 
-/** How far above the options the question's start is looked for. */
-private const val MAX_QUESTION_ROWS = 40
+/** The shortest full-width rule taken for the top of a dialog. */
+private const val MIN_RULE_WIDTH = 20
 
-/** What an agent's output, or an input line, starts with: below a prompt, they mean it was answered. */
-private const val OUTPUT_MARKS = "●⏺•⎿✻>❯›$"
+/** Drawn inside a dialog, around a diff. */
+private const val INNER_RULE_CHARS = "╌┄"
+
+/** What Claude Code titles its permission dialogs. Any other title is unrecognized. */
+private val permissionTitles = setOf(
+    "Bash command", "Edit file", "Create file", "Overwrite file", "Read file", "Fetch", "Tool use",
+)
+private val permissionQuestion = Regex("""Do you want to [^?]+\?""")
+/** The tabs over Claude Code's question forms: "←  ☒ Fruits  ☐ Color  ✔ Submit  →". */
+private val formTabs = Regex("""←\s+[☐☒✔] \S.*\s→""")
+/** Where a dialog says that it doesn't show everything. */
+private val hiddenContent = Regex("""(?:…|\.\.\.)\s*\+?\d+ (?:more )?(?:lines?|rows?)|\bto expand\b""", RegexOption.IGNORE_CASE)
+private val focusedItem = Regex("""\s*[❯›]\s*[1-9][.)]\s.*""")
+/** What an agent's output, or an input line, starts with at the screen's edge. */
+private const val OUTPUT_MARKS = "●⏺⎿✻>❯›$"
+private val keyHint = Regex(
+    """(?:Enter|Esc|Tab|Space|Tab/Arrow keys|Arrow keys|↑/↓|shift\+tab|ctrl\+[a-z]) to """ +
+        """(?:select|navigate|cancel|amend|explain|toggle|edit in \S+(?: \S+)?)""")
 
 /**
  * The prompt an agent is waiting on, from its pane's recent [text] (`pane.read`: history, then the
- * screen, with the terminal's line wraps joined). Read as [parsePrompt] reads the screen, but null
- * whenever the whole prompt isn't there: options cut off the top, no question to show, or output
- * after it, which means it is history.
+ * screen of [screenRows] rows, with the terminal's line wraps joined). It fails closed, as an answer
+ * may approve a command: null unless the whole prompt is known, from the rule and title that open it
+ * through every option to nothing but its key hints, and all of it is on the screen. Rows further up
+ * may be what is left of another prompt.
  */
-internal fun parseScreenPrompt(text: String): ScreenPrompt? {
-    val rows = text.replace('\u00a0', ' ').lines()
+internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
+    val raw = text.removeSuffix("\n").lines().map { it.trimEnd() }
+    val rows = raw.map { it.replace('\u00a0', ' ') }
     val located = locatePrompt(rows.asSequence(), unwrapped = true)
-    if (located.prompt.options.firstOrNull()?.number != 1) return null
-    val movedOn = rows.drop(located.lastRow + 1).any { row ->
-        val line = unboxed(row).trimStart()
-        line.isNotEmpty() && line[0] in OUTPUT_MARKS && advanceItem.matchEntire(line) == null
-    }
-    if (movedOn) return null
-    val question = questionAbove(rows, located.firstRow)
-    return if (question.isBlank()) null else ScreenPrompt(located.prompt, question)
+    val options = located.prompt.options
+    if (options.firstOrNull()?.number != 1) return null
+    val top = (located.firstRow - 1 downTo 0).firstOrNull { isScreenRule(rows[it]) } ?: return null
+    val width = rows[top].length
+    if (rows.any { isScreenRule(it) && it.length > width }) return null
+    if ((top until rows.size).sumOf { screenRowsOf(rows[it], width) } > screenRows) return null
+
+    val body = rows.subList(top + 1, located.firstRow)
+    if (!isPermission(body) && !isQuestionForm(body)) return null
+    if (body.any { hiddenContent.containsMatchIn(it) || focusedItem.matches(it) }) return null
+    val described = describesOptions(rows, located) ?: return null
+    if (!endsAt(rows, located)) return null
+
+    val end = if (described) located.lastRow else located.firstRow - 1
+    // Rules as wide as the pane would wrap: shortened, and indented like the text they separate.
+    val question = raw.subList(top + 1, end + 1).map { if (isInnerRule(it) || isScreenRule(it)) " " + it.trim().take(4) else it }
+    return ScreenPrompt(located.prompt, question.joinToString("\n").trimIndent(),
+        raw.subList(top + 1, located.lastRow + 1).joinToString("\n"))
 }
 
-/** The text above the prompt's [item] row, up to the rule that opens the prompt, or else its nearest paragraph. */
-private fun questionAbove(rows: List<String>, item: Int): String {
-    val above = rows.subList(maxOf(0, item - MAX_QUESTION_ROWS), item).map(::unboxed)
-    fun isRule(row: Int) = above[row].isNotBlank() && above[row].trim().all { it in RULE_CHARS }
-    var end = above.size
-    while (end > 0 && (above[end - 1].isBlank() || isRule(end - 1))) end--
-    val top = (end - 1 downTo 0).firstOrNull { isRule(it) } ?: (end - 1 downTo 0).firstOrNull { above[it].isBlank() } ?: -1
-    return above.subList(top + 1, end).filter { it.isNotBlank() }.joinToString("\n").trimIndent()
+private fun isScreenRule(row: String) = row.length >= MIN_RULE_WIDTH && row.all { it == '─' }
+
+private fun isInnerRule(row: String) = row.isNotBlank() && row.trim().all { it in INNER_RULE_CHARS }
+
+private fun indentOf(row: String) = row.length - row.trimStart().length
+
+/** How many rows a joined [row] takes on a screen [width] wide. */
+private fun screenRowsOf(row: String, width: Int): Int {
+    val cells = row.codePoints().map(CharWidth::of).sum()
+    return maxOf(1, (cells + width - 1) / width)
+}
+
+/** A known title, what is to be approved (indented under it), then "Do you want to …?". */
+private fun isPermission(body: List<String>): Boolean {
+    if (body.firstOrNull()?.trim() !in permissionTitles) return false
+    if (body.any { it.isNotEmpty() && indentOf(it) == 0 && !isInnerRule(it) }) return false
+    val end = body.indexOfLast { it.isNotBlank() }
+    // The question can wrap at phone width.
+    for (row in end downTo maxOf(1, end - 3)) {
+        if (body[row].isBlank() || isInnerRule(body[row])) return false
+        if (!body[row].trimStart().startsWith("Do you want to ")) continue
+        val question = body.subList(row, end + 1).joinToString(" ") { it.trim() }
+        return permissionQuestion.matches(question) && body.subList(1, row).any { it.isNotBlank() && !isInnerRule(it) }
+    }
+    return false
+}
+
+private fun isQuestionForm(body: List<String>): Boolean =
+    body.isNotEmpty() && formTabs.matches(body[0]) && body.drop(1).any { it.isNotBlank() } &&
+        body.drop(1).none { it.isNotEmpty() && it[0] in OUTPUT_MARKS }
+
+/**
+ * Whether the options say more than their labels, in descriptions under them. Null when a row among
+ * them is neither an option nor part of one. Claude's rule above "Chat about this" is.
+ */
+private fun describesOptions(rows: List<String>, located: LocatedPrompt): Boolean? {
+    val numberColumn = rows[located.firstRow].indexOfFirst { it.isDigit() }
+    val labels = located.prompt.options.map { it.label }
+    var described = false
+    for (row in located.firstRow..located.lastRow) {
+        val line = rows[row]
+        val text = line.trimStart()
+        when {
+            text.isEmpty() || row in located.joined || advanceItem.matches(text) -> Unit
+            isScreenRule(line) -> {
+                val next = rows.subList(row + 1, located.lastRow + 1).firstOrNull { it.isNotBlank() }?.trimStart()
+                if (next?.let(promptItem::matchEntire)?.groupValues?.get(3) != "Chat about this") return null
+            }
+            indentOf(line) > numberColumn + 1 -> if (text !in labels) described = true
+            !promptItem.matches(text) -> return null
+        }
+    }
+    return described
+}
+
+/** Whether nothing but the dialog's closing rule or key hints follows its options. */
+private fun endsAt(rows: List<String>, located: LocatedPrompt): Boolean {
+    var rest = rows.drop(located.lastRow + 1).filter { it.isNotBlank() }
+    val ruled = rest.firstOrNull()?.let(::isScreenRule) == true
+    if (ruled) rest = rest.drop(1)
+    if (rest.isEmpty()) return ruled || isSubmitMenu(located.prompt.options)
+    // Joined: they wrap at phone width.
+    val hints = rest.joinToString(" ") { it.trim() }.split(" · ")
+    // An editor's name could be anything, so it can't come last, where other text would join it.
+    return hints.all(keyHint::matches) && !hints.last().contains(" to edit in ")
 }
 
 /** Whether any of an agent's [names] says it is Claude Code, whose prompts take some keys their own way. */

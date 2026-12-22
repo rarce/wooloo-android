@@ -62,6 +62,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -102,7 +103,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.herdroid.herdr.AgentStatus
 
@@ -165,10 +165,10 @@ fun ComposerSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var sending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     val draft = remember(drafts, draftKey, terminalId) { drafts.of(draftKey, terminalId) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !sending })
+    val sending = draft.sending
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !draft.sending })
     val text = draft.text
     val images = draft.images
     val focus = remember { FocusRequester() }
@@ -182,7 +182,7 @@ fun ComposerSheet(
     val attachBlocked by rememberUpdatedState(shellWatching)
 
     fun attach(uri: Uri): Boolean {
-        if (sending || attachBlocked || images.size + draft.preparing >= MAX_IMAGES) return false
+        if (draft.sending || attachBlocked || images.size + draft.preparing >= MAX_IMAGES) return false
         // Started at once and not cancelled with the sheet: the image belongs to the draft.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             draft.preparing++
@@ -253,15 +253,14 @@ fun ComposerSheet(
                 @Composable
                 fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier, allowed: (QuickReply) -> Boolean = { true }) {
                     // Wrapped, never scrolled sideways: every answer (and "No, and tell Claude…") stays in
-                    // view, its whole label wrapping (a chip is as wide as the sheet at most) before any ellipsis.
+                    // view, its whole label wrapping (a chip is as wide as the sheet at most), never cut short.
                     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         replies.forEach { reply ->
                             AssistChip(
                                 enabled = !sending && !watchOnly && allowed(reply),
                                 onClick = { onQuickReply(reply) },
                                 label = {
-                                    Text(reply.label, maxLines = 4, overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(vertical = 4.dp))
+                                    Text(reply.label, modifier = Modifier.padding(vertical = 4.dp))
                                 },
                             )
                         }
@@ -358,22 +357,27 @@ fun ComposerSheet(
                     FilledIconButton(
                         enabled = canSend,
                         onClick = send@ {
-                            if (sending) return@send
-                            sending = true
+                            if (draft.sending) return@send
+                            draft.sending = true
                             sendError = null
                             val message = text.text.toString()
                             val attachments = images.toList()
-                            scope.launch {
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
-                                    onSend(message, attachments, draft.uploads).getOrThrow()
-                                    text.clearText()
-                                    images.clear()
-                                    withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
-                                    sending = false
-                                    onDismiss()
+                                    // To the end even if the screen goes away: a message that was
+                                    // delivered must not come back as a draft and be sent again.
+                                    withContext(NonCancellable) {
+                                        onSend(message, attachments, draft.uploads).getOrThrow()
+                                        text.clearText()
+                                        images.clear()
+                                        draft.sending = false
+                                        withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
+                                    }
+                                    // Only this sheet: by now another one may be open.
+                                    if (isActive) onDismiss()
                                 } catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { sendError = e.message ?: "Couldn't send the message" }
-                                finally { sending = false }
+                                finally { draft.sending = false }
                             }
                         },
                     ) {

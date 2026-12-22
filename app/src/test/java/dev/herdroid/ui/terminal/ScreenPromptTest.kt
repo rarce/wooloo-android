@@ -1,77 +1,163 @@
 package dev.herdroid.ui.terminal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** An agent's prompt read from its pane's recent text (`pane.read`), instead of from a live terminal. */
+/**
+ * An agent's prompt read from its pane's recent text (`pane.read`), instead of from a live terminal.
+ * Only the question forms are captures. The Bash, edit, plan and Codex layouts are synthetic.
+ */
 class ScreenPromptTest {
     private val rule = "─".repeat(40)
+    private val dashes = "╌".repeat(40)
+    private val hints = listOf("", " Esc to cancel · Tab to amend")
 
-    private fun permission(command: String) = listOf(
-        rule, " Bash command", "", "   $command", "", " Do you want to proceed?",
-        " ❯ 1. Yes", "   2. No, and tell Claude what to do differently (esc)", "", " Esc to cancel · Tab to amend",
+    private fun options(question: String = "Do you want to proceed?") =
+        listOf(" $question", " ❯ 1. Yes", "   2. No, and tell Claude what to do differently (esc)")
+
+    /** Synthetic. */
+    private fun bash(vararg command: String, below: List<String> = hints) =
+        listOf(rule, " Bash command", "") + command.map { "   $it" } + "" + options() + below
+
+    /** Synthetic. */
+    private fun edit(vararg diff: String) =
+        listOf(rule, " Edit file", " src/auth.ts", dashes) + diff + dashes +
+            options("Do you want to make this edit to auth.ts?") + hints
+
+    /** Synthetic. */
+    private fun codex(command: String) = listOf(
+        "  Would you like to run the following command?", "", "  $ $command", "", "  echo done", "",
+        "› 1. Yes, proceed (y)", "  2. No, and tell Codex what to do differently (esc)", "",
+        "  Press enter to confirm or esc to cancel",
     )
 
-    private fun read(vararg blocks: List<String>) = parseScreenPrompt(blocks.toList().flatten().joinToString("\n"))
+    private fun read(vararg blocks: List<String>, screenRows: Int = 50) =
+        parseScreenPrompt(blocks.toList().flatten().joinToString("\n"), screenRows)
 
     @Test fun showsWhatThePromptIsAbout() {
-        val prompt = read(listOf("● Running the migration", ""), permission("npm run migrate"))!!
-        assertEquals(listOf("Bash command", "  npm run migrate", "Do you want to proceed?"), prompt.question.lines())
+        val prompt = read(listOf("● Running the migration", ""), bash("npm run migrate"))!!
+        assertEquals(listOf("Bash command", "", "  npm run migrate", "", "Do you want to proceed?"), prompt.question.lines())
         assertEquals(listOf("Yes", "No, and tell Claude what to do differently (esc)"), prompt.prompt.options.map { it.label })
     }
 
-    @Test fun anAnsweredPromptInTheHistoryIsNotAPrompt() {
-        // Right above the screen's end, where the rows below it alone wouldn't rule it out.
-        assertNull(read(permission("npm run migrate"), listOf("● Done")))
-        assertNull(read(permission("npm run migrate"), listOf("  ⎿  Migrated 3 tables")))
-        assertNull(read(permission("npm run migrate"), listOf(rule, "> ", rule)))
-        assertNull(read(permission("npm run migrate"), List(20) { "row $it" }))
+    @Test fun claudesQuestionFormsReadAsOnTheTerminal() {
+        val captures = listOf(
+            "01-initial" to "Which fruits do you like?", "08-focus-next" to "Which fruits do you like?",
+            "09-q2-after-next" to "Pick a color", "12-review" to "Review your answers",
+            "20-single-initial" to "Which tools?", "22-single-focus-submit" to "Which tools?",
+            "23-single-after-submit" to "Review your answers", "40-focus-chat" to "Which fruits do you like?",
+            "51-digit2-on-type" to "Which fruits do you like?",
+        )
+        captures.forEach { (name, question) ->
+            val rows = claudeMultiSelectScreen(name)
+            val screen = parseScreenPrompt(rows.joinToString("\n"), rows.size)
+            assertEquals(name, claudeMultiSelectFrame(name), screen?.prompt)
+            assertTrue(name, screen!!.question.contains(question))
+        }
+    }
+
+    @Test fun editsWithDifferentDiffsDiffer() {
+        val first = read(edit(" 12 -const ttl = 60", " 12 +const ttl = 30"))!!
+        val second = read(edit(" 12 -const ttl = 60", " 12 +const ttl = 0"))!!
+        assertTrue(first.question.contains("+const ttl = 30"))
+        assertTrue(first.question.startsWith("Edit file"))
+        assertEquals(first.prompt, second.prompt)
+        assertNotEquals(first, second)
+    }
+
+    @Test fun commandsThatOnlyDifferInTheirLastLineDiffer() {
+        val shared = Array(45) { "echo $it" }
+        val first = read(bash(*shared, "ls"), screenRows = 80)!!
+        val second = read(bash(*shared, "rm -rf ~"), screenRows = 80)!!
+        assertTrue(second.question.contains("rm -rf ~"))
+        assertTrue(second.question.contains("echo 0\n"))
+        assertNotEquals(first, second)
+    }
+
+    @Test fun aPromptTallerThanTheScreenIsUnrecognized() {
+        val tall = bash(*Array(60) { "echo $it" })
+        assertNull("its top isn't in what was read", read(tall.takeLast(50)))
+        assertNull("its top is history, maybe another prompt's", read(tall))
+        // The joined command is one row of text, but took more than the screen's 50.
+        assertNull(read(bash("x".repeat(40 * 50))))
+    }
+
+    @Test fun anOldPromptsTopIsNotJoinedToTheCurrentOnesEnd() {
+        // The current prompt's own top is missing.
+        assertNull(read(bash("ls"), listOf("   echo more", "   rm -rf ~", ""), options(), hints))
+        assertNull(read(bash("ls"), listOf("● Done", "   rm -rf ~", ""), options(), hints))
+    }
+
+    @Test fun promptsWithoutAKnownStartAreUnrecognized() {
+        assertNull("Codex", read(codex("rm -rf a")))
+        assertNull("Codex", read(codex("ls")))
+        assertNull("a plan", read(listOf(rule, " Ready to code?", "   the plan", ""), options("Do you want to go ahead?"), hints))
+        assertNull(read(options(), hints))
+        assertNull("a question that isn't Claude's", read(listOf(rule, " Bash command", "   ls", ""), options("Sure?"), hints))
+        assertNull("no command", read(listOf(rule, " Bash command", ""), options(), hints))
+        assertNull(read(listOf("❯ 1. Yes", "  2. No")))
+        assertNull(read(listOf(rule, "Pick one", "  2. Blue", "❯ 3. Red")))
+        assertNull(read(listOf("Continue? (y/n)")))
+        assertNull(parseScreenPrompt("", 50))
+    }
+
+    @Test fun aPromptThatHidesPartOfItselfIsUnrecognized() {
+        assertNull(read(bash("cat <<EOF", "… +20 lines")))
+        assertNull(read(bash("cat <<EOF", "ctrl+o to expand")))
+    }
+
+    @Test fun anythingUnknownBelowTheOptionsIsUnrecognized() {
+        val below = listOf(
+            listOf("Overwrite the production database? (y/n)"),
+            listOf("Delete branch?", "  Yes", "  No"),
+            listOf("     Delete branch? (y/n)"),
+            listOf("✶ Thinking…"),
+            listOf("● Done"),
+            listOf("  ⎿  Migrated 3 tables"),
+            listOf(rule, "> ", rule),
+            List(20) { "row $it" },
+        )
+        below.forEach { rows ->
+            assertNull("$rows", read(bash("ls"), rows))
+            assertNull("$rows", read(bash("ls", below = emptyList()), rows))
+        }
+        assertNull("still being drawn", read(bash("ls", below = emptyList())))
+        // The rows of a hint wrapped at phone width are joined; other text isn't.
+        assertTrue(read(bash("ls", below = listOf("", " Esc to cancel · Tab to", " amend"))) != null)
+        assertNull(read(bash("ls", below = listOf("", " Esc to cancel · ctrl+g to edit in", " Zed Continue?"))))
+    }
+
+    @Test fun aNumberedMessageIsNotAPrompt() {
+        assertNull(read(listOf("❯ 1. fix", "  2. commit", "Continue? (y/n)")))
+        assertNull(read(listOf(rule, "❯ 1. fix", "  2. commit", rule)))
     }
 
     @Test fun theCurrentPromptWinsOverAnOldOne() {
-        val prompt = read(permission("npm run migrate"), listOf("● Migrated", ""), permission("rm -rf dist"))!!
+        val prompt = read(bash("npm run migrate"), listOf("● Migrated", ""), bash("rm -rf dist"))!!
         assertTrue(prompt.question.contains("rm -rf dist"))
         assertTrue(!prompt.question.contains("migrate"))
     }
 
-    @Test fun theSameOptionsForAnotherCommandAreAnotherPrompt() {
-        val first = read(permission("npm run migrate"))!!
-        val second = read(permission("rm -rf dist"))!!
-        assertEquals(first.prompt, second.prompt)
-        assertTrue(first != second)
-    }
-
-    @Test fun aLongOptionWhoseWrapsWereJoinedStaysOneLabel() {
+    @Test fun aLongOptionStaysOneLabel() {
+        fun labels(vararg options: String) =
+            read(listOf(rule, " Bash command", "   ls", " Do you want to proceed?"), options.toList(), hints)!!
+                .prompt.options.map { it.label }
         // Wider than the 40-column screen: `recent_unwrapped` joined what the terminal wrapped.
         val long = "Yes, and don't ask again for npm run commands in /home/me/src/api"
-        val prompt = read(listOf(rule, "Do you want to proceed?", "❯ 1. Yes", "  2. $long", "  3. No", "Esc to cancel"))!!
-        assertEquals(listOf("Yes", long, "No"), prompt.prompt.options.map { it.label })
+        assertEquals(listOf("Yes", long, "No"), labels(" ❯ 1. Yes", "   2. $long", "   3. No"))
+        // Wrapped by the program instead.
+        assertEquals(listOf("Yes", "No, and tell Claude what to do differently (esc)"),
+            labels(" ❯ 1. Yes", "   2. No, and tell Claude what to do", "      differently (esc)"))
     }
 
-    @Test fun aFooterUnderAJoinedOptionIsNotPartOfIt() {
-        // 48 columns: its last row on the 40-column screen had 8, with room for "Esc".
-        val long = "Yes, and don't ask again for these commands"
-        assertEquals(48, "  2. $long".length)
-        val prompt = read(listOf(rule, "Do you want to proceed?", "❯ 1. Yes", "  2. $long", "Esc to cancel"))!!
-        assertEquals(listOf("Yes", long), prompt.prompt.options.map { it.label })
-    }
-
-    @Test fun withoutAQuestionOrItsFirstOptionNothingIsRecognized() {
-        assertNull(read(listOf("❯ 1. Yes", "  2. No")))
-        assertNull(read(listOf("Pick one", "  2. Blue", "❯ 3. Red")))
-        assertNull(read(listOf("Continue? (y/n)")))
-        assertNull(parseScreenPrompt(""))
-    }
-
-    @Test fun claudesQuestionFormsReadAsOnTheTerminal() {
-        listOf("01-initial" to "Which fruits do you like?", "09-q2-after-next" to "Pick a color",
-            "12-review" to "Review your answers", "40-focus-chat" to "Which fruits do you like?",
-            "22-single-focus-submit" to "Which tools?").forEach { (name, question) ->
-            val screen = parseScreenPrompt(claudeMultiSelectScreen(name).joinToString("\n"))
-            assertEquals(name, claudeMultiSelectFrame(name), screen?.prompt)
-            assertTrue(name, screen!!.question.contains(question))
-        }
+    @Test fun whatAnOptionDescribesIsShownAndCompared() {
+        fun form(description: String) = read(listOf(rule, "←  ☐ Target  ✔ Submit  →", "", "Where to?", "",
+            "❯ 1. Staging", "     $description", "  2. Nowhere", rule, "  3. Chat about this", "",
+            "Enter to select · ↑/↓ to navigate · Esc to cancel"))!!
+        assertTrue(form("Drops its tables first").question.contains("Drops its tables first"))
+        assertNotEquals(form("Drops its tables first"), form("Keeps its tables"))
     }
 }

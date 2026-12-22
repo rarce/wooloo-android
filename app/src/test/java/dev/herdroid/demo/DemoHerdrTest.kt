@@ -94,7 +94,7 @@ class DemoHerdrTest {
 
     @Test(timeout = 10_000) fun readingABlockedPaneEndsWithItsPromptUntilItIsAnswered(): Unit = runBlocking {
         val blocked = api.snapshot().agents.first { it.agentStatus == AgentStatus.BLOCKED }
-        val prompt = parseScreenPrompt(api.readPane(blocked.paneId, lines = 24))!!
+        val prompt = parseScreenPrompt(api.readPane(blocked.paneId, lines = 24), 24)!!
         assertTrue(prompt.question.endsWith("Do you want to proceed?"))
         assertEquals(listOf(1, 2, 3), prompt.prompt.options.map { it.number })
         assertEquals("Yes", prompt.prompt.options.first().label)
@@ -102,7 +102,7 @@ class DemoHerdrTest {
         api.sendText(blocked.paneId, "1")
         val after = api.readPane(blocked.paneId)
         assertFalse(after.contains("Do you want to proceed?"))
-        assertNull(parseScreenPrompt(after))
+        assertNull(parseScreenPrompt(after, 24))
         // An agent that isn't asking shows its input box instead.
         assertTrue(after.trimEnd().endsWith("─"))
     }

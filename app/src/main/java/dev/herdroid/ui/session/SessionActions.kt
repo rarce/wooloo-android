@@ -27,7 +27,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,6 +38,7 @@ import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.PaneInfo
+import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.WorkspaceInfo
 import dev.herdroid.ui.components.ComposerDrafts
@@ -61,9 +61,12 @@ import dev.herdroid.ui.terminal.paneRectIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** How many lines to read for an agent's prompt when its pane's height isn't known. */
-private const val PROMPT_LINES = 60
-private const val MIN_PROMPT_LINES = 24
+/** The height of a pane's screen, or 0 when it isn't known. */
+internal fun paneRows(snapshot: SessionSnapshot?, paneId: String): Int {
+    val pane = snapshot?.pane(paneId) ?: return 0
+    return pane.scroll?.viewportRows?.takeIf { it > 0 }
+        ?: paneRectIn(snapshot.layout(pane.tabId), paneId)?.height ?: 0
+}
 
 /** The terminal composer's answers, also marking what is checked: here no terminal shows it. */
 internal fun paneAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
@@ -123,6 +126,7 @@ internal fun SessionOverlays(
     onOpenPane: (String) -> Unit,
     drafts: ComposerDrafts = ComposerDrafts.shared,
     readPane: suspend (paneId: String, lines: Int) -> Result<String> = connection::readPane,
+    screenRows: (SessionSnapshot?, paneId: String) -> Int = ::paneRows,
     sendQuickReply: suspend (paneId: String, input: String) -> Result<Unit> = connection::sendQuickReply,
 ) {
     val act = ui.act
@@ -153,10 +157,9 @@ internal fun SessionOverlays(
         val health by connection.snapshotHealth.collectAsState()
         val blocked = agent.agentStatus == AgentStatus.BLOCKED
         val pane = snapshot?.pane(agent.paneId)
-        // Only as many lines as the pane shows: older ones are history.
-        val rows by rememberUpdatedState(
-            pane?.let { paneRectIn(snapshot?.layout(it.tabId), it.paneId) }?.height?.coerceAtLeast(MIN_PROMPT_LINES) ?: PROMPT_LINES)
-        val prompt = remember(connection) { PanePrompt { readPane(opened.paneId, rows) } }
+        val prompt = remember(connection) {
+            PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }) { lines -> readPane(opened.paneId, lines) }
+        }
         LaunchedEffect(prompt, blocked, agent.stateChangeSeq, status == ConnectionStatus.Connected) {
             if (blocked) prompt.refresh()
         }
