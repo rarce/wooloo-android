@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.terminal.ScreenPrompt
@@ -54,7 +55,7 @@ internal class PanePrompt(private val read: suspend () -> Result<String>) {
      * go, and so do all the keys when no prompt is shown.
      */
     suspend fun send(reply: QuickReply, shown: ScreenPrompt?, deliver: suspend (String) -> Result<Unit>): Result<Unit> {
-        if (reply in AgentKeyReplies && (shown == null || reply.input in CANCEL_KEYS)) return deliver(reply.input)
+        if (reply in AgentKeyReplies && (shown == null || reply.input in CancelInputs)) return deliver(reply.input)
         return lock.withLock {
             // Answered already (a second tap), or replaced since the tap.
             if (shown == null || (state as? State.Shown)?.screen != shown) return@withLock Result.failure(PromptChangedException())
@@ -78,6 +79,5 @@ internal class PanePrompt(private val read: suspend () -> Result<String>) {
     private companion object {
         const val READS = 4
         const val READ_INTERVAL_MS = 400L
-        val CANCEL_KEYS = setOf("\u001b", "\u0003")
     }
 }

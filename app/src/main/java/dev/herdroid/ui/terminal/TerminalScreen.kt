@@ -150,9 +150,11 @@ import dev.herdroid.terminal.TerminalViewListener
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
+import dev.herdroid.ui.components.DiscardClosedPaneDrafts
 import dev.herdroid.ui.components.DraftKey
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.ShellQuickReplies
+import dev.herdroid.ui.components.openPanes
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
 import dev.herdroid.ui.components.QuickReply
@@ -525,6 +527,7 @@ private fun TerminalScreenContent(
     }
 
     ConnectionPrompts(connection, prompt)
+    DiscardClosedPaneDrafts(connection, ComposerDrafts.shared)
 
     if (readingTerminal) {
         TerminalTextDialog(
@@ -549,6 +552,7 @@ private fun TerminalScreenContent(
             snackbar = replies,
             drafts = ComposerDrafts.shared,
             draftKey = DraftKey(hostId, connection.profile.session, paneId),
+            terminalId = openPanes(status, snapshotHealth, snapshot)?.get(paneId).orEmpty(),
             onQuickReply = { reply ->
                 val current = controller.promptOptions
                 val result = controller.sendReply(reply, claudeAgent)

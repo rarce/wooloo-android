@@ -127,6 +127,9 @@ val ShellQuickReplies = listOf(
     QuickReply("q", "q"),
 )
 
+/** Esc and Ctrl-C only ever cancel; any other key can answer a prompt (Enter takes the focused option). */
+internal val CancelInputs = setOf("\u001b", "\u0003")
+
 /**
  * The comfortable way to talk to an agent from a phone: a real multi-line text field with
  * autocorrect, swipe typing and voice input, sent as one prompt. Typing into a TUI
@@ -135,7 +138,8 @@ val ShellQuickReplies = listOf(
  *
  * What is written stays in [drafts] under [draftKey] until it is sent, however the sheet closes.
  * An agent's prompt shows as its [question] and [answers]; while it is being read ([readingPrompt])
- * or when it can't be ([onOpenTerminal], which leads to it), no answer is offered.
+ * or when it can't be ([onOpenTerminal], which leads to it), no answer is offered and only the keys
+ * that cancel work: the others would answer it unseen.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -156,12 +160,14 @@ fun ComposerSheet(
     onOpenTerminal: (() -> Unit)? = null,
     drafts: ComposerDrafts = remember { ComposerDrafts() },
     draftKey: DraftKey = DraftKey("", "", ""),
+    /** The pane's terminal in a current snapshot; empty when it isn't known now, which keeps the draft. */
+    terminalId: String = "",
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
-    val draft = remember(drafts, draftKey) { drafts.of(draftKey) }
+    val draft = remember(drafts, draftKey, terminalId) { drafts.of(draftKey, terminalId) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !sending })
     val text = draft.text
     val images = draft.images
@@ -180,7 +186,7 @@ fun ComposerSheet(
         // Started at once and not cancelled with the sheet: the image belongs to the draft.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             draft.preparing++
-            try { withContext(NonCancellable) { images += ImageAttachments.prepare(context, uri) } }
+            try { withContext(NonCancellable) { draft.add(ImageAttachments.prepare(context, uri)) } }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 scope.launch {
@@ -202,7 +208,7 @@ fun ComposerSheet(
         uris.take(MAX_IMAGES - images.size).forEach { attach(it) }
     }
     // Images committed by the keyboard (Gboard clipboard, screenshots, stickers) or pasted.
-    val receiver = remember {
+    val receiver = remember(draft) {
         ReceiveContentListener { content ->
             if (!content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
             content.consume { item -> item.uri?.let { attach(it) } ?: false }
@@ -245,13 +251,13 @@ fun ComposerSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 @Composable
-                fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier) {
+                fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier, allowed: (QuickReply) -> Boolean = { true }) {
                     // Wrapped, never scrolled sideways: every answer (and "No, and tell Claude…") stays in
                     // view, its whole label wrapping (a chip is as wide as the sheet at most) before any ellipsis.
                     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         replies.forEach { reply ->
                             AssistChip(
-                                enabled = !sending && !watchOnly,
+                                enabled = !sending && !watchOnly && allowed(reply),
                                 onClick = { onQuickReply(reply) },
                                 label = {
                                     Text(reply.label, maxLines = 4, overflow = TextOverflow.Ellipsis,
@@ -281,6 +287,7 @@ fun ComposerSheet(
                             OutlinedButton(onClick = onOpenTerminal, enabled = !sending) { Text("Open terminal to answer") }
                         }
                     }
+                    val unseenPrompt = readingPrompt || onOpenTerminal != null
                     Column(Modifier.semantics { isTraversalGroup = true }) {
                         Text(
                             "Keys",
@@ -288,7 +295,12 @@ fun ComposerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.semantics { heading() },
                         )
-                        replies(AgentKeyReplies)
+                        replies(AgentKeyReplies) { !unseenPrompt || it.input in CancelInputs }
+                        if (unseenPrompt) Text(
+                            "Enter, y, n and ⇧Tab are off: they could answer a question you can't see here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 } else {
                     replies(ShellQuickReplies)

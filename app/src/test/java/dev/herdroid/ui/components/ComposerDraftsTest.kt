@@ -1,5 +1,12 @@
 package dev.herdroid.ui.components
 
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,21 +21,32 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.core.app.ActivityOptionsCompat
+import dev.herdroid.connection.ConnectionStatus
+import dev.herdroid.connection.SnapshotHealth
+import dev.herdroid.herdr.PaneInfo
+import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 
 /** What is written in a composer outlives its sheet, for its own pane only. */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w393dp-h851dp", application = android.app.Application::class)
 class ComposerDraftsTest {
     @get:Rule val compose = createComposeRule()
@@ -112,6 +130,119 @@ class ComposerDraftsTest {
         compose.onNode(hasSetTextAction()).performTextClearance()
         open(null)
         assertEquals("", written(first))
+    }
+
+    private fun imageFile(name: String) =
+        File(RuntimeEnvironment.getApplication().cacheDir, name).apply { writeBytes(ByteArray(8)) }
+
+    private fun draft(key: DraftKey, terminalId: String, image: File): ComposerDraft =
+        drafts.of(key, terminalId).also { it.add(image) }
+
+    @Test fun aClosedPanesDraftIsDiscardedWithItsImages() {
+        val second = first.copy(paneId = "p2")
+        val otherSession = first.copy(session = "work")
+        val otherHost = first.copy(hostId = "other")
+        val keys = listOf(first, second, otherSession, otherHost)
+        val images = keys.mapIndexed { i, key -> imageFile("pane-$i.png").also { draft(key, "term-$i", it) } }
+        drafts.retainPanes("host", "default", mapOf("p1" to "term-0", "p2" to "term-1"))
+        assertEquals(images.toSet(), drafts.images)
+        drafts.retainPanes("host", "default", mapOf("p2" to "term-1"))
+        assertEquals(images.drop(1).toSet(), drafts.images)
+        assertEquals(listOf(false, true, true, true), images.map { it.exists() })
+    }
+
+    @Test fun aReusedPaneIdStartsEmpty() {
+        val image = imageFile("reused.png")
+        val old = draft(first, "term-1", image)
+        // Offline, or without an id in the snapshot, the terminal isn't known: still the same draft.
+        assertTrue(drafts.of(first) === old)
+        drafts.retainPanes("host", "default", mapOf("p1" to ""))
+        assertTrue(drafts.of(first, "term-1") === old)
+        val new = drafts.of(first, "term-2")
+        assertTrue(new !== old)
+        assertTrue(new.images.isEmpty())
+        assertFalse(image.exists())
+        drafts.retainPanes("host", "default", mapOf("p1" to "term-3"))
+        assertTrue(drafts.of(first) !== new)
+    }
+
+    @Test fun aPaneNoSnapshotHasShownYetKeepsItsDraft() {
+        val draft = drafts.of(first)
+        drafts.retainPanes("host", "default", emptyMap())
+        assertTrue(drafts.of(first) === draft)
+        drafts.retainPanes("host", "default", mapOf("p1" to "term-1"))
+        assertTrue("its terminal became known", drafts.of(first, "term-1") === draft)
+        drafts.retainPanes("host", "default", emptyMap())
+        assertTrue(drafts.of(first) !== draft)
+    }
+
+    @Test fun onlyACurrentSnapshotSaysWhichPanesAreOpen() {
+        val snapshot = SessionSnapshot(panes = listOf(PaneInfo("p1", "term-1", "w1", "t1")))
+        val fresh = SnapshotHealth(stale = false)
+        assertEquals(mapOf("p1" to "term-1"), openPanes(ConnectionStatus.Connected, fresh, snapshot))
+        assertNull(openPanes(ConnectionStatus.Reconnecting(1, "lost", 0), fresh, snapshot))
+        assertNull(openPanes(ConnectionStatus.Connected, SnapshotHealth(stale = true), snapshot))
+        assertNull(openPanes(ConnectionStatus.Connected, fresh, null))
+        assertNull(openPanes(ConnectionStatus.Connected, fresh, snapshot.copy(layoutUnreadable = true)))
+    }
+
+    @Test fun aRemovedMachinesDraftsAreDiscarded() {
+        val removed = imageFile("removed.png")
+        val kept = imageFile("kept.png")
+        draft(first, "term-1", removed)
+        draft(first.copy(hostId = "other"), "term-1", kept)
+        drafts.discardHost("host")
+        assertEquals(setOf(kept), drafts.images)
+        assertFalse(removed.exists())
+    }
+
+    @Test fun anImageReadyAfterItsPaneClosedIsDeleted() {
+        val draft = drafts.of(first, "term-1")
+        drafts.discardHost("host")
+        val late = imageFile("late.png")
+        draft.add(late)
+        assertFalse(late.exists())
+        assertTrue(draft.images.isEmpty())
+    }
+
+    @Test fun anImageStillBeingPreparedWhenTheSheetClosesJoinsTheDraft() {
+        val uri = Uri.parse("content://photos/1")
+        val png = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val ready = CountDownLatch(1)
+        shadowOf(RuntimeEnvironment.getApplication().contentResolver).registerInputStreamSupplier(uri) {
+            ready.await()
+            png.inputStream()
+        }
+        // The photo picker answers at once with that image.
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                dispatchResult(requestCode, listOf(uri))
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        compose.setContent {
+            WoolooMobileTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    shownFor?.let { key ->
+                        ComposerSheet("Message", null, true, onDismiss = { shownFor = null }, onQuickReply = {},
+                            onSend = { _, _, _ -> result }, drafts = drafts, draftKey = key)
+                    }
+                }
+            }
+        }
+        val draft = drafts.of(first)
+        try {
+            compose.onNodeWithContentDescription("Attach image").performClick()
+            compose.runOnIdle { assertEquals(1, draft.preparing) }
+            open(null)
+            compose.runOnIdle { assertTrue(draft.images.isEmpty()) }
+        } finally { ready.countDown() }
+        compose.waitUntil(5_000) { draft.images.size == 1 }
+        compose.runOnIdle { assertEquals(0, draft.preparing) }
+        open(first)
+        compose.onNodeWithContentDescription("Remove image").assertExists()
     }
 
     @Test fun pruningKeepsTheImagesOfLiveDrafts() {

@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -92,6 +93,16 @@ class SpaceComposerTest {
         compose.onAllNodes(hasText(text, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
+    private fun assertAnsweringKeys(enabled: Boolean) {
+        listOf("⏎ Enter", "y", "n", "⇧Tab").forEach { label ->
+            compose.onNodeWithText(label).run { if (enabled) assertIsEnabled() else assertIsNotEnabled() }
+        }
+        // Cancelling never answers.
+        listOf("Esc", "Ctrl‑C").forEach { compose.onNodeWithText(it).assertIsEnabled() }
+        val why = compose.onAllNodes(hasText("Enter, y, n and ⇧Tab are off", substring = true)).fetchSemanticsNodes().size
+        assertEquals(if (enabled) 0 else 1, why)
+    }
+
     private fun assertNoNumberedAnswers() {
         assertEquals(0, compose.onAllNodes(SemanticsMatcher("a numbered answer") { node ->
             node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { it.text.matches(Regex("[1-9]( .*)?")) }
@@ -126,6 +137,7 @@ class SpaceComposerTest {
         show { Result.success("Continue? (y/n)") }
         waitForText("Open terminal to answer")
         assertNoNumberedAnswers()
+        assertAnsweringKeys(enabled = false)
         compose.onNodeWithText("Open terminal to answer").performClick()
         compose.runOnIdle {
             assertEquals(listOf("p1"), opened)
@@ -138,17 +150,28 @@ class SpaceComposerTest {
         show { answer.await() }
         waitForText("Reading the agent's question…")
         assertNoNumberedAnswers()
+        assertAnsweringKeys(enabled = false)
         compose.onNode(hasSetTextAction()).performTextInput("wait")
         compose.onNodeWithContentDescription("Send").assertIsEnabled()
         compose.runOnIdle { answer.complete(Result.success(asking("npm test"))) }
         waitForText("npm test")
         compose.onNodeWithText("wait").assertExists()
+        assertAnsweringKeys(enabled = true)
+    }
+
+    @Test fun aPaneThatCantBeReadTurnsTheAnsweringKeysOff() {
+        show { Result.failure(IllegalStateException("offline")) }
+        waitForText("Open terminal to answer")
+        assertAnsweringKeys(enabled = false)
+        compose.onNodeWithText("Esc").performClick()
+        compose.runOnIdle { assertEquals(listOf("\u001b"), sent) }
     }
 
     @Test fun anAgentThatIsNotBlockedHasNoAnswers() {
         show(agent.copy(agentStatus = AgentStatus.IDLE)) { Result.success(asking("npm test")) }
         waitForText("Keys")
         assertNoNumberedAnswers()
+        assertAnsweringKeys(enabled = true)
         compose.onNodeWithText("Open terminal to answer").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, reads) }
     }
