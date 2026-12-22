@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
@@ -201,7 +204,7 @@ fun TerminalScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TerminalScreenContent(
     hostId: String,
@@ -507,6 +510,9 @@ private fun TerminalScreenContent(
                         snackbar.showSnackbar(InputModeCopy.switched(mode), duration = SnackbarDuration.Short)
                     }
                 },
+                inputEnabled = !controller.readOnly,
+                // A watched pane can't open the keyboard, only hide one left open from before.
+                keyboardEnabled = !controller.readOnly || WindowInsets.isImeVisible,
             )
         }
     }
