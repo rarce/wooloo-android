@@ -39,6 +39,15 @@ class UiPreferences(private val prefs: SharedPreferences) {
     private val _agentQuotaContexts = MutableStateFlow(prefs.getStringSet(KEY_AGENT_QUOTA_CONTEXTS, emptySet()).orEmpty().toSet())
     val agentQuotaContexts: StateFlow<Set<String>> = _agentQuotaContexts.asStateFlow()
 
+    /** The user answered the one-time offer to turn on agent alerts. */
+    private val _alertsOfferAnswered = MutableStateFlow(prefs.getBoolean(KEY_ALERTS_OFFER_ANSWERED, false))
+    val alertsOfferAnswered: StateFlow<Boolean> = _alertsOfferAnswered.asStateFlow()
+
+    fun setAlertsOfferAnswered() {
+        _alertsOfferAnswered.value = true
+        prefs.edit().putBoolean(KEY_ALERTS_OFFER_ANSWERED, true).apply()
+    }
+
     fun setFontSize(sp: Float) {
         _fontSize.value = sp
         prefs.edit().putFloat(KEY_FONT, sp).apply()
@@ -78,6 +87,7 @@ class UiPreferences(private val prefs: SharedPreferences) {
         const val KEY_HAPTICS = "haptics"
         const val KEY_TERMINAL_INPUT_MODE = "terminal_input_mode"
         const val KEY_STATUS_SYMBOLS = "status_symbols"
+        const val KEY_ALERTS_OFFER_ANSWERED = "alerts_offer_answered"
         const val KEY_AGENT_QUOTA_CONTEXTS = "agent_quota_contexts"
     }
 }

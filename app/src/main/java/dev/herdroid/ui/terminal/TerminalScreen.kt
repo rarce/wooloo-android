@@ -1046,7 +1046,7 @@ internal fun alertBanner(alert: AgentAlert, currentPaneId: String, currentWorksp
     val blocked = agent.agentStatus == AgentStatus.BLOCKED
     val elsewhere = agent.workspaceId != currentWorkspaceId
     val where = alert.workspaceLabel?.takeIf { elsewhere }?.let { " in $it" }.orEmpty()
-    val verb = if (blocked) "needs input" else "finished"
+    val verb = if (blocked) "needs you" else "finished"
     return AlertBanner("${agent.displayName}$where $verb", agent.workspaceId, agent.paneId, elsewhere, blocked)
 }
 
@@ -1439,7 +1439,7 @@ private fun PaneOverlay(
                         }
                         state is PaneState.Closed -> {
                             Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Reconnect") }
-                            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to session") }
+                            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to space") }
                         }
                     }
                 }

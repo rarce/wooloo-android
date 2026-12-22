@@ -198,7 +198,7 @@ fun HostsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 StatusDot(waiting.first().agent.agentStatus)
-                                Text("Needs your reply", style = MaterialTheme.typography.titleMedium)
+                                Text("Needs you", style = MaterialTheme.typography.titleMedium)
                                 Text(waiting.size.toString(), Modifier.weight(1f),
                                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)

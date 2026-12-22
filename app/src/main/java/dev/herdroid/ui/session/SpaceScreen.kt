@@ -66,8 +66,6 @@ import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabPanes
-import dev.herdroid.ui.components.SnapshotBanner
-import dev.herdroid.ui.components.ConnectionBanner
 import dev.herdroid.ui.components.ConnectionPrompts
 import dev.herdroid.ui.components.EmptyState
 import dev.herdroid.ui.components.StatusDot
@@ -167,7 +165,8 @@ fun SpaceScreen(
                             FilledTonalButton(onClick = ::popOnce) { Text("Back to spaces") }
                         }
                     } else if (snap == null || workspace == null) {
-                        LoadingOrEmpty(status)
+                        MissingContent(status, snapshotHealth, onRetry = { connection.retryNow() },
+                            onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost)
                     } else {
                         SpaceContent(
                             snapshot = snap,
@@ -183,10 +182,8 @@ fun SpaceScreen(
                 }
             }
             if (layoutLocked) LayoutLockedBanner()
-            ConnectionBanner(status, onRetry = { connection.retryNow() }, onEditHost = onEditHost)
-            if (status == ConnectionStatus.Connected) {
-                SnapshotBanner(snapshotHealth, onRetry = { connection.requestRefresh() })
-            }
+            StatusBanners(status, snapshotHealth, contentMissing = workspace == null, onRetry = { connection.retryNow() },
+                onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost)
         }
     }
 

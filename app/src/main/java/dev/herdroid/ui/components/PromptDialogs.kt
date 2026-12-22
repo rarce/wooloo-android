@@ -1,5 +1,12 @@
 package dev.herdroid.ui.components
 
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.herdroid.connection.Notifier
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -59,7 +66,7 @@ fun ConnectionPrompts(connection: HerdrConnection, prompt: UserPrompt?) {
                 Column {
                     SessionMode.entries.forEach { mode ->
                         val available = mode in prompt.available
-                        val name = if (mode == SessionMode.CORE) "herdr-core" else "Herdr TUI"
+                        val name = if (mode == SessionMode.CORE) "herdr-core" else "herdr TUI"
                         TextButton(enabled = available, onClick = { prompt.answer.complete(mode) }) {
                             Text(if (available) name else "$name · unavailable")
                         }
@@ -73,7 +80,7 @@ fun ConnectionPrompts(connection: HerdrConnection, prompt: UserPrompt?) {
 }
 
 @Composable
-private fun HostKeyDialog(prompt: UserPrompt.HostKey, onResult: (Boolean) -> Unit) {
+internal fun HostKeyDialog(prompt: UserPrompt.HostKey, onResult: (Boolean) -> Unit) {
     val c = prompt.challenge
     val changed = c.previousFingerprint != null
     AlertDialog(
@@ -109,12 +116,39 @@ private fun HostKeyDialog(prompt: UserPrompt.HostKey, onResult: (Boolean) -> Uni
                 }
             }
         },
+        // A changed key may be an attack: refusing it is the prominent answer.
         confirmButton = {
-            Button(onClick = { onResult(true) }) { Text(if (changed) "Trust new key" else "Trust & connect") }
+            if (changed) Button(onClick = { onResult(false) }) { Text("Cancel") }
+            else Button(onClick = { onResult(true) }) { Text("Trust & connect") }
         },
-        dismissButton = { TextButton(onClick = { onResult(false) }) { Text("Cancel") } },
+        dismissButton = {
+            if (changed) {
+                TextButton(
+                    onClick = { onResult(true) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("Trust new key") }
+            } else {
+                TextButton(onClick = { onResult(false) }) { Text("Cancel") }
+            }
+        },
     )
 }
+
+/** Whether Android lets agent alerts show, read again each time the screen resumes (back from Android's settings). */
+@Composable
+internal fun rememberAlertsAllowed(): Boolean {
+    val context = LocalContext.current
+    var allowed by remember(context) { mutableStateOf(Notifier.alertsAllowed(context)) }
+    LifecycleResumeEffect(context) {
+        allowed = Notifier.alertsAllowed(context)
+        onPauseOrDispose {}
+    }
+    return allowed
+}
+
+internal fun Context.openNotificationSettings() = startActivity(
+    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+)
 
 @Composable
 private fun PasswordDialog(prompt: UserPrompt.Password, onResult: (PasswordAnswer?) -> Unit) {

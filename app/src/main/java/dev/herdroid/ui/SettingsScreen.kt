@@ -1,12 +1,12 @@
 package dev.herdroid.ui
 
+import dev.herdroid.ui.components.openNotificationSettings
+import dev.herdroid.ui.components.rememberAlertsAllowed
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -179,14 +179,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
                 },
             )
             ListItem(
-                modifier = Modifier.clickable {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    )
-                },
+                modifier = Modifier.clickable { context.openNotificationSettings() },
                 headlineContent = { Text("Notifications") },
-                supportingContent = { Text("Enable or disable agent alerts in Android settings") },
+                supportingContent = {
+                    if (rememberAlertsAllowed()) Text("Enable or disable agent alerts in Android settings")
+                    else Text("Off: Android is blocking agent alerts. Tap to open Android settings.", color = MaterialTheme.colorScheme.error)
+                },
             )
             ListItem(
                 modifier = Modifier.clickable {

@@ -1,5 +1,22 @@
 package dev.herdroid.ui.session
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.herdroid.connection.Notifier
+import dev.herdroid.connection.SnapshotHealth
+import dev.herdroid.data.UiPreferences
+import dev.herdroid.ui.components.failureTitle
+import dev.herdroid.ui.components.fixedInMachineSettings
 import dev.herdroid.ui.components.ReadableWidth
 import androidx.compose.foundation.background
 import androidx.compose.material3.SnackbarHost
@@ -162,7 +179,8 @@ fun SessionScreen(
                 RefreshBox(connection) {
                     val snap = snapshot
                     when {
-                        snap == null -> LoadingOrEmpty(status)
+                        snap == null -> MissingContent(status, snapshotHealth, onRetry = { connection.retryNow() },
+                            onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost)
                         snap.workspaces.isEmpty() -> if (activeCore != null && layoutLocked) {
                             EmptyState(
                                 icon = Icons.Outlined.Workspaces,
@@ -217,15 +235,22 @@ fun SessionScreen(
                 }
             }
             if (layoutLocked) LayoutLockedBanner()
-            ConnectionBanner(status, onRetry = { connection.retryNow() }, onEditHost = onEditHost)
-            if (status == ConnectionStatus.Connected) {
-                SnapshotBanner(snapshotHealth, onRetry = { connection.requestRefresh() })
-            }
+            StatusBanners(status, snapshotHealth, contentMissing = snapshot == null, onRetry = { connection.retryNow() },
+                onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost)
         }
     }
 
     ConnectionPrompts(connection, prompt)
     SessionOverlays(ui, connection, onOpenPane = {})
+    val profile = connection.profile
+    AlertsOffer(
+        eligible = status == ConnectionStatus.Connected && prompt == null && ui.dialog == null && !profile.demo &&
+            (profile.notifyWhenBlocked || profile.notifyWhenDone),
+        preferences = app.preferences,
+        onDenied = {
+            scope.launch { snackbar.showSnackbar("Alerts are off. You can turn them on in Settings, under Notifications.") }
+        },
+    )
 }
 
 @Composable
@@ -282,20 +307,100 @@ private fun subtitle(
         ConnectionStatus.Idle -> ""
     }
 
+/**
+ * Stands in for content that hasn't been read: progress, or what went wrong with its recovery actions.
+ * [StatusBanners] leaves those failures to it, so only one place offers them.
+ */
 @Composable
-internal fun LoadingOrEmpty(status: ConnectionStatus) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (status is ConnectionStatus.Connecting || status is ConnectionStatus.Reconnecting) {
+internal fun MissingContent(
+    status: ConnectionStatus,
+    health: SnapshotHealth,
+    onRetry: () -> Unit,
+    onRefresh: () -> Unit,
+    onEditHost: () -> Unit,
+) {
+    val announced = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    val readError = health.error.takeIf { status == ConnectionStatus.Connected && !health.refreshing }
+    when {
+        status is ConnectionStatus.Failed -> EmptyState(
+            icon = Icons.Outlined.ErrorOutline,
+            title = failureTitle(status.kind),
+            body = status.message,
+            modifier = announced,
+        ) {
+            Button(onClick = onRetry) { Text("Retry") }
+            if (status.kind.fixedInMachineSettings) TextButton(onClick = onEditHost) { Text("Edit machine") }
+        }
+        readError != null -> EmptyState(
+            icon = Icons.Outlined.ErrorOutline,
+            title = "Couldn't read the session",
+            body = readError,
+            modifier = announced,
+        ) {
+            Button(onClick = onRefresh) { Text("Retry") }
+        }
+        status != ConnectionStatus.Idle -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator()
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    (status as? ConnectionStatus.Connecting)?.step ?: "Waiting for the machine…",
+                    when (status) {
+                        is ConnectionStatus.Connecting -> status.step
+                        ConnectionStatus.Connected -> "Reading the session…"
+                        else -> "Waiting for the machine…"
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
     }
+}
+
+/** The connection and snapshot banners, minus what [MissingContent] already shows when [contentMissing]. */
+@Composable
+internal fun StatusBanners(
+    status: ConnectionStatus,
+    health: SnapshotHealth,
+    contentMissing: Boolean,
+    onRetry: () -> Unit,
+    onRefresh: () -> Unit,
+    onEditHost: () -> Unit,
+) {
+    if (!contentMissing || status !is ConnectionStatus.Failed) {
+        ConnectionBanner(status, onRetry = onRetry, onEditHost = onEditHost)
+    }
+    if (!contentMissing && status == ConnectionStatus.Connected) SnapshotBanner(health, onRetry = onRefresh)
+}
+
+/**
+ * Offers agent alerts once, on Android 13 and later, while [eligible] and the permission is missing. Only
+ * "Turn on alerts" opens Android's own request. Waits while another screen (the terminal) is in front.
+ */
+@Composable
+internal fun AlertsOffer(eligible: Boolean, preferences: UiPreferences, onDenied: () -> Unit) {
+    val context = LocalContext.current
+    val answered by preferences.alertsOfferAnswered.collectAsState()
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) onDenied()
+    }
+    if (!eligible || answered || !lifecycle.isAtLeast(Lifecycle.State.RESUMED) || !Notifier.permissionMissing(context)) return
+    AlertDialog(
+        onDismissRequest = preferences::setAlertsOfferAnswered,
+        icon = { Icon(Icons.Outlined.Notifications, null) },
+        title = { Text("Know when an agent needs you?") },
+        text = {
+            Text("wooloo mobile can alert you when an agent needs you or finishes, even with the app in the background. " +
+                "You can choose which alerts you get in each machine's settings.")
+        },
+        confirmButton = {
+            Button(onClick = {
+                preferences.setAlertsOfferAnswered()
+                request.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }) { Text("Turn on alerts") }
+        },
+        dismissButton = { TextButton(onClick = preferences::setAlertsOfferAnswered) { Text("Not now") } },
+    )
 }
 
 @Composable

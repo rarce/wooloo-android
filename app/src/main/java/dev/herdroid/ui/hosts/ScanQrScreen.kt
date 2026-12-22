@@ -84,7 +84,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 private val qrOptions = BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-private const val INVALID_QR = "This isn't a Wooloo machine QR. Open wooloo Remote Access and scan the QR for your selected machine."
+private const val INVALID_QR = "This isn't a wooloo machine QR. Open wooloo Remote Access and scan the QR for your selected machine."
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -237,7 +237,7 @@ fun ScanQrScreen(onBack: () -> Unit, onScanned: (String) -> Unit) {
 
     if (paste) AlertDialog(
         onDismissRequest = { paste = false },
-        title = { Text("Wooloo machine link") },
+        title = { Text("wooloo machine link") },
         text = {
             OutlinedTextField(
                 value = pastedLink,

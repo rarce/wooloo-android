@@ -204,7 +204,7 @@ class HerdrConnection(
     /** Retry immediately, after the previous connection loop has released its resources. */
     fun retryNow() { lifecycle.restart() }
 
-    /** Reconnect and prompt the user to pick between Herdr TUI and herdr-core. */
+    /** Reconnect and prompt the user to pick between herdr TUI and herdr-core. */
     fun switchSessionMode() {
         forceModePrompt = true
         lifecycle.restart()
@@ -381,7 +381,7 @@ class HerdrConnection(
         val effectivePreferred = if (forcePrompt) null else (sessionModeOverride ?: preferred)
         if (!forcePrompt && effectivePreferred != null) {
             _status.value = ConnectionStatus.Connecting(
-                if (effectivePreferred == SessionMode.CORE) "Checking herdr-core…" else "Checking Herdr TUI…",
+                if (effectivePreferred == SessionMode.CORE) "Checking herdr-core…" else "Checking herdr TUI…",
             )
             when (effectivePreferred) {
                 SessionMode.CORE -> {
@@ -396,7 +396,7 @@ class HerdrConnection(
                 }
             }
         }
-        _status.value = ConnectionStatus.Connecting("Checking Herdr TUI and herdr-core…")
+        _status.value = ConnectionStatus.Connecting("Checking herdr TUI and herdr-core…")
         val (tuiResult, coreResult) = coroutineScope {
             val tuiCheck = async { probe { tui.snapshot() } }
             val coreCheck = async { probe { core.terminals() } }
@@ -412,7 +412,7 @@ class HerdrConnection(
             if (tuiFailure !is HerdrNotFoundException) throw tuiFailure
             if (coreFailure !is HerdrNotFoundException) throw coreFailure
             throw HerdrNotFoundException(
-                "No session available. Herdr TUI: ${tuiFailure.message} Core: ${coreFailure.message}.",
+                "No session available. herdr TUI: ${tuiFailure.message} Core: ${coreFailure.message}.",
             )
         }
         if (!forcePrompt) {

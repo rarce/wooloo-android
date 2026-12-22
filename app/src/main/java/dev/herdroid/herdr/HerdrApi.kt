@@ -264,7 +264,7 @@ internal fun CommandChannel.failure(fallback: String): Exception {
     val err = runCatching { stderr.readAtMostBytes(16 * 1024).toString(Charsets.UTF_8).trim() }.getOrDefault("")
     return when {
         err.contains(RemoteCommand.NOT_FOUND_MESSAGE) -> HerdrNotFoundException(
-            "herdr was not found on the remote machine. Install it, or set its path in the host settings."
+            "herdr was not found on the remote machine. Install it, or set its path in the machine settings."
         )
         err.contains("failed to connect to remote Herdr API socket") ||
             err.contains("No such file or directory") && err.contains("sock") -> HerdrApiException(

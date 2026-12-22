@@ -2,6 +2,7 @@ package dev.herdroid.connection
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import androidx.lifecycle.ProcessLifecycleOwner
 import dev.herdroid.MainActivity
@@ -32,7 +33,7 @@ class NotifierTest {
         val alert = AgentAlert("host", "devbox", agent, "api")
         notifier.agentAlert(alert)
         val notification = manager.activeNotifications.single().notification
-        assertEquals("reviewer needs your input", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("reviewer needs you", notification.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("devbox · api — Approve command", notification.extras.getString(Notification.EXTRA_TEXT))
         val intent = shadowOf(notification.contentIntent).savedIntent
         assertEquals("host", intent.getStringExtra(MainActivity.EXTRA_HOST_ID))
@@ -51,6 +52,21 @@ class NotifierTest {
             notifier.promptPending(HostProfile(hostname = "example.invalid"))
             assertTrue(manager.activeNotifications.isEmpty())
         } finally { AppForeground.onStop(ProcessLifecycleOwner.get()) }
+    }
+
+    @Test fun alertsAreAllowedOnlyWithThePermissionTheSwitchAndTheChannel() {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        assertFalse(Notifier.alertsAllowed(app))
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(manager).setNotificationsEnabled(true)
+        assertTrue(Notifier.alertsAllowed(app))
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertFalse(Notifier.alertsAllowed(app))
+        shadowOf(manager).setNotificationsEnabled(true)
+        manager.createNotificationChannel(NotificationChannel(Notifier.CHANNEL_AGENTS, "Agents", NotificationManager.IMPORTANCE_NONE))
+        assertFalse(Notifier.alertsAllowed(app))
     }
 
     @Test fun missingNotificationPermissionSuppressesPosts() {
