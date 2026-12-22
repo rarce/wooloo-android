@@ -226,6 +226,7 @@ class ExtraKeysBarGestureTest {
         compose.mainClock.advanceTimeBy(600)
         assertTrue(compose.runOnIdle { sent.size } > 1)
         compose.runOnIdle { inputOn = false }
+        compose.waitForIdle() // tells the recomposer about the change; the clock stays put
         repeat(3) { compose.mainClock.advanceTimeByFrame() }
         key("Left arrow").assertIsNotEnabled()
         val held = compose.runOnIdle { sent.size }

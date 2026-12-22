@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,28 +58,32 @@ import dev.herdroid.ui.theme.Mono
 /** Shows whatever the connection is waiting on the user for (host key, password). */
 @Composable
 fun ConnectionPrompts(connection: HerdrConnection, prompt: UserPrompt?) {
-    when (prompt) {
-        is UserPrompt.HostKey -> HostKeyDialog(prompt) { accepted -> connection.answer(prompt, accepted) }
-        is UserPrompt.Password -> PasswordDialog(prompt) { answer ->
-            connection.answer(prompt, answer != null, answer)
-        }
-        is UserPrompt.Mode -> AlertDialog(
-            onDismissRequest = { prompt.answer.complete(null) },
-            title = { Text("Choose a session") },
-            text = {
-                Column {
-                    SessionMode.entries.forEach { mode ->
-                        val available = mode in prompt.available
-                        val name = if (mode == SessionMode.CORE) "herdr-core" else "herdr TUI"
-                        TextButton(enabled = available, onClick = { prompt.answer.complete(mode) }) {
-                            Text(if (available) name else "$name · unavailable")
+    // One dialog per prompt. A tap outside asks to dismiss twice, on its way down and up; without the key a prompt
+    // that takes this one's place in between would get the second answer, and a password typed for the first.
+    key(prompt) {
+        when (prompt) {
+            is UserPrompt.HostKey -> HostKeyDialog(prompt) { accepted -> connection.answer(prompt, accepted) }
+            is UserPrompt.Password -> PasswordDialog(prompt) { answer ->
+                connection.answer(prompt, answer != null, answer)
+            }
+            is UserPrompt.Mode -> AlertDialog(
+                onDismissRequest = { prompt.answer.complete(null) },
+                title = { Text("Choose a session") },
+                text = {
+                    Column {
+                        SessionMode.entries.forEach { mode ->
+                            val available = mode in prompt.available
+                            val name = if (mode == SessionMode.CORE) "herdr-core" else "herdr TUI"
+                            TextButton(enabled = available, onClick = { prompt.answer.complete(mode) }) {
+                                Text(if (available) name else "$name · unavailable")
+                            }
                         }
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { prompt.answer.complete(null) }) { Text("Cancel") } },
-        )
-        null -> Unit
+                },
+                confirmButton = { TextButton(onClick = { prompt.answer.complete(null) }) { Text("Cancel") } },
+            )
+            null -> Unit
+        }
     }
 }
 

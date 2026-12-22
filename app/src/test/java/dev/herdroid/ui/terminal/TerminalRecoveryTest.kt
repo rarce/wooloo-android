@@ -119,7 +119,7 @@ class TerminalRecoveryTest {
 
     @Test(timeout = 10_000) fun aComposerReplyIsOnlySentToALivePaneInControl(): Unit = runBlocking {
         val esc = QuickReply("Esc", "\u001b")
-        val lock = AnswerLock()
+        val lock = AnswerLock { 0L }
         assertTrue("not open yet", controller.sendReply(esc, claude = true, lock).isFailure)
         startLive()
         assertTrue(controller.sendReply(esc, claude = true, lock).isSuccess)
@@ -139,9 +139,9 @@ class TerminalRecoveryTest {
     @Test(timeout = 10_000) fun aComposerAnswerIsOnlySentWhileItsPromptIsOnScreen(): Unit = runBlocking {
         startLive()
         drawPrompt()
-        val stale = controller.sendReply(QuickReply("2 Maybe", "2"), claude = true, AnswerLock())
+        val stale = controller.sendReply(QuickReply("2 Maybe", "2"), claude = true, AnswerLock { 0L })
         assertTrue(stale.exceptionOrNull() is PromptChangedException)
-        assertTrue(controller.sendReply(QuickReply("2 No", "2"), claude = true, AnswerLock()).isSuccess)
+        assertTrue(controller.sendReply(QuickReply("2 No", "2"), claude = true, AnswerLock { 0L }).isSuccess)
     }
 
     @Test(timeout = 10_000) fun aDoubleTapOnAComposerAnswerSendsOnce(): Unit = runBlocking {

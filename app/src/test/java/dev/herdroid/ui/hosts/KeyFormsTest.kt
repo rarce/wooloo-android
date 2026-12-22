@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.core.app.ActivityOptionsCompat
 import dev.herdroid.WoolooMobileApp
+import dev.herdroid.ui.StuckTestReport
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -37,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
@@ -46,7 +48,8 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h851dp", application = WoolooMobileApp::class)
 class KeyFormsTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 0) val stuck = StuckTestReport()
+    @get:Rule(order = 1) val compose = createComposeRule()
 
     private val names = CopyOnWriteArrayList<String>()
     private var dismissals = 0
@@ -87,12 +90,27 @@ class KeyFormsTest {
         assertEquals(1, names.size)
     }
 
-    @Test fun theEmptyScreenOffersBothWaysAndBothOpenAForm() {
+    @Test fun theEmptyScreenOpensTheGenerateForm() = emptyScreenOpensTheGenerateForm()
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun theEmptyScreenOpensTheGenerateFormWithRealText() = emptyScreenOpensTheGenerateForm()
+
+    @Test fun theEmptyScreenOpensTheImportForm() = emptyScreenOpensTheImportForm()
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun theEmptyScreenOpensTheImportFormWithRealText() = emptyScreenOpensTheImportForm()
+
+    private fun emptyScreenOpensTheGenerateForm() {
         compose.setContent { Scaled(2f) { KeysScreen(onBack = {}) } }
         compose.onNodeWithText("Generate key").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Generate a key").assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Generate a key").assertDoesNotExist()
+        compose.onNodeWithText("No keys yet").assertExists()
+    }
+
+    private fun emptyScreenOpensTheImportForm() {
+        compose.setContent { Scaled(2f) { KeysScreen(onBack = {}) } }
         compose.onNodeWithText("Import key").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Choose file").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
