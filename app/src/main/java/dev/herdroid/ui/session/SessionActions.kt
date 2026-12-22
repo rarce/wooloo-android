@@ -54,6 +54,7 @@ import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.components.checkStillOpen
 import dev.herdroid.ui.components.draftKey
 import dev.herdroid.ui.components.rememberOpenPanes
+import dev.herdroid.ui.components.failedMessageNotice
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
 import dev.herdroid.ui.terminal.PromptOptions
@@ -193,6 +194,9 @@ internal fun SessionOverlays(
             draftKey = draftKey,
             terminalId = terminalId,
             onDismiss = { ui.composeFor = null },
+            onFailedAfterClose = { reason, kept ->
+                scope.launch { ui.visibleSnackbar.showReplyFailed(failedMessageNotice(agent.displayName, reason, kept)) }
+            },
             onQuickReply = { reply ->
                 scope.launch {
                     // The sheet may have closed, reopened or changed agent since the tap, and a

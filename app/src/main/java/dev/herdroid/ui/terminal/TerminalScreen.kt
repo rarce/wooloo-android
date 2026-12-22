@@ -156,6 +156,7 @@ import dev.herdroid.ui.components.ShellQuickReplies
 import dev.herdroid.ui.components.checkStillOpen
 import dev.herdroid.ui.components.draftKey
 import dev.herdroid.ui.components.rememberOpenPanes
+import dev.herdroid.ui.components.failedMessageNotice
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
 import dev.herdroid.ui.components.QuickReply
@@ -541,6 +542,8 @@ private fun TerminalScreenContent(
         )
     }
 
+    // The open composer's snackbars: the sheet covers the screen's.
+    var composerSnackbar by remember { mutableStateOf<SnackbarHostState?>(null) }
     if (composer) key(paneId) {
         // Once the pane closed, still what it was.
         val opened = remember { arrayOf(agent) }
@@ -551,11 +554,19 @@ private fun TerminalScreenContent(
         val draftKey = connection.draftKey(context, paneId)
         val terminalId = rememberOpenPanes(connection, context)?.get(paneId)
         val replies = remember { SnackbarHostState() }
+        DisposableEffect(replies) {
+            composerSnackbar = replies
+            onDispose { if (composerSnackbar === replies) composerSnackbar = null }
+        }
+        val recipient = composedAgent?.displayName ?: pane?.displayTitle ?: paneId
         ComposerSheet(
-            title = if (isAgent) "Message ${composedAgent!!.displayName}" else "Send to ${pane?.displayTitle ?: paneId}",
+            title = if (isAgent) "Message $recipient" else "Send to $recipient",
             agentStatus = composedAgent?.agentStatus,
             isAgent = isAgent,
             onDismiss = { composer = false },
+            onFailedAfterClose = { reason, kept ->
+                scope.launch { (composerSnackbar ?: snackbar).showReplyFailed(failedMessageNotice(recipient, reason, kept)) }
+            },
             answers = if (detectOptions) composerAnswers(controller.promptOptions, claudeAgent) else emptyList(),
             watchOnly = controller.readOnly,
             canTakeControl = controller.state == PaneState.Live,

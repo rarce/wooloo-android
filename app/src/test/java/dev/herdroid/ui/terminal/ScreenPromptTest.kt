@@ -107,7 +107,8 @@ class ScreenPromptTest {
 
     @Test fun aPromptThatHidesPartOfItselfIsUnrecognized() {
         for (cut in listOf("echo ok; rm -rf /ho…", "… +20 lines", "⋮", "... 20 more", "+20 lines hidden",
-            "(output truncated)", "3 lines omitted", "ctrl+o to expand", "ctrl+r to see all")) {
+            "(output truncated)", "3 lines omitted", "ctrl+o to expand", "ctrl+r to see all",
+            "+20 lines", "+1 line", "+1,200 more lines", "12 lines not shown", "ctrl+o\u00a0to expand", "+20\u00a0lines")) {
             assertNull(cut, read(bash("cat <<EOF", cut)))
         }
         // Accepted loss: a command that means its dots.

@@ -162,6 +162,8 @@ internal fun ComposerSheet(
     draftKey: DraftKey = DraftKey("", null, ""),
     /** The pane's terminal in a current snapshot (see [ComposerDrafts.of]). */
     terminalId: String? = null,
+    /** A send failed after this sheet closed: only the screen, if it's still there, can say so. */
+    onFailedAfterClose: (reason: String, draftKept: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -370,22 +372,25 @@ internal fun ComposerSheet(
                             val message = text.text.toString()
                             val attachments = images.toList()
                             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                try {
-                                    // To the end even if the screen goes away: a message that was
-                                    // delivered must not come back as a draft and be sent again.
-                                    withContext(NonCancellable) {
-                                        // Once, here: after it the draft can already be in another send.
-                                        try {
-                                            onSend(message, attachments, draft.uploads).getOrThrow()
-                                            text.clearText()
-                                            images.clear()
-                                        } finally { draft.sendEnded() }
-                                        withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
-                                    }
-                                    // Only this sheet: by now another one may be open.
-                                    if (isActive) onDismiss()
-                                } catch (e: CancellationException) { throw e }
-                                catch (e: Exception) { sendError = e.message ?: "Couldn't send the message" }
+                                // To the end even if the screen goes away: a message that was
+                                // delivered must not come back as a draft and be sent again.
+                                val failure = withContext(NonCancellable) {
+                                    // Once, here: after it the draft can already be in another send.
+                                    val error = try {
+                                        onSend(message, attachments, draft.uploads).getOrThrow()
+                                        text.clearText()
+                                        images.clear()
+                                        null
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { e.message ?: "Couldn't send the message" }
+                                    finally { draft.sendEnded() }
+                                    if (error == null) withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
+                                    else if (!this@launch.isActive) onFailedAfterClose(error, !draft.paneClosed)
+                                    error
+                                }
+                                if (failure != null) sendError = failure
+                                // Only this sheet: by now another one may be open.
+                                else if (isActive) onDismiss()
                             }
                         },
                     ) {

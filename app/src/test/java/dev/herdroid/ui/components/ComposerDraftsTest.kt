@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -158,6 +159,55 @@ class ComposerDraftsTest {
             assertEquals(1, sends)
             assertEquals("the new sheet stays open", first, shownFor)
         }
+    }
+
+    /** Sends "try again" with an image, dismisses the sheet, runs [meanwhile] and fails the send. */
+    private fun failAfterClosing(image: File, meanwhile: () -> Unit = {}): List<Pair<String, Boolean>> {
+        val delivered = CompletableDeferred<Unit>()
+        val failures = mutableListOf<Pair<String, Boolean>>()
+        val draft = draft(first, "term-1", image)
+        compose.setContent {
+            WoolooMobileTheme {
+                shownFor?.let { key ->
+                    ComposerSheet("Message", null, true, onDismiss = { shownFor = null }, onQuickReply = {},
+                        onSend = { _, _, _ -> delivered.await(); Result.failure(IOException("offline")) },
+                        onFailedAfterClose = { reason, kept -> failures += reason to kept }, drafts = drafts, draftKey = key)
+                }
+            }
+        }
+        write("try again")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).onFirst()
+            .performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitUntil(5_000) { shownFor == null }
+        compose.waitForIdle()
+        compose.runOnIdle { meanwhile(); delivered.complete(Unit) }
+        compose.waitUntil(5_000) { !draft.sending }
+        compose.waitForIdle()
+        return failures
+    }
+
+    @Test fun aSendFailingAfterItsSheetClosedKeepsTheDraftAndSaysSo() {
+        val image = imageFile("failed.png")
+        assertEquals(listOf("offline" to true), failAfterClosing(image))
+        assertTrue(image.exists())
+        open(first)
+        compose.onNodeWithText("try again").assertExists()
+        compose.onNodeWithContentDescription("Remove image").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+    }
+
+    @Test fun aSendFailingBecauseItsPaneClosedDoesNotPromiseADraft() {
+        val image = imageFile("gone.png")
+        assertEquals(listOf("offline" to false),
+            failAfterClosing(image) { drafts.retainPanes("host", context, emptyMap()) })
+        assertFalse(image.exists())
+    }
+
+    @Test fun theNoticeNamesTheRecipientAndTheDraft() {
+        assertEquals("Message to reviewer failed: offline. Your draft was kept.", failedMessageNotice("reviewer", "offline.", true))
+        assertEquals("Message to reviewer failed: offline. Its pane closed, so the draft is gone.",
+            failedMessageNotice("reviewer", "offline", false))
     }
 
     private fun assertClosedPane(image: File) {
