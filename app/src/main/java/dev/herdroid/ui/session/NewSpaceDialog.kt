@@ -88,7 +88,6 @@ internal fun NewSpaceDialog(
             .take(6)
     }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
 
     val defaultName = dirName(dir)
 
@@ -108,6 +107,8 @@ internal fun NewSpaceDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // In the dialog, which is composed apart from the screen: out there it can run before the field exists.
+                LaunchedEffect(Unit) { focus.requestFocus() }
                 OutlinedTextField(
                     value = dir,
                     onValueChange = { choose(it) },

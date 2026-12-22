@@ -20,6 +20,7 @@ import dev.herdroid.data.HostRepository
 import dev.herdroid.data.KnownHostsStore
 import dev.herdroid.data.SecretStore
 import dev.herdroid.data.SshKeyManager
+import dev.herdroid.ui.RealDialogSize
 import dev.herdroid.ui.StuckTestReport
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -44,7 +45,8 @@ import java.io.File
 class ConnectionPromptsTest {
     @get:Rule(order = 0) val stuck = StuckTestReport()
     @get:Rule(order = 1) val temporary = TemporaryFolder()
-    @get:Rule(order = 2) val compose = createComposeRule()
+    @get:Rule(order = 2) val dialogs = RealDialogSize()
+    @get:Rule(order = 3) val compose = createComposeRule()
 
     /** Never started: it only takes the answers. */
     private fun connection(): HerdrConnection {

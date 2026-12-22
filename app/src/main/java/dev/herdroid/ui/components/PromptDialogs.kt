@@ -172,12 +172,13 @@ private fun PasswordDialog(prompt: UserPrompt.Password, onResult: (PasswordAnswe
     var remember by remember { mutableStateOf(true) }
     var visible by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = { onResult(null) },
         title = { Text("Password for ${prompt.target}") },
         text = {
             Column {
+                // In the dialog, which is composed apart from the screen: out there it can run before the field exists.
+                LaunchedEffect(Unit) { focus.requestFocus() }
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
