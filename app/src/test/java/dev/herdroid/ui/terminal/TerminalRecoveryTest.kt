@@ -1,6 +1,8 @@
 package dev.herdroid.ui.terminal
 
 import dev.herdroid.connection.ConnectionStatus
+import dev.herdroid.ui.components.PromptChangedException
+import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.herdr.TerminalOpenException
 import dev.herdroid.herdr.TerminalStream
 import dev.herdroid.ssh.CommandChannel
@@ -113,6 +115,89 @@ class TerminalRecoveryTest {
         assertFalse(connection.observers.last())
         assertFalse(controller.readOnly)
         assertFalse(controller.controlMoved)
+    }
+
+    @Test(timeout = 10_000) fun aComposerReplyIsOnlySentToALivePaneInControl(): Unit = runBlocking {
+        val esc = QuickReply("Esc", "\u001b")
+        val lock = AnswerLock { 0L }
+        assertTrue("not open yet", controller.sendReply(esc, claude = true, lock).isFailure)
+        startLive()
+        assertTrue(controller.sendReply(esc, claude = true, lock).isSuccess)
+        controller.setObserveOnly(true)
+        assertTrue("watching", controller.sendReply(esc, claude = true, lock).isFailure)
+        connection.status.value = ConnectionStatus.Reconnecting(1, "fixture", 0)
+        assertEquals(PaneState.Offline, controller.state)
+        assertTrue("offline", controller.sendReply(esc, claude = true, lock).isFailure)
+    }
+
+    /** Draws "❯ 1. Yes / 2. No" on the open pane. */
+    private suspend fun drawPrompt() {
+        connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":24,"full":true,"bytes":"4p2vIDEuIFllcw0KICAyLiBObw=="}""")
+        await { controller.promptOptions.options.isNotEmpty() }
+    }
+
+    @Test(timeout = 10_000) fun aComposerAnswerIsOnlySentWhileItsPromptIsOnScreen(): Unit = runBlocking {
+        startLive()
+        drawPrompt()
+        val stale = controller.sendReply(QuickReply("2 Maybe", "2"), claude = true, AnswerLock { 0L })
+        assertTrue(stale.exceptionOrNull() is PromptChangedException)
+        assertTrue(controller.sendReply(QuickReply("2 No", "2"), claude = true, AnswerLock { 0L }).isSuccess)
+    }
+
+    @Test(timeout = 10_000) fun aDoubleTapOnAComposerAnswerSendsOnce(): Unit = runBlocking {
+        startLive()
+        drawPrompt()
+        for (claude in listOf(true, false)) {
+            var now = 0L
+            val lock = AnswerLock { now }
+            val yes = QuickReply("1 Yes", "1")
+            assertTrue(controller.sendReply(yes, claude, lock).isSuccess)
+            now += 200
+            val second = controller.sendReply(yes, claude, lock)
+            assertEquals("Not sent: the last input is still going through.", second.exceptionOrNull()?.message)
+            // The quick answers over the terminal wait too, and the keys that cancel don't.
+            assertFalse(lock.digit(controller.promptOptions, 1, claude) { error("sent") })
+            assertTrue(controller.sendReply(QuickReply("Esc", "\u001b"), claude, lock).isSuccess)
+            now += AdvancePendingMillis
+            assertTrue(controller.sendReply(yes, claude, lock).isSuccess)
+        }
+    }
+
+    @Test(timeout = 10_000) fun choosingToWatchReleasesTheModifiers(): Unit = runBlocking {
+        startLive()
+        val changes = armModifiers()
+        controller.toggleWatching()
+        assertTrue(controller.readOnly)
+        assertModifiersReleased()
+        assertTrue("The bar was not told", changes() > 0)
+        controller.takeControl()
+        assertModifiersReleased()
+    }
+
+    @Test(timeout = 10_000) fun losingControlReleasesTheModifiers(): Unit = runBlocking {
+        startLive()
+        val changes = armModifiers()
+        connection.opened.last().record("""{"type":"terminal.closed","reason":"taken over"}""")
+        await { connection.opened.size == 2 }
+        assertTrue(controller.readOnly)
+        assertModifiersReleased()
+        assertTrue("The bar was not told", changes() > 0)
+        controller.takeControl()
+        assertModifiersReleased()
+    }
+
+    /** Locks Ctrl, arms Alt and Shift; returns how many changes the bar was told of since. */
+    private fun armModifiers(): () -> Int {
+        var changes = 0
+        with(controller.modifiers) {
+            ctrl = true; ctrlLocked = true; alt = true; shift = true
+            onChange = { changes++ }
+        }
+        return { changes }
+    }
+
+    private fun assertModifiersReleased() = with(controller.modifiers) {
+        assertFalse(ctrl || alt || shift || ctrlLocked || altLocked || shiftLocked)
     }
 
     @Test(timeout = 10_000) fun takeoverIsNotUndoneBySshRecovery(): Unit = runBlocking {

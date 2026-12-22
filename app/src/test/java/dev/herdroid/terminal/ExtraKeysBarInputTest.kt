@@ -78,7 +78,7 @@ class ExtraKeysBarInputTest {
             }
         }
         val order = listOf("Escape", "Tab", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "Enter",
-            "Control", "Shift", "Alt", "Control C", "Slash", "Page down", "Paste", "Terminal input mode")
+            "Control C", "Paste", "Control", "Shift", "Alt", "Slash", "Page down", "Terminal input mode")
         val lefts = order.map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().positionInRoot.x }
         assertEquals(lefts.sorted(), lefts)
         // Only the keyboard and composer keys stay fixed, at the end.
@@ -119,8 +119,8 @@ class ExtraKeysBarInputTest {
             val key = compose.onNodeWithContentDescription(name).fetchSemanticsNode()
             assertEquals("$name is cut", key.size.width.toFloat(), key.boundsInRoot.width, 0f)
         }
-        // Control comes next, scrolled out of view.
-        assertEquals(0f, compose.onNodeWithContentDescription("Control").fetchSemanticsNode().boundsInRoot.width, 0f)
+        // Control C comes next, scrolled out of view.
+        assertEquals(0f, compose.onNodeWithContentDescription("Control C").fetchSemanticsNode().boundsInRoot.width, 0f)
     }
 
     @Test fun everyKeyIsANamedButtonWithAtLeastA48dpTouchBox() {
@@ -133,7 +133,7 @@ class ExtraKeysBarInputTest {
         }
         val keys = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
             .fetchSemanticsNodes(atLeastOneRootRequired = true)
-        // esc … paste and input mode, then keyboard and composer.
+        // esc … page down and input mode, then keyboard and composer.
         assertEquals(25, keys.size)
         val min = with(compose.density) { 48.dp.roundToPx() }
         // The keys always in view share a bar narrower than nine 48 dp keys, down to 40 dp wide.

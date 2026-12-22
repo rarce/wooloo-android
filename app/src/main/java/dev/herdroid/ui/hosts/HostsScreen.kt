@@ -77,6 +77,7 @@ import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.data.HostProfile
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.SessionSnapshot
+import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.EmptyState
 import dev.herdroid.ui.components.SessionListRow
 import dev.herdroid.ui.components.ListRowPosition
@@ -197,7 +198,7 @@ fun HostsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 StatusDot(waiting.first().agent.agentStatus)
-                                Text("Needs your reply", style = MaterialTheme.typography.titleMedium)
+                                Text("Needs you", style = MaterialTheme.typography.titleMedium)
                                 Text(waiting.size.toString(), Modifier.weight(1f),
                                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
@@ -266,7 +267,7 @@ fun HostsScreen(
                         app.connections.disconnect(host.id)
                         app.preferences.setAgentQuotas(host, false)
                         app.hosts.deleteWithCredentials(host.id, app.secrets)
-                    }, success = { pendingDelete = null })
+                    }, success = { pendingDelete = null; ComposerDrafts.shared.discardHost(host.id) })
                 }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(enabled = !edits.busy, onClick = { if (!edits.busy) pendingDelete = null }) { Text("Cancel") } },

@@ -210,7 +210,12 @@ internal class DemoHerdr(ambient: Boolean = true) {
             "pane.read" -> {
                 val pane = pane(params)
                 val lines = (params["lines"] as? JsonPrimitive)?.intOrNull ?: 400
-                val text = pane.transcript.takeLast(lines).joinToString("\n") { row -> row.joinToString("") { it.text } }
+                // As herdr does: the history, ending with what the screen shows now.
+                val rows = buildList<Line> {
+                    addAll(pane.transcript)
+                    pane.agent?.let { addAll(footer(pane, it, READ_COLUMNS).lines) }
+                }
+                val text = rows.takeLast(lines).joinToString("\n") { row -> row.joinToString("") { it.text } }
                 return buildJsonObject { put("read", buildJsonObject { put("text", text) }) }
             }
             "agent.prompt" -> {
@@ -323,6 +328,38 @@ internal class DemoHerdr(ambient: Boolean = true) {
         dirty += pane
     }
 
+    /** What an agent's terminal shows under its transcript, and the line and column of its cursor. */
+    private class Footer(val lines: List<Line>, val cursor: Pair<Int, Int>?)
+
+    /** The permission prompt an agent waits on, or else its input box, [cols] wide. */
+    private fun footer(pane: Pane, agent: Agent, cols: Int): Footer {
+        val footer = ArrayList<Line>()
+        var cursor: Pair<Int, Int>? = null
+        val rule = text("─".repeat(cols), Style.DIM)
+        val permission = agent.permission
+        if (permission != null) {
+            footer += rule
+            footer += text(" ${permission.tool}", Style.BOLD)
+            footer += text("   ${permission.command}")
+            footer += text(" Do you want to proceed?")
+            footer += text(" ❯ 1. Yes", Style.BLUE)
+            footer += text("   2. Yes, and don't ask again")
+            footer += text("   3. No, and tell ${agent.display} what to do")
+            footer += rule
+        } else {
+            footer += emptyList<Span>()
+            if (agent.status == AgentStatus.WORKING) {
+                footer += line(Span("✻ Working… ", Style.ORANGE), Span("(esc to interrupt)", Style.DIM))
+            }
+            footer += rule
+            val typed = pane.input.toString().takeLast((cols - 3).coerceAtLeast(0))
+            cursor = footer.size to minOf(cols - 1, 2 + typed.length)
+            footer += line(Span("> ", Style.DIM), Span(typed))
+            footer += rule
+        }
+        return Footer(footer, cursor)
+    }
+
     private fun render(pane: Pane, cols: Int, rows: Int, offset: Int): Pair<DemoScreen, Int> {
         val agent = pane.agent
         val footer = ArrayList<Line>()
@@ -333,28 +370,9 @@ internal class DemoHerdr(ambient: Boolean = true) {
             body += line(Span(abbreviate(pane.cwd), Style.DIM), Span("  "), agent.glyph)
             body += emptyList<Span>()
             body += pane.transcript
-            val rule = text("─".repeat(cols), Style.DIM)
-            val permission = agent.permission
-            if (permission != null) {
-                footer += rule
-                footer += text(" ${permission.tool}", Style.BOLD)
-                footer += text("   ${permission.command}")
-                footer += text(" Do you want to proceed?")
-                footer += text(" ❯ 1. Yes", Style.BLUE)
-                footer += text("   2. Yes, and don't ask again")
-                footer += text("   3. No, and tell ${agent.display} what to do")
-                footer += rule
-            } else {
-                footer += emptyList<Span>()
-                if (agent.status == AgentStatus.WORKING) {
-                    footer += line(Span("✻ Working… ", Style.ORANGE), Span("(esc to interrupt)", Style.DIM))
-                }
-                footer += rule
-                val typed = pane.input.toString().takeLast((cols - 3).coerceAtLeast(0))
-                cursor = footer.size to minOf(cols - 1, 2 + typed.length)
-                footer += line(Span("> ", Style.DIM), Span(typed))
-                footer += rule
-            }
+            val drawn = footer(pane, agent, cols)
+            footer += drawn.lines
+            cursor = drawn.cursor
         } else {
             body += pane.transcript
             if (pane.process == null) body += prompt(pane) + Span(pane.input.toString())
@@ -953,6 +971,8 @@ internal class DemoHerdr(ambient: Boolean = true) {
     companion object {
         const val HOME = "/home/demo"
         private const val MAX_TRANSCRIPT = 400
+        /** The width `pane.read` draws an agent's footer at; it has no terminal of its own. */
+        private const val READ_COLUMNS = 80
         private val TERMINAL = Regex("""terminal session (control|observe) (\S+) --cols (\d+) --rows (\d+)""")
         private val KEYS = mapOf("Enter" to "\r", "Escape" to "\u001b", "Tab" to "\t", "Backspace" to "\u007f", "C-c" to "\u0003")
 

@@ -1,5 +1,8 @@
 package dev.herdroid.ui.hosts
 
+import dev.herdroid.ui.components.alertsBlockedColor
+import dev.herdroid.ui.components.openNotificationSettings
+import dev.herdroid.ui.components.rememberAlertsAllowed
 import android.os.Build
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.selection.toggleable
@@ -542,8 +545,17 @@ fun HostEditScreen(
             )
 
             SectionTitle("Notifications")
-            ToggleRow("Notify when an agent needs input", notifyBlocked, enabled = !edits.busy) { notifyBlocked = it }
+            ToggleRow("Notify when an agent needs you", notifyBlocked, enabled = !edits.busy) { notifyBlocked = it }
             ToggleRow("Notify when an agent finishes", notifyDone, enabled = !edits.busy) { notifyDone = it }
+            if (!rememberAlertsAllowed() && (notifyBlocked || notifyDone)) {
+                Text("Android is blocking notifications for wooloo mobile, so these alerts won't show.",
+                    style = MaterialTheme.typography.bodySmall, color = alertsBlockedColor(context.app.preferences))
+                TextButton(
+                    enabled = !edits.busy,
+                    onClick = { context.openNotificationSettings() },
+                    contentPadding = PaddingValues(start = 0.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                ) { Text("Open Android settings") }
+            }
 
             TextButton(
                 enabled = !edits.busy,
@@ -637,9 +649,9 @@ private fun ImportNotice(updating: String?) {
     ) {
         Text(
             if (updating != null) {
-                "Updating $updating from Wooloo: new address and host keys. Check them, then connect."
+                "Updating $updating from wooloo: new address and host keys. Check them, then connect."
             } else {
-                "Connection details from Wooloo. Use a key authorized on this machine or its SSH password, then connect."
+                "Connection details from wooloo. Use a key authorized on this machine or its SSH password, then connect."
             },
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.padding(14.dp),

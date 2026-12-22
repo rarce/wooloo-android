@@ -24,7 +24,7 @@ class Notifier(private val context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_AGENTS, "Agents needing you", NotificationManager.IMPORTANCE_HIGH)
-                .apply { description = "An agent is blocked on input or just finished its work" }
+                .apply { description = "An agent needs you or just finished its work" }
         )
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_CONNECTION, "Connection", NotificationManager.IMPORTANCE_LOW)
@@ -45,7 +45,7 @@ class Notifier(private val context: Context) {
         if (AppForeground.isForeground) return
         val agent = alert.agent
         val title = when (agent.agentStatus) {
-            AgentStatus.BLOCKED -> "${agent.displayName} needs your input"
+            AgentStatus.BLOCKED -> "${agent.displayName} needs you"
             else -> "${agent.displayName} finished"
         }
         val where = listOfNotNull(alert.hostName, alert.workspaceLabel?.takeIf { it.isNotBlank() })
@@ -130,5 +130,18 @@ class Notifier(private val context: Context) {
          */
         const val GROUP_AGENTS = "agents"
         const val GROUP_CONNECTION = "connection"
+
+        /** Android 13 and later: the user hasn't allowed the app to post notifications. */
+        fun permissionMissing(context: Context): Boolean = Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+
+        /** Whether Android lets agent alerts show: the permission, the app's switch and the alerts' own channel. */
+        fun alertsAllowed(context: Context): Boolean {
+            if (permissionMissing(context)) return false
+            val manager = context.getSystemService(NotificationManager::class.java)
+            return manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel(CHANNEL_AGENTS)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
     }
 }

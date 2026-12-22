@@ -1,5 +1,6 @@
 package dev.herdroid.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import dev.herdroid.MainActivity
@@ -36,5 +37,17 @@ class AppNavigationTest {
         compose.onNodeWithText("No keys yet").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Machines").assertIsDisplayed()
+    }
+
+    @Test fun helpOpensFromSettingsAndGoesBackThere() {
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.onNodeWithText("How it works").performScrollTo().performClick()
+        listOf("Machines, spaces and panes", "Agent states", "Answering an agent", "Watch only and Take control",
+            "herdr TUI, herdr-core and Auto", "Adding a machine", "Agent quotas").forEach {
+            compose.onNode(hasText(it) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+                .performScrollTo().assertIsDisplayed()
+        }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Terminal text size").assertExists()
     }
 }

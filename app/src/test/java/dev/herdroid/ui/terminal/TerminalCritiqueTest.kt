@@ -34,7 +34,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The terminal critique's fixes: H1 key bar, H2 quiet grants, H3 prompt context, H4 alerts, H6 y/n. */
+/** The terminal critique's fixes: H1 key bar, H2 quiet grants, H3 prompt excerpt, H4 alerts, H6 y/n. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w393dp-h851dp-night", application = android.app.Application::class)
@@ -113,7 +113,7 @@ class TerminalCritiqueTest {
 
     @Test fun readsWhatThePromptAsksAboveItsFirstItem() {
         val prompt = parsePrompt(bashPrompt.asSequence())
-        assertEquals(listOf("Bash command", "  npm run migrate -- --env staging", "Do you want to proceed?"), prompt.context)
+        assertEquals(listOf("Bash command", "  npm run migrate -- --env staging", "Do you want to proceed?"), prompt.excerpt)
         val boxed = parsePrompt(sequenceOf(
             "╭──────────────────────────────╮",
             "│ Allow this command?          │",
@@ -121,31 +121,43 @@ class TerminalCritiqueTest {
             "│ › 2) No                      │",
             "╰──────────────────────────────╯",
         ))
-        assertEquals(listOf("Allow this command?"), boxed.context)
+        assertEquals(listOf("Allow this command?"), boxed.excerpt)
+        // Blank rows inside a box are left out too, and don't shift the indentation.
+        val spaced = parsePrompt(sequenceOf(
+            "╭──────────────────────────────╮",
+            "│ Allow this command?          │",
+            "│                              │",
+            "│   npm test                   │",
+            "│                              │",
+            "│ › 1) Yes                     │",
+            "│   2) No                      │",
+            "╰──────────────────────────────╯",
+        ))
+        assertEquals(listOf("Allow this command?", "  npm test"), spaced.excerpt)
     }
 
     @Test fun aLongQuestionKeepsItsEndsAndMarksTheGap() {
         val prompt = parsePrompt((listOf("─".repeat(40), " Edit file") + (1..6).map { "   line $it" } +
             listOf(" Do you want to make this edit?", " ❯ 1. Yes", "   2. No")).asSequence())
         assertEquals(listOf("Edit file", "  line 1", "  line 2", "…", "  line 5", "  line 6", "Do you want to make this edit?"),
-            prompt.context)
+            prompt.excerpt)
         // Six lines or fewer are kept whole, without a gap.
         val short = parsePrompt((listOf("─".repeat(40), " Edit file") + (1..4).map { "   line $it" } +
             listOf(" Proceed?", " ❯ 1. Yes", "   2. No")).asSequence())
-        assertEquals(6, short.context.size)
-        assertFalse(CONTEXT_GAP in short.context)
+        assertEquals(6, short.excerpt.size)
+        assertFalse(EXCERPT_GAP in short.excerpt)
     }
 
     @Test fun withoutTheTopEdgeNothingIsGuessed() {
         // No rule above: the question can't be told from output.
         assertEquals(emptyList<String>(), parsePrompt(sequenceOf(
             "Do you want to make this edit to Foo.kt?", "❯ 1. Yes", "  2. No",
-        )).context)
+        )).excerpt)
         // The prompt scrolled off the top.
-        assertEquals(emptyList<String>(), parsePrompt(sequenceOf("❯ 1. Yes", "  2. No")).context)
+        assertEquals(emptyList<String>(), parsePrompt(sequenceOf("❯ 1. Yes", "  2. No")).excerpt)
         // A rule too far above is another part of the screen.
         assertEquals(emptyList<String>(), parsePrompt((listOf("─".repeat(20)) + List(12) { "output $it" } +
-            listOf("❯ 1. Yes", "  2. No")).asSequence()).context)
+            listOf("❯ 1. Yes", "  2. No")).asSequence()).excerpt)
     }
 
     @Test fun theComposerShowsTheQuestionAboveItsAnswersAndNoYesNo() {
@@ -154,7 +166,7 @@ class TerminalCritiqueTest {
             WoolooMobileTheme {
                 ComposerSheet("Message auth-refactor", null, true, onDismiss = {}, onQuickReply = {},
                     onSend = { _, _, _ -> Result.success(Unit) },
-                    answers = composerAnswers(prompt, claude = true), question = prompt.context)
+                    answers = composerAnswers(prompt, claude = true), terminalExcerpt = prompt.excerpt)
             }
         }
         val command = compose.onNodeWithText("npm run migrate -- --env staging").assertIsDisplayed().getBoundsInRoot()
@@ -177,7 +189,7 @@ class TerminalCritiqueTest {
             WoolooMobileTheme {
                 ComposerSheet("Message", null, true, onDismiss = {}, onQuickReply = {},
                     onSend = { _, _, _ -> Result.success(Unit) },
-                    answers = composerAnswers(prompt, claude = true), question = prompt.context)
+                    answers = composerAnswers(prompt, claude = true), terminalExcerpt = prompt.excerpt)
             }
         }
         compose.onNodeWithText("1 Yes").assertExists()
@@ -195,11 +207,11 @@ class TerminalCritiqueTest {
                 accent = MaterialTheme.colorScheme.secondary
                 SnackbarHost(host) { TerminalSnackbar(it) }
                 LaunchedEffect(Unit) {
-                    result = host.showSnackbar(AlertVisuals(AlertBanner("review needs input", "w", "p2", false, blocked = true)))
+                    result = host.showSnackbar(AlertVisuals(AlertBanner("review needs you", "w", "p2", false, blocked = true)))
                 }
             }
         }
-        compose.onNodeWithText("review needs input").assertIsDisplayed()
+        compose.onNodeWithText("review needs you").assertIsDisplayed()
         compose.onNodeWithContentDescription("Dismiss").assertIsDisplayed()
         assertEquals(accent, layoutOf("Open").layoutInput.style.color)
         compose.onNodeWithText("Open").performClick()

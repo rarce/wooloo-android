@@ -150,7 +150,7 @@ def main():
     (report / "runtime-inventory.json").write_text(json.dumps({"dependencies": metadata, "artifacts": artifact_evidence}, indent=2) + "\n")
     lines = ["# Release dependency inventory", "", f"{len(metadata)} resolved Maven coordinates. Generated from releaseRuntimeClasspath by scripts/dependency_notices.py.",
              "POM declarations are obtained from official Maven repositories, including parent declarations.",
-             "Original bundled notices (including Google native components) and supplemental upstream LICENSE/NOTICE texts are available offline in Settings → Third-party notices.",
+             "Original bundled notices (including Google native components) and supplemental upstream LICENSE/NOTICE texts are available offline in Settings → Licenses.",
              "This inventory is not a declaration that all third-party terms are Apache/MIT or a legal approval. See docs/security-licenses/README.md for scope and remaining decisions.", "",
              "| Artifact | Declared license | Source |", "| --- | --- | --- |"]
     for row in metadata:

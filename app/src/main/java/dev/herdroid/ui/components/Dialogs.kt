@@ -34,12 +34,13 @@ fun FormDialog(
 ) {
     val values = remember { fields.map { mutableStateOf(it.initial) } }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // In the dialog, which is composed apart from the screen: out there it can run before the field exists.
+                LaunchedEffect(Unit) { focus.requestFocus() }
                 fields.forEachIndexed { i, field ->
                     var value by values[i]
                     OutlinedTextField(

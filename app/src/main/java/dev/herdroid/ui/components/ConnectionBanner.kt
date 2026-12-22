@@ -38,7 +38,7 @@ import dev.herdroid.connection.FailureKind
 import kotlinx.coroutines.delay
 
 /**
- * The host states for which the banner offers actions (retry, edit host). The pane overlay stays
+ * The host states for which the banner offers actions (retry, edit machine). The pane overlay stays
  * passive in these, so only one recovery surface is ever actionable.
  */
 val ConnectionStatus.bannerOffersRecovery: Boolean
@@ -118,8 +118,8 @@ fun ConnectionBanner(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         TextButton(onClick = onRetry) { Text("Retry", color = foreground) }
-                        if (status.kind in setOf(FailureKind.SECURE_STORAGE, FailureKind.AUTH, FailureKind.HERDR_MISSING)) {
-                            TextButton(onClick = onEditHost) { Text("Edit host", color = foreground) }
+                        if (status.kind.fixedInMachineSettings) {
+                            TextButton(onClick = onEditHost) { Text("Edit machine", color = foreground) }
                         }
                     }
                 }
@@ -128,6 +128,10 @@ fun ConnectionBanner(
         }
     }
 }
+
+/** Failures the user can solve in the machine's settings, where "Edit machine" helps. */
+internal val FailureKind.fixedInMachineSettings: Boolean
+    get() = this == FailureKind.SECURE_STORAGE || this == FailureKind.AUTH || this == FailureKind.HERDR_MISSING
 
 fun failureTitle(kind: FailureKind) = when (kind) {
     FailureKind.SECURE_STORAGE -> "Saved credentials unavailable"

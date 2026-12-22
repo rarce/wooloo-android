@@ -20,8 +20,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,18 +33,49 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentInfo
+import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.PaneInfo
+import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.WorkspaceInfo
+import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.ConfirmDialog
+import dev.herdroid.ui.components.DiscardClosedPaneDrafts
 import dev.herdroid.ui.components.FieldSpec
 import dev.herdroid.ui.components.FormDialog
 import dev.herdroid.ui.components.ImageAttachments
+import dev.herdroid.ui.components.PromptChangedException
+import dev.herdroid.ui.components.QuickReply
+import dev.herdroid.ui.components.UnseenPromptException
+import dev.herdroid.ui.components.checkStillOpen
+import dev.herdroid.ui.components.draftKey
+import dev.herdroid.ui.components.rememberOpenPanes
+import dev.herdroid.ui.components.showMessageFailed
+import dev.herdroid.ui.components.showReplyFailed
+import dev.herdroid.ui.components.showReplySent
+import dev.herdroid.ui.terminal.PromptOptions
+import dev.herdroid.ui.terminal.composerAnswers
+import dev.herdroid.ui.terminal.isClaudeAgent
+import dev.herdroid.ui.terminal.paneRectIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+/** The height of a pane's screen, or 0 when it isn't known. */
+internal fun paneRows(snapshot: SessionSnapshot?, paneId: String): Int {
+    val pane = snapshot?.pane(paneId) ?: return 0
+    return pane.scroll?.viewportRows?.takeIf { it > 0 }
+        ?: paneRectIn(snapshot.layout(pane.tabId), paneId)?.height ?: 0
+}
+
+/** The terminal composer's answers, also marking what is checked: here no terminal shows it. */
+internal fun paneAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
+    composerAnswers(prompt, claude).mapIndexed { index, reply ->
+        if (prompt.options.getOrNull(index)?.checked == true) reply.copy(label = reply.label + " ✓") else reply
+    }
 
 /** A pending dialog on the spaces or space screen. */
 internal sealed interface SessionDialog {
@@ -94,6 +127,9 @@ internal fun SessionOverlays(
     ui: SessionUi,
     connection: HerdrConnection,
     onOpenPane: (String) -> Unit,
+    drafts: ComposerDrafts = ComposerDrafts.shared,
+    readPane: suspend (paneId: String, lines: Int) -> Result<String> = connection::readPane,
+    screenRows: (SessionSnapshot?, paneId: String) -> Int = ::paneRows,
     sendQuickReply: suspend (paneId: String, input: String) -> Result<Unit> = connection::sendQuickReply,
 ) {
     val act = ui.act
@@ -102,6 +138,7 @@ internal fun SessionOverlays(
     val snapshot by connection.snapshot.collectAsState()
     val isCore = core != null
     val layoutLocked = isCore && snapshot?.layoutUnreadable == true
+    DiscardClosedPaneDrafts(connection, drafts)
     ui.paneSheet?.let { pane ->
         PaneActionsSheet(
             pane = pane,
@@ -116,7 +153,23 @@ internal fun SessionOverlays(
         )
     }
 
-    ui.composeFor?.let { agent ->
+    ui.composeFor?.let { opened -> key(opened.paneId) {
+        // Live: the agent can stop waiting, or ask something else, while the sheet is open.
+        val agent = snapshot?.agentFor(opened.paneId) ?: opened
+        val status by connection.status.collectAsState()
+        val context by connection.remoteContext.collectAsState()
+        val draftKey = connection.draftKey(context, opened.paneId)
+        val terminalId = rememberOpenPanes(connection, context)?.get(opened.paneId)
+        val blocked = agent.agentStatus == AgentStatus.BLOCKED
+        val pane = snapshot?.pane(agent.paneId)
+        val prompt = remember(connection) {
+            PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }) { lines -> readPane(opened.paneId, lines) }
+        }
+        LaunchedEffect(prompt, blocked, agent.stateChangeSeq, status == ConnectionStatus.Connected) {
+            if (blocked) prompt.refresh()
+        }
+        val state = prompt.state.takeIf { blocked }
+        val shown = (state as? PanePrompt.State.Shown)?.screen
         val snackbar = remember(agent.paneId) { SnackbarHostState() }
         DisposableEffect(snackbar) {
             ui.sheetSnackbar = snackbar
@@ -128,26 +181,49 @@ internal fun SessionOverlays(
             title = "Message ${agent.displayName}",
             agentStatus = agent.agentStatus,
             isAgent = true,
+            question = shown?.question,
+            answers = shown?.let {
+                paneAnswers(it.prompt, isClaudeAgent(agent.agent, agent.displayAgent, pane?.agentName))
+            }.orEmpty(),
+            readingPrompt = state == PanePrompt.State.Reading,
+            onOpenTerminal = if (state != PanePrompt.State.Unrecognized) null else ({
+                ui.composeFor = null
+                onOpenPane(agent.paneId)
+            }),
+            drafts = drafts,
+            draftKey = draftKey,
+            terminalId = terminalId,
             onDismiss = { ui.composeFor = null },
+            onFailedAfterClose = { reason, closed ->
+                scope.launch { ui.visibleSnackbar.showMessageFailed(agent.displayName, reason, closed) }
+            },
             onQuickReply = { reply ->
                 scope.launch {
-                    sendQuickReply(agent.paneId, reply.input).onFailure {
-                        // The sheet may have closed, reopened or changed agent since the tap, and a
-                        // snackbar no host shows never returns: use whichever host is up now.
-                        ui.visibleSnackbar.showSnackbar("Send to ${agent.displayName} failed: ${it.message}")
+                    // The sheet may have closed, reopened or changed agent since the tap, and a
+                    // snackbar no host shows never returns: use whichever host is up now.
+                    // The agent may have asked something since what is on screen was drawn.
+                    val waiting = (connection.snapshot.value?.agentFor(opened.paneId) ?: agent).agentStatus == AgentStatus.BLOCKED
+                    prompt.send(reply, shown, waiting) { sendQuickReply(agent.paneId, it) }.onSuccess {
+                        if (blocked) launch { prompt.refresh() }
+                        ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
+                    }.onFailure {
+                        ui.visibleSnackbar.showReplyFailed(
+                            if (it is PromptChangedException || it is UnseenPromptException) it.message.orEmpty()
+                            else "Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }
             },
             onSend = { text, images, uploads ->
                 runCatching {
                     val paths = ImageAttachments.upload(connection, images, uploads)
+                    connection.checkStillOpen(draftKey, terminalId)
                     connection.promptAgent(agent.paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
                 }.also { result ->
                     if (result.exceptionOrNull() is CancellationException) throw result.exceptionOrNull()!!
                 }
             },
         )
-    }
+    } }
 
     val dismiss = { ui.dialog = null }
     when (val d = ui.dialog) {

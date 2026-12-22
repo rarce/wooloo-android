@@ -44,7 +44,7 @@ class AlertBannerTest {
         val elsewhere = alertBanner(alert("p3", "w2", AgentStatus.BLOCKED), "p1", "w1")!!
         assertEquals(true, elsewhere.elsewhere)
         assertEquals("w2", elsewhere.workspaceId)
-        assertEquals(true, elsewhere.message.endsWith(" in ridium needs input"))
+        assertEquals(true, elsewhere.message.endsWith(" in ridium needs you"))
         assertEquals(false, alertBanner(alert("p2", "w1", AgentStatus.BLOCKED), "p1", "w1")!!.elsewhere)
     }
 

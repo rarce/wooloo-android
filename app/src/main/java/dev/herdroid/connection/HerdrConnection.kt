@@ -156,7 +156,9 @@ class HerdrConnection(
     private val ssh: RemoteShell? get() = transport?.ssh
     /** Captured configuration owned by the current transport; check status before using it. */
     val activeProfile: HostProfile? get() = transport?.profile
-    private var remoteContext: RemoteContextKey? = null
+    private val _remoteContext = MutableStateFlow<RemoteContextKey?>(null)
+    /** What [snapshot] came from, also while offline: an edited [profile] only counts once it reconnects. */
+    internal val remoteContext: StateFlow<RemoteContextKey?> = _remoteContext.asStateFlow()
     // The API generation and its cached state must change as one transaction.
     // Readers perform network work outside this lock, then validate at commit time.
     private val remoteStateLock = Any()
@@ -202,7 +204,7 @@ class HerdrConnection(
     /** Retry immediately, after the previous connection loop has released its resources. */
     fun retryNow() { lifecycle.restart() }
 
-    /** Reconnect and prompt the user to pick between Herdr TUI and herdr-core. */
+    /** Reconnect and prompt the user to pick between herdr TUI and herdr-core. */
     fun switchSessionMode() {
         forceModePrompt = true
         lifecycle.restart()
@@ -215,8 +217,9 @@ class HerdrConnection(
 
     fun shutdown() {
         sessionModeOverride = null
-        _prompt.value?.let { cancelPrompt(it) }
+        // First, so what fails because of the rest finds the loop cancelled and publishes nothing.
         scope.cancel()
+        _prompt.value?.let { cancelPrompt(it) }
         closeTransport()
         _status.value = ConnectionStatus.Idle
     }
@@ -379,7 +382,7 @@ class HerdrConnection(
         val effectivePreferred = if (forcePrompt) null else (sessionModeOverride ?: preferred)
         if (!forcePrompt && effectivePreferred != null) {
             _status.value = ConnectionStatus.Connecting(
-                if (effectivePreferred == SessionMode.CORE) "Checking herdr-core…" else "Checking Herdr TUI…",
+                if (effectivePreferred == SessionMode.CORE) "Checking herdr-core…" else "Checking herdr TUI…",
             )
             when (effectivePreferred) {
                 SessionMode.CORE -> {
@@ -394,7 +397,7 @@ class HerdrConnection(
                 }
             }
         }
-        _status.value = ConnectionStatus.Connecting("Checking Herdr TUI and herdr-core…")
+        _status.value = ConnectionStatus.Connecting("Checking herdr TUI and herdr-core…")
         val (tuiResult, coreResult) = coroutineScope {
             val tuiCheck = async { probe { tui.snapshot() } }
             val coreCheck = async { probe { core.terminals() } }
@@ -410,7 +413,7 @@ class HerdrConnection(
             if (tuiFailure !is HerdrNotFoundException) throw tuiFailure
             if (coreFailure !is HerdrNotFoundException) throw coreFailure
             throw HerdrNotFoundException(
-                "No session available. Herdr TUI: ${tuiFailure.message} Core: ${coreFailure.message}.",
+                "No session available. herdr TUI: ${tuiFailure.message} Core: ${coreFailure.message}.",
             )
         }
         if (!forcePrompt) {
@@ -431,12 +434,12 @@ class HerdrConnection(
                 val cycleProfile = profile
                 val context = cycleProfile.remoteContextKey()
                 synchronized(remoteStateLock) {
-                    if (context != remoteContext) {
+                    if (context != _remoteContext.value) {
                         _snapshotHealth.value = SnapshotHealth()
                         _snapshot.value = null
                         subscribedPanes.value = emptySet()
                         remoteHome = null
-                        remoteContext = context
+                        _remoteContext.value = context
                     }
                 }
                 _status.value = ConnectionStatus.Connecting(
@@ -459,6 +462,7 @@ class HerdrConnection(
                     }
                     if (picked == null) {
                         coreSession.closeBounded()
+                        currentCoroutineContext().ensureActive()
                         _status.value = ConnectionStatus.Failed(FailureKind.OTHER, "Session selection cancelled.")
                         return
                     }
@@ -504,6 +508,8 @@ class HerdrConnection(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                // Closing the transport or a prompt to stop this loop fails here too: not a failure to report.
+                currentCoroutineContext().ensureActive()
                 closeTransport()
                 val kind = classify(e)
                 if (kind in setOf(
@@ -636,7 +642,7 @@ class HerdrConnection(
                 } finally { channel.closeBounded() }
             } ?: throw SocketTimeoutException("Uploading $name timed out or returned no path")
             output.trim().takeIf { it.startsWith("/") }?.let { Result.success(it) }
-                ?: Result.failure(IllegalStateException("Couldn't store $name on the host"))
+                ?: Result.failure(IllegalStateException("Couldn't store $name on the machine"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -869,7 +875,7 @@ class HerdrConnection(
 
     private suspend fun credential(profile: HostProfile): SshCredential = when (profile.auth) {
         AuthMethod.KEY -> {
-            val keyId = profile.keyId ?: throw SshAuthException("No SSH key selected for this host.")
+            val keyId = profile.keyId ?: throw SshAuthException("No SSH key selected for this machine.")
             SshCredential.Key { deps.keys.keyProvider(keyId) }
         }
         AuthMethod.PASSWORD -> {

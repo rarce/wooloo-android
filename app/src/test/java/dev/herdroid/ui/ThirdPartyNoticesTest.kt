@@ -20,7 +20,7 @@ class ThirdPartyNoticesTest {
         var selected: Pair<String, String>? = null
         var closed = false
         compose.setContent {
-            ThirdPartyNoticesDialog(
+            LicensesDialog(
                 onOpen = { title, path -> selected = title to path },
                 onDismiss = { closed = true },
             )

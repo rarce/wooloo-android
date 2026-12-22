@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
@@ -147,7 +150,18 @@ import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.RemoteCommand
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
+import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
+import dev.herdroid.ui.components.DiscardClosedPaneDrafts
+import dev.herdroid.ui.components.PromptChangedException
+import dev.herdroid.ui.components.ShellQuickReplies
+import dev.herdroid.ui.components.checkStillOpen
+import dev.herdroid.ui.components.draftKey
+import dev.herdroid.ui.components.rememberOpenPanes
+import dev.herdroid.ui.components.showMessageFailed
+import dev.herdroid.ui.components.showReplyFailed
+import dev.herdroid.ui.components.showReplySent
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.components.ConfirmDialog
 import dev.herdroid.ui.components.SnapshotBanner
@@ -204,7 +218,7 @@ fun TerminalScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TerminalScreenContent(
     hostId: String,
@@ -249,7 +263,7 @@ private fun TerminalScreenContent(
     val controller = remember(hostId, paneId) { TerminalController(connection, paneId) }
     // Outside the quick answers, which a frame without the prompt removes for a moment.
     val answerLock = remember(controller) { AnswerLock() }
-    val claudeAgent = listOf(agent?.agent, agent?.displayAgent, pane?.agentName).any { it?.contains("claude", ignoreCase = true) == true }
+    val claudeAgent = isClaudeAgent(agent?.agent, agent?.displayAgent, pane?.agentName)
     val blocked = agent?.agentStatus == AgentStatus.BLOCKED
     // The screen only shows the active prompt while scrolled to the bottom.
     val detectOptions = (pane?.scroll?.offsetFromBottom ?: 0L) == 0L && (claudeAgent || blocked)
@@ -336,11 +350,14 @@ private fun TerminalScreenContent(
     // have seen it: a pane we just created by splitting isn't in the snapshot yet.
     var paneSeen by remember(paneId) { mutableStateOf(false) }
     var closingLocally by remember(paneId) { mutableStateOf(false) }
-    LaunchedEffect(snapshot, paneId, status, snapshotHealth.stale) {
+    LaunchedEffect(snapshot, paneId, status, snapshotHealth.stale, composer) {
         val snap = snapshot ?: return@LaunchedEffect
         if (snap.pane(paneId) != null) {
             paneSeen = true
-        } else if (paneSeen && status == ConnectionStatus.Connected && !snapshotHealth.stale && !popped && !closingLocally) {
+        } else if (paneSeen && status == ConnectionStatus.Connected && !snapshotHealth.stale && !popped && !closingLocally &&
+            // The composer says so itself, and still has what was written.
+            !composer
+        ) {
             // The root pops this screen and says why, so the message outlives it.
             popped = true
             onPaneClosed()
@@ -505,11 +522,15 @@ private fun TerminalScreenContent(
                         snackbar.showSnackbar(InputModeCopy.switched(mode), duration = SnackbarDuration.Short)
                     }
                 },
+                inputEnabled = !controller.readOnly,
+                // A watched pane can't open the keyboard, only hide one left open from before.
+                keyboardEnabled = !controller.readOnly || WindowInsets.isImeVisible,
             )
         }
     }
 
     ConnectionPrompts(connection, prompt)
+    DiscardClosedPaneDrafts(connection, ComposerDrafts.shared)
 
     if (readingTerminal) {
         TerminalTextDialog(
@@ -519,32 +540,63 @@ private fun TerminalScreenContent(
         )
     }
 
-    if (composer) {
-        val isAgent = agent != null
+    // The open composer's snackbars: the sheet covers the screen's.
+    var composerSnackbar by remember { mutableStateOf<SnackbarHostState?>(null) }
+    if (composer) key(paneId) {
+        // Once the pane closed, still what it was.
+        val opened = remember { arrayOf(agent) }
+        if (pane != null) opened[0] = agent
+        val composedAgent = opened[0]
+        val isAgent = composedAgent != null
+        val context by connection.remoteContext.collectAsState()
+        val draftKey = connection.draftKey(context, paneId)
+        val terminalId = rememberOpenPanes(connection, context)?.get(paneId)
+        val replies = remember { SnackbarHostState() }
+        DisposableEffect(replies) {
+            composerSnackbar = replies
+            onDispose { if (composerSnackbar === replies) composerSnackbar = null }
+        }
+        val recipient = composedAgent?.displayName ?: pane?.displayTitle ?: paneId
         ComposerSheet(
-            title = if (isAgent) "Message ${agent!!.displayName}" else "Send to ${pane?.displayTitle ?: paneId}",
-            agentStatus = agent?.agentStatus,
+            title = if (isAgent) "Message $recipient" else "Send to $recipient",
+            agentStatus = composedAgent?.agentStatus,
             isAgent = isAgent,
             onDismiss = { composer = false },
+            onFailedAfterClose = { reason, closed ->
+                scope.launch { (composerSnackbar ?: snackbar).showMessageFailed(recipient, reason, closed) }
+            },
             answers = if (detectOptions) composerAnswers(controller.promptOptions, claudeAgent) else emptyList(),
-            question = if (detectOptions) controller.promptOptions.context else emptyList(),
+            terminalExcerpt = if (detectOptions) controller.promptOptions.excerpt else emptyList(),
             watchOnly = controller.readOnly,
             canTakeControl = controller.state == PaneState.Live,
             onTakeControl = { controller.takeControl() },
-            onQuickReply = { reply -> answerLock.inputSent(controller.promptOptions); controller.input(reply.input) },
+            snackbar = replies,
+            drafts = ComposerDrafts.shared,
+            draftKey = draftKey,
+            terminalId = terminalId,
+            onQuickReply = { reply ->
+                val result = controller.sendReply(reply, claudeAgent, answerLock)
+                scope.launch {
+                    result.onSuccess { replies.showReplySent("Sent ${reply.label}") }
+                        .onFailure { replies.showReplyFailed(it.message.orEmpty()) }
+                }
+            },
             onSend = { text, images, uploads ->
                 answerLock.inputSent(controller.promptOptions)
                 runCatching {
                     when {
                         isAgent -> {
                             val paths = ImageAttachments.upload(connection, images, uploads)
-                            connection.promptAgent(paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
+                            connection.checkStillOpen(draftKey, terminalId)
+                            // Not the pane shown by now: a split may have finished during the upload.
+                            connection.promptAgent(draftKey.paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
                         }
                         else -> {
                             check(controller.state == PaneState.Live && !controller.readOnly) { "Terminal is not accepting input" }
                             val paths = ImageAttachments.upload(connection, images, uploads).joinToString(" ") { RemoteCommand.shellQuote(it) }
                             val input = if (images.isEmpty()) text.replace("\n", "\r") + "\r"
                             else listOf(text.trim(), paths).filter { it.isNotEmpty() }.joinToString(" ").replace("\n", "\r") + "\r"
+                            connection.checkStillOpen(draftKey, terminalId)
                             check(controller.tryInput(input)) { "Terminal is not accepting input" }
                         }
                     }
@@ -957,6 +1009,29 @@ internal fun composerAnswers(prompt: PromptOptions, claude: Boolean): List<Quick
     prompt.options.map { it.asQuickReply(prompt.digitInput(it.number, claude)) } +
         listOfNotNull(prompt.advance?.let { row -> prompt.advanceInput?.let { QuickReply(row.label, it) } })
 
+/**
+ * Sends the composer's [reply] to the pane, unless it is an answer to a prompt no longer on screen,
+ * [lock] holds the answers (a second tap would answer the next prompt), or the pane takes no input
+ * now: then nothing was sent, and the failure says so.
+ */
+internal fun TerminalController.sendReply(reply: QuickReply, claude: Boolean, lock: AnswerLock): Result<Unit> {
+    val current = promptOptions
+    val key = reply in AgentKeyReplies || reply in ShellQuickReplies
+    val answer = composerAnswers(current, claude).indexOf(reply)
+    if (!key && answer < 0) return Result.failure(PromptChangedException())
+    if (!key && lock.held) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
+    val option = current.options.getOrNull(answer)
+    val sent = state == PaneState.Live && !readOnly && when {
+        key -> tryInput(reply.input)
+        option != null -> lock.digit(current, option.number, claude, ::tryInput)
+        else -> lock.advance(current, ::tryInput)
+    }
+    if (!sent) return Result.failure(IllegalStateException("Not sent: this pane isn't taking input."))
+    // Also for the answers of agents and prompts that [AnswerLock.digit] doesn't hold.
+    lock.inputSent(current)
+    return Result.success(Unit)
+}
+
 /** An [AlertBanner] as a snackbar: its message, an Open action and a dismiss button, with the agent's state. */
 internal class AlertVisuals(val banner: AlertBanner) : SnackbarVisuals {
     override val message: String get() = banner.message
@@ -998,7 +1073,7 @@ internal fun TerminalSnackbar(data: SnackbarData) {
         } else null,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // The message says the state ("needs input", "finished"): the mark is only its color and shape.
+            // The message says the state ("needs you", "finished"): the mark is only its color and shape.
             if (visuals is AlertVisuals) StatusDot(visuals.status, size = 8.dp, description = null)
             Text(visuals.message)
         }
@@ -1028,7 +1103,7 @@ internal fun alertBanner(alert: AgentAlert, currentPaneId: String, currentWorksp
     val blocked = agent.agentStatus == AgentStatus.BLOCKED
     val elsewhere = agent.workspaceId != currentWorkspaceId
     val where = alert.workspaceLabel?.takeIf { elsewhere }?.let { " in $it" }.orEmpty()
-    val verb = if (blocked) "needs input" else "finished"
+    val verb = if (blocked) "needs you" else "finished"
     return AlertBanner("${agent.displayName}$where $verb", agent.workspaceId, agent.paneId, elsewhere, blocked)
 }
 
@@ -1319,7 +1394,7 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
     // While the quick answers send, so their own keys don't count as other input.
     private var sending = false
 
-    private val held: Boolean get() = now().let { t -> holds.any { t < it.until } }
+    internal val held: Boolean get() = now().let { t -> holds.any { t < it.until } }
 
     // Expired holds go first, and other input replaces its previous hold: typing without a prompt on
     // screen (nothing observes or expires them) keeps at most one.
@@ -1342,29 +1417,32 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
         hold(AdvancePendingMillis) { it.options.isNotEmpty() && it.question != question }
     }
 
-    /** A Next on [current], unless held. */
-    fun advance(current: PromptOptions, send: (String) -> Boolean) {
-        val input = current.advanceInput ?: return
-        if (!held && sent(input, send)) untilAnotherQuestion(current)
+    /** A Next on [current], unless held. Whether it went out. */
+    fun advance(current: PromptOptions, send: (String) -> Boolean): Boolean {
+        val input = current.advanceInput ?: return false
+        if (held || !sent(input, send)) return false
+        untilAnotherQuestion(current)
+        return true
     }
 
-    /** Digit [number] on [current], unless held. */
-    fun digit(current: PromptOptions, number: Int, claude: Boolean, send: (String) -> Boolean) {
-        if (held) return
+    /** Digit [number] on [current], unless held. Whether it went out. */
+    fun digit(current: PromptOptions, number: Int, claude: Boolean, send: (String) -> Boolean): Boolean {
+        if (held) return false
         val input = current.digitInput(number, claude)
-        if (!sent(input, send)) return
+        if (!sent(input, send)) return false
         when {
             // It moved the focus: Next and the field's position are stale until the screen shows it.
-            input != number.toString() -> hold(AdvancePendingMillis) { it.options.isNotEmpty() && it != current }
+            input != number.toString() -> hold(AdvancePendingMillis) { it.options.isNotEmpty() && !it.sameAnswers(current) }
             // It answered the question; a second tap would answer the next one. Toggles don't.
             claude && current.options.isNotEmpty() && current.options.none { it.checked != null } ->
                 untilAnotherQuestion(current)
         }
+        return true
     }
 
     /** Other input went to the pane while it showed [current]. */
     fun inputSent(current: PromptOptions) {
-        if (!sending) hold(StaleInputMillis, otherInput = true) { it != current }
+        if (!sending) hold(StaleInputMillis, otherInput = true) { !it.sameAnswers(current) }
     }
 
     /** A prompt read from the screen. */
@@ -1429,7 +1507,7 @@ private fun PaneOverlay(
                         }
                         state is PaneState.Closed -> {
                             Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Reconnect") }
-                            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to session") }
+                            OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Back to space") }
                         }
                     }
                 }

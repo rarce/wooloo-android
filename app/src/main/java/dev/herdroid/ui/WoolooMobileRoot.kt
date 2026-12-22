@@ -47,6 +47,7 @@ internal object Routes {
     const val EDIT = "edit?hostId={hostId}&link={link}"
     const val KEYS = "keys?import={import}"
     const val SETTINGS = "settings"
+    const val HELP = "help"
     const val SCAN = "scan"
     const val SESSION = "session/{hostId}"
     const val SPACE = "space/{hostId}/{workspaceId}"
@@ -189,8 +190,9 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
                 SettingsScreen(onBack = { nav.popBackStack() }, onOpenDemo = { hostId ->
                     nav.popBackStack()
                     nav.navigate(Routes.session(hostId)) { launchSingleTop = true }
-                })
+                }, onOpenHelp = { nav.navigate(Routes.HELP) { launchSingleTop = true } })
             }
+            composable(Routes.HELP) { HelpScreen(onBack = { nav.popBackStack() }) }
             composable(Routes.SESSION) { entry ->
                 val hostId = entry.arguments?.getString("hostId").orEmpty()
                 SessionScreen(

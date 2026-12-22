@@ -45,7 +45,7 @@ class HostsWaitingTest {
     }
 
     private fun awaitHeader() =
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Needs your reply").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Needs you").fetchSemanticsNodes().isNotEmpty() }
 
     private fun waitingName(): String =
         app.connections.get(demoId)!!.snapshot.value!!.waitingAgents().first().displayName
@@ -58,7 +58,7 @@ class HostsWaitingTest {
             }
         }
         awaitHeader()
-        val header = compose.onNodeWithText("Needs your reply").assertIsDisplayed().fetchSemanticsNode()
+        val header = compose.onNodeWithText("Needs you").assertIsDisplayed().fetchSemanticsNode()
         // Expanded without a tap.
         compose.onNodeWithText(waitingName()).assertIsDisplayed()
         val machine = compose.onNodeWithText("Demo machine").fetchSemanticsNode()
@@ -81,10 +81,10 @@ class HostsWaitingTest {
         awaitHeader()
         val name = waitingName()
         compose.onNodeWithText(name).assertExists()
-        compose.onNodeWithText("Needs your reply").performClick()
+        compose.onNodeWithText("Needs you").performClick()
         compose.onNodeWithText(name).assertDoesNotExist()
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNodeWithText("Needs your reply").assertExists()
+        compose.onNodeWithText("Needs you").assertExists()
         compose.onNodeWithText(name).assertDoesNotExist()
     }
 }

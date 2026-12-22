@@ -278,16 +278,16 @@ class CoreAcceptanceTest {
     }
 
     @Test fun cancelRetryAndChangeModeBothWays() {
-        ui.onNodeWithText("Herdr TUI").assertIsEnabled()
+        ui.onNodeWithText("herdr TUI").assertIsEnabled()
         click("Cancel")
         click("Retry")
-        click("Herdr TUI")
+        click("herdr TUI")
         waitForText("No spaces yet")
         changeMode()
         click("herdr-core")
         waitForText("New terminal")
         changeMode()
-        click("Herdr TUI")
+        click("herdr TUI")
         waitForText("No spaces yet")
     }
 
@@ -326,7 +326,7 @@ class CoreAcceptanceTest {
         app.secrets.put(key, requireNotNull(args.getString("coreFixturePassword")))
         click("Retry")
         waitForText("Choose a session")
-        ui.onNodeWithText("Herdr TUI · unavailable").assertIsNotEnabled()
+        ui.onNodeWithText("herdr TUI · unavailable").assertIsNotEnabled()
         click("herdr-core")
         waitForText("No live terminals")
     }

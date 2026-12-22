@@ -1,5 +1,7 @@
 package dev.herdroid.ui.hosts
 
+import android.Manifest
+import android.provider.Settings
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -12,6 +14,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.herdroid.WoolooMobileApp
 import dev.herdroid.data.AuthMethod
 import dev.herdroid.data.HostProfile
@@ -24,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -36,10 +42,18 @@ class HostEditUxTest {
     private var scans = 0
     private var navigatedBack = 0
     private lateinit var dispatcher: OnBackPressedDispatcher
+    private lateinit var lifecycle: LifecycleRegistry
+
+    /** Away to another app and back. */
+    private fun resume() = compose.runOnUiThread {
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    }
 
     private fun editor(hostId: String? = null, link: String? = null) {
         compose.setContent {
             WoolooMobileTheme {
+                lifecycle = LocalLifecycleOwner.current.lifecycle as LifecycleRegistry
                 dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
                 // What the navigation host does when back reaches it.
                 BackHandler { navigatedBack++ }
@@ -138,13 +152,34 @@ class HostEditUxTest {
     @Test fun notificationsHaveTheirOwnSectionAndTheModeLivesUnderAdvanced() {
         editor()
         compose.onNodeWithText("Notifications").performScrollTo().assertExists()
-        compose.onNodeWithText("Notify when an agent needs input").performScrollTo().assertExists()
+        compose.onNodeWithText("Notify when an agent needs you").performScrollTo().assertExists()
         compose.onNodeWithText("herdr mode").assertDoesNotExist()
         compose.onNodeWithText("Advanced").performScrollTo().performClick()
         compose.onNodeWithText("herdr mode").performScrollTo().assertExists()
         compose.onNodeWithText("TUI: connects to the herdr app on the machine.").assertExists()
         compose.onNodeWithText("Only for herdr TUI. Leave empty to search the usual install locations.").performScrollTo().assertExists()
         assertEquals("herdr is never capitalized", 0, compose.onAllNodesWithText("Herdr", substring = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun blockedAlertsAreSaidBesideTheTogglesUntilTheyAreAllowed() {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        editor()
+        compose.onNodeWithText("Open Android settings").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        }
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        resume()
+        compose.onNodeWithText("Open Android settings").assertDoesNotExist()
+    }
+
+    @Test fun blockedAlertsAreNotMentionedWithBothTogglesOff() {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        editor()
+        compose.onNodeWithText("Notify when an agent needs you").performScrollTo().performClick()
+        compose.onNodeWithText("Open Android settings").assertExists()
+        compose.onNodeWithText("Notify when an agent finishes").performScrollTo().performClick()
+        compose.onNodeWithText("Open Android settings").assertDoesNotExist()
     }
 
     @Test fun aMachineWithAChosenModeOpensAdvanced() {

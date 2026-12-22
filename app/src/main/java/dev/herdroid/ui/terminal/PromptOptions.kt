@@ -1,6 +1,7 @@
 package dev.herdroid.ui.terminal
 
 import androidx.compose.runtime.Immutable
+import dev.herdroid.terminal.CharWidth
 import dev.herdroid.terminal.KeyEncoder
 import dev.herdroid.terminal.SpecialKey
 
@@ -45,14 +46,16 @@ data class AdvanceRow(val label: String, val focused: Boolean = false)
 
 /**
  * The active prompt: its numbered [options] and, for a multi-select question, its [advance] row.
- * [context] is what it asks, as drawn above its first item ("Bash command", the command indented
- * under it, "Do you want to proceed?"), and empty when that couldn't be read.
+ * [excerpt] is what it asks, as drawn above its first item ("Bash command", the command indented
+ * under it, "Do you want to proceed?"), and empty when that couldn't be read. It can be shortened, so
+ * it is only for the terminal's own composer, which has the prompt right behind it: anywhere else an
+ * answer needs the whole question, [ScreenPrompt.question].
  */
 @Immutable
 data class PromptOptions(
     val options: List<PromptOption> = emptyList(),
     val advance: AdvanceRow? = null,
-    val context: List<String> = emptyList(),
+    val excerpt: List<String> = emptyList(),
 ) {
     /**
      * What activates [advance] from the current focus: Enter when it has the focus, otherwise the
@@ -85,6 +88,9 @@ data class PromptOptions(
      * focus moving onto Next keeps it; the next question, the review menu or another prompt changes it.
      */
     val question: Any get() = options.map { it.label } to advance?.label
+
+    /** Whether [other] has the same answers in the same state. The [excerpt] only illustrates them. */
+    fun sameAnswers(other: PromptOptions): Boolean = options == other.options && advance == other.advance
 }
 
 /** Shown for a blocked agent whose prompt couldn't be read from the screen. */
@@ -112,16 +118,16 @@ private const val RULE_CHARS = "─━╌┄╭╮╰╯┌┐└┘"
 private const val MARKER_WIDTH = 2
 
 /** The most rows between a prompt's first item and the rule or box edge above it, blank rows included. */
-private const val MAX_CONTEXT_ROWS = 10
+private const val MAX_EXCERPT_ROWS = 10
 
 /**
- * The most lines of [PromptOptions.context] kept: the first ones (what) and the last ones (the
- * question), with a [CONTEXT_GAP] line between them when some were left out.
+ * The most lines of [PromptOptions.excerpt] kept: the first ones (what) and the last ones (the
+ * question), with a [EXCERPT_GAP] line between them when some were left out.
  */
-private const val MAX_CONTEXT_LINES = 6
+private const val MAX_EXCERPT_LINES = 6
 
-/** Stands for the lines left out of a long [PromptOptions.context], so its halves don't read as one block. */
-internal const val CONTEXT_GAP = "…"
+/** Stands for the lines left out of a long [PromptOptions.excerpt], so its halves don't read as one block. */
+internal const val EXCERPT_GAP = "…"
 
 /**
  * The options of the active numbered prompt in [rows] (top to bottom): the last run of consecutive
@@ -138,6 +144,21 @@ internal fun parsePromptOptions(rows: Sequence<String>): List<PromptOption> = pa
  * after a checkbox item, which can hold the run's one focus marker instead of an item.
  */
 internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
+    val raw = rows.toList()
+    val located = locatePrompt(raw.asSequence())
+    return located.prompt.copy(excerpt = excerptAbove(raw, located.firstRow))
+}
+
+/**
+ * A prompt and where it sits: the rows of its first item and of its last item's end, or -1 without
+ * one, and the rows [joined] to the label above them.
+ */
+private class LocatedPrompt(
+    val prompt: PromptOptions, val firstRow: Int = -1, val lastRow: Int = -1, val joined: Set<Int> = emptySet(),
+)
+
+/** [unwrapped]: the terminal's own line wraps are already joined, so a row can be wider than the screen. */
+private fun locatePrompt(rows: Sequence<String>, unwrapped: Boolean = false): LocatedPrompt {
     val raw = rows.toList()
     val lines = raw.map(::unboxed)
     // The screen's width, from the rules Claude draws across it (and the demo too). Without one the
@@ -156,9 +177,8 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     var textColumn = 0
     var last = PromptOptions()
     var lastRow = -1
-    var lastIndent = 0
     var lastStart = -1
-    var runStart = -1
+    var lastIndent = 0
     var run = ArrayList<PromptOption>()
     var runAdvance: AdvanceRow? = null
     // Whether only rows under the run's last item (indented deeper, not blank) have passed since it.
@@ -167,6 +187,7 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     // Where the run's last item's text starts, after "N. " (its "[" for a checkbox).
     var labelColumn = 0
     var runEnd = -1
+    var runStart = -1
     var runFromTop = false
     var seenItem = false
     fun close(broken: Boolean = false) {
@@ -191,7 +212,7 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     for ((row, body) in lines.withIndex()) {
         val trimmed = body.trimStart()
         val match = promptItem.matchEntire(trimmed)
-        if (match == null && wrapFrom >= 0 && isWrapOf(lines[wrapFrom], limit(wrapFrom), body, setOf(0, labelColumn, textColumn))) {
+        if (match == null && wrapFrom >= 0 && isWrapOf(lines[wrapFrom], limit(wrapFrom), body, setOf(0, labelColumn, textColumn), unwrapped)) {
             val item = run.last()
             run[run.lastIndex] = item.copy(label = item.label + " " + trimmed)
             joined += row
@@ -243,36 +264,38 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
         seenItem = true
     }
     close()
-    if (last.options.isEmpty()) return last
+    if (last.options.isEmpty()) return LocatedPrompt(last)
     // Rows indented under the last item (its description, wrapped lines) belong to the prompt.
     val below = (lastRow + 1 until lines.size).count { row ->
         val line = lines[row]
         if (row in joined) return@count false
         line.isNotBlank() && line.length - line.trimStart().length <= lastIndent
     }
-    if (below > MAX_ROWS_BELOW_PROMPT) return PromptOptions()
-    return last.copy(context = promptContext(raw, lines, lastStart))
+    if (below > MAX_ROWS_BELOW_PROMPT) return LocatedPrompt(PromptOptions())
+    var end = lastRow
+    while (end + 1 in joined) end++
+    return LocatedPrompt(last, lastStart, end, joined)
 }
 
 /**
  * The text between the prompt's top edge (a rule or a box's top) and its first item at row [first]:
  * what it asks. Empty without such an edge close above, as when the prompt scrolled off the top:
  * nothing is guessed. Blank rows are left out and indentation is kept relative to the least
- * indented line; a long one keeps its first and last lines with a [CONTEXT_GAP] line between them.
+ * indented line; a long one keeps its first and last lines with a [EXCERPT_GAP] line between them.
  */
-private fun promptContext(raw: List<String>, lines: List<String>, first: Int): List<String> {
+private fun excerptAbove(raw: List<String>, first: Int): List<String> {
     if (first <= 0) return emptyList()
-    val top = (first - 1 downTo maxOf(0, first - MAX_CONTEXT_ROWS)).firstOrNull { row ->
+    val top = (first - 1 downTo maxOf(0, first - MAX_EXCERPT_ROWS)).firstOrNull { row ->
         val text = raw[row].trim()
         text.isNotEmpty() && text.all { it in RULE_CHARS }
     } ?: return emptyList()
-    val rows = (top + 1 until first).map { lines[it].trimEnd() }.filter { it.isNotEmpty() }
+    val rows = (top + 1 until first).map { unboxed(raw[it]).trimEnd() }.filter { it.isNotEmpty() }
     // Kept relative to the least indented line: a command indented under its tool stays indented.
     val indent = rows.minOfOrNull { it.length - it.trimStart().length } ?: 0
     val text = rows.map { it.drop(indent) }
-    if (text.size <= MAX_CONTEXT_LINES) return text
-    val head = MAX_CONTEXT_LINES / 2
-    return text.take(head) + CONTEXT_GAP + text.takeLast(MAX_CONTEXT_LINES - head)
+    if (text.size <= MAX_EXCERPT_LINES) return text
+    val head = MAX_EXCERPT_LINES / 2
+    return text.take(head) + EXCERPT_GAP + text.takeLast(MAX_EXCERPT_LINES - head)
 }
 
 /**
@@ -281,14 +304,17 @@ private fun promptContext(raw: List<String>, lines: List<String>, first: Int): L
  * isn't an item, and its first word wouldn't have fit at the end of [previous]. A description, hint or
  * footer under a short item is its own row; a rule or a "Next" row is never a continuation.
  */
-private fun isWrapOf(previous: String, limit: Int?, next: String, columns: Set<Int>): Boolean {
+private fun isWrapOf(previous: String, limit: Int?, next: String, columns: Set<Int>, unwrapped: Boolean): Boolean {
     if (limit == null) return false
     val text = next.trimStart()
     if (text.isEmpty() || (next.length - text.length) !in columns) return false
     if (advanceItem.matchEntire(text) != null) return false
     val word = text.substringBefore(' ')
     if (word.none { it.isLetterOrDigit() }) return false
-    return previous.trimEnd().length + 1 + word.length > limit
+    val length = previous.trimEnd().length
+    // Of a joined row, only what was its last row on screen counts.
+    val end = if (unwrapped && length > limit) (length - 1) % limit + 1 else length
+    return end + 1 + word.length > limit
 }
 
 /** [line] without trailing spaces and box borders; a leading border counts as indentation. */
@@ -297,6 +323,144 @@ private fun unboxed(line: String): String {
     val lead = text.length - text.trimStart().length
     return if (text.startsWith("│", lead)) text.replaceRange(lead, lead + 1, " ") else text
 }
+
+/**
+ * A prompt read as text. [question] is everything it asks about, to show whole; [text] is the prompt
+ * from its title to its last option, which tells it from any other.
+ */
+@Immutable
+internal data class ScreenPrompt(val prompt: PromptOptions, val question: String, val text: String)
+
+/** The shortest full-width rule taken for the top of a dialog. */
+private const val MIN_RULE_WIDTH = 20
+
+/** Drawn inside a dialog, around a diff. */
+private const val INNER_RULE_CHARS = "╌┄"
+
+/** What Claude Code titles its permission dialogs. Any other title is unrecognized. */
+private val permissionTitles = setOf(
+    "Bash command", "Edit file", "Create file", "Overwrite file", "Read file", "Fetch", "Tool use",
+)
+private val permissionQuestion = Regex("""Do you want to [^?]+\?""")
+/** The tabs over Claude Code's question forms: "←  ☒ Fruits  ☐ Color  ✔ Submit  →". */
+private val formTabs = Regex("""←\s+[☐☒✔] \S.*\s→""")
+/** What may stand for content that isn't shown, wherever it is: "…", "+20 lines hidden", "ctrl+o to expand". */
+private val hiddenContent = Regex(
+    """…|⋮|\.\.\.|\b(?:truncated|hidden|omitted|not[\s\p{Z}]+shown)\b|\+\d[\d,]*[\s\p{Z}]+(?:more[\s\p{Z}]+)?lines?\b|\bctrl\+\S+?[\s\p{Z}]+to\b""",
+    RegexOption.IGNORE_CASE,
+)
+private val focusedItem = Regex("""\s*[❯›]\s*[1-9][.)]\s.*""")
+/** What an agent's output, or an input line, starts with at the screen's edge. */
+private const val OUTPUT_MARKS = "●⏺⎿✻>❯›$"
+private val keyHint = Regex(
+    """(?:Enter|Esc|Tab|Space|Tab/Arrow keys|Arrow keys|↑/↓|shift\+tab|ctrl\+[a-z]) to """ +
+        """(?:select|navigate|cancel|amend|explain|toggle|edit in \S+(?: \S+)?)""")
+
+/**
+ * The prompt an agent is waiting on, from its pane's recent [text] (`pane.read`: history, then the
+ * screen of [screenRows] rows, with the terminal's line wraps joined). It fails closed, as an answer
+ * may approve a command: null unless the whole prompt is known, from the rule and title that open it
+ * through every option to nothing but its key hints, and all of it is on the screen. Rows further up
+ * may be what is left of another prompt.
+ */
+internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
+    val raw = text.removeSuffix("\n").lines().map { it.trimEnd() }
+    val rows = raw.map { it.replace('\u00a0', ' ') }
+    val located = locatePrompt(rows.asSequence(), unwrapped = true)
+    val options = located.prompt.options
+    if (options.firstOrNull()?.number != 1) return null
+    val top = (located.firstRow - 1 downTo 0).firstOrNull { isScreenRule(rows[it]) } ?: return null
+    val width = rows[top].length
+    if (rows.any { isScreenRule(it) && it.length > width }) return null
+    if ((top until rows.size).sumOf { screenRowsOf(rows[it], width) } > screenRows) return null
+
+    val body = rows.subList(top + 1, located.firstRow)
+    if (!isPermission(body) && !isQuestionForm(body)) return null
+    if (body.any(focusedItem::matches)) return null
+    if ((top + 1..located.lastRow).any { hiddenContent.containsMatchIn(rows[it]) || hasFormatCharacter(raw[it]) }) return null
+    val described = describesOptions(rows, located) ?: return null
+    if (!endsAt(rows, located)) return null
+
+    val end = if (described) located.lastRow else located.firstRow - 1
+    // Rules as wide as the pane would wrap: shortened, and indented like the text they separate.
+    val question = raw.subList(top + 1, end + 1).map { if (isInnerRule(it) || isScreenRule(it)) " " + it.trim().take(4) else it }
+    return ScreenPrompt(located.prompt, question.joinToString("\n").trimIndent(),
+        raw.subList(top + 1, located.lastRow + 1).joinToString("\n"))
+}
+
+private fun isScreenRule(row: String) = row.length >= MIN_RULE_WIDTH && row.all { it == '─' }
+
+/** Invisible characters, such as a right-to-left override, can make a command read as another. */
+private fun hasFormatCharacter(row: String) =
+    row.codePoints().anyMatch { Character.getType(it) == Character.FORMAT.toInt() }
+
+private fun isInnerRule(row: String) = row.isNotBlank() && row.trim().all { it in INNER_RULE_CHARS }
+
+private fun indentOf(row: String) = row.length - row.trimStart().length
+
+/** How many rows a joined [row] takes on a screen [width] wide. */
+private fun screenRowsOf(row: String, width: Int): Int {
+    val cells = row.codePoints().map(CharWidth::of).sum()
+    return maxOf(1, (cells + width - 1) / width)
+}
+
+/** A known title, what is to be approved (indented under it), then "Do you want to …?". */
+private fun isPermission(body: List<String>): Boolean {
+    if (body.firstOrNull()?.trim() !in permissionTitles) return false
+    if (body.any { it.isNotEmpty() && indentOf(it) == 0 && !isInnerRule(it) }) return false
+    val end = body.indexOfLast { it.isNotBlank() }
+    // The question can wrap at phone width.
+    for (row in end downTo maxOf(1, end - 3)) {
+        if (body[row].isBlank() || isInnerRule(body[row])) return false
+        if (!body[row].trimStart().startsWith("Do you want to ")) continue
+        val question = body.subList(row, end + 1).joinToString(" ") { it.trim() }
+        return permissionQuestion.matches(question) && body.subList(1, row).any { it.isNotBlank() && !isInnerRule(it) }
+    }
+    return false
+}
+
+private fun isQuestionForm(body: List<String>): Boolean =
+    body.isNotEmpty() && formTabs.matches(body[0]) && body.drop(1).any { it.isNotBlank() } &&
+        body.drop(1).none { it.isNotEmpty() && it[0] in OUTPUT_MARKS }
+
+/**
+ * Whether the options say more than their labels, in descriptions under them. Null when a row among
+ * them is neither an option nor part of one. Claude's rule above "Chat about this" is.
+ */
+private fun describesOptions(rows: List<String>, located: LocatedPrompt): Boolean? {
+    val numberColumn = rows[located.firstRow].indexOfFirst { it.isDigit() }
+    val labels = located.prompt.options.map { it.label }
+    var described = false
+    for (row in located.firstRow..located.lastRow) {
+        val line = rows[row]
+        val text = line.trimStart()
+        when {
+            text.isEmpty() || row in located.joined || advanceItem.matches(text) -> Unit
+            isScreenRule(line) -> {
+                val next = rows.subList(row + 1, located.lastRow + 1).firstOrNull { it.isNotBlank() }?.trimStart()
+                if (next?.let(promptItem::matchEntire)?.groupValues?.get(3) != "Chat about this") return null
+            }
+            indentOf(line) > numberColumn + 1 -> if (text !in labels) described = true
+            !promptItem.matches(text) -> return null
+        }
+    }
+    return described
+}
+
+/** Whether nothing but the dialog's closing rule or key hints follows its options. */
+private fun endsAt(rows: List<String>, located: LocatedPrompt): Boolean {
+    var rest = rows.drop(located.lastRow + 1).filter { it.isNotBlank() }
+    val ruled = rest.firstOrNull()?.let(::isScreenRule) == true
+    if (ruled) rest = rest.drop(1)
+    if (rest.isEmpty()) return ruled || isSubmitMenu(located.prompt.options)
+    // Joined: they wrap at phone width.
+    val hints = rest.joinToString(" ") { it.trim() }.split(" · ")
+    // An editor's name could be anything, so it can't come last, where other text would join it.
+    return hints.all(keyHint::matches) && !hints.last().contains(" to edit in ")
+}
+
+/** Whether any of an agent's [names] says it is Claude Code, whose prompts take some keys their own way. */
+internal fun isClaudeAgent(vararg names: String?): Boolean = names.any { it?.contains("claude", ignoreCase = true) == true }
 
 /** Claude Code's final review of a multi-question form: "1. Submit answers", "2. Cancel". */
 internal fun isSubmitMenu(options: List<PromptOption>): Boolean =

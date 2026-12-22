@@ -22,7 +22,10 @@ import java.util.Base64
  * frames were streamed by `terminal session control`, each after one input record.
  */
 /** The prompt on screen after every record of fixture [name], applied as [TerminalController] does. */
-internal fun claudeMultiSelectFrame(name: String): PromptOptions {
+internal fun claudeMultiSelectFrame(name: String): PromptOptions = parsePrompt(claudeMultiSelectScreen(name).asSequence())
+
+/** The rows on screen then. */
+internal fun claudeMultiSelectScreen(name: String): List<String> {
     val text = checkNotNull(ClaudeMultiSelectFixturesTest::class.java.getResource("/prompts/claude-multiselect/$name.ndjson")).readText()
     val model = TerminalModel()
     text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
@@ -32,7 +35,7 @@ internal fun claudeMultiSelectFrame(name: String): PromptOptions {
             record["full"]!!.jsonPrimitive.boolean, Base64.getDecoder().decode(record["bytes"]!!.jsonPrimitive.content),
         )
     }
-    return parsePrompt((0 until model.emulator.rows).asSequence().map(model::rowText))
+    return (0 until model.emulator.rows).map(model::rowText)
 }
 
 class ClaudeMultiSelectFixturesTest {

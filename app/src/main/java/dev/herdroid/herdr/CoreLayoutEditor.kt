@@ -18,15 +18,15 @@ class CoreLayoutRefusalException(message: String) : IOException(message) {
         )
 
         fun floating() = CoreLayoutRefusalException(
-            "This pane floats over its tab in the Herdr app, so wooloo can't split it.",
+            "This pane floats over its tab in the herdr app, so wooloo can't split it.",
         )
 
         fun unsupported() = CoreLayoutRefusalException(
-            "wooloo can't make this change without losing part of the Herdr app's layout.",
+            "wooloo can't make this change without losing part of the herdr app's layout.",
         )
 
         fun notClosable() = CoreLayoutRefusalException(
-            "The Herdr app marks this pane as one that can't be closed.",
+            "The herdr app marks this pane as one that can't be closed.",
         )
 
         fun spaceClosed() = CoreLayoutRefusalException(

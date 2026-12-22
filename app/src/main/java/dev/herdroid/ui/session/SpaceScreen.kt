@@ -1,5 +1,6 @@
 package dev.herdroid.ui.session
 
+import androidx.compose.runtime.mutableIntStateOf
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.ReadableWidth
 import androidx.compose.material3.SnackbarHost
@@ -66,8 +67,6 @@ import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabPanes
-import dev.herdroid.ui.components.SnapshotBanner
-import dev.herdroid.ui.components.ConnectionBanner
 import dev.herdroid.ui.components.ConnectionPrompts
 import dev.herdroid.ui.components.EmptyState
 import dev.herdroid.ui.components.StatusDot
@@ -93,16 +92,21 @@ fun SpaceScreen(
             onBack()
         }
     }
-    val connection = remember(hostId) { app.connections.connect(hostId) }
+    var connects by remember { mutableIntStateOf(0) }
+    val connection = remember(hostId, connects) { app.connections.connect(hostId) }
     if (connection == null) {
         LaunchedEffect(Unit) { popOnce() }
         return
     }
     val core by connection.core.collectAsState()
-    val status by connection.status.collectAsState()
+    val disconnected = isDisconnected(app.connections, connection)
+    val liveStatus by connection.status.collectAsState()
+    // Whatever state it ended in, nothing about it can be retried.
+    val status = if (disconnected) ConnectionStatus.Idle else liveStatus
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
+    val onConnect = if (disconnected) ({ connects++; Unit }) else null
     val snackbar = remember { SnackbarHostState() }
     val ui = rememberSessionUi(connection, snackbar)
     var menu by remember { mutableStateOf(false) }
@@ -167,7 +171,8 @@ fun SpaceScreen(
                             FilledTonalButton(onClick = ::popOnce) { Text("Back to spaces") }
                         }
                     } else if (snap == null || workspace == null) {
-                        LoadingOrEmpty(status)
+                        MissingContent(status, snapshotHealth, onRetry = { connection.retryNow() },
+                            onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost, onConnect = onConnect)
                     } else {
                         SpaceContent(
                             snapshot = snap,
@@ -183,10 +188,8 @@ fun SpaceScreen(
                 }
             }
             if (layoutLocked) LayoutLockedBanner()
-            ConnectionBanner(status, onRetry = { connection.retryNow() }, onEditHost = onEditHost)
-            if (status == ConnectionStatus.Connected) {
-                SnapshotBanner(snapshotHealth, onRetry = { connection.requestRefresh() })
-            }
+            StatusBanners(status, snapshotHealth, contentMissing = workspace == null, onRetry = { connection.retryNow() },
+                onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost, onConnect = onConnect)
         }
     }
 

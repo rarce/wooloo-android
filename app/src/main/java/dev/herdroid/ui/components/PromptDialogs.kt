@@ -1,5 +1,15 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.Color
+import dev.herdroid.data.UiPreferences
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.herdroid.connection.Notifier
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
@@ -26,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,33 +58,37 @@ import dev.herdroid.ui.theme.Mono
 /** Shows whatever the connection is waiting on the user for (host key, password). */
 @Composable
 fun ConnectionPrompts(connection: HerdrConnection, prompt: UserPrompt?) {
-    when (prompt) {
-        is UserPrompt.HostKey -> HostKeyDialog(prompt) { accepted -> connection.answer(prompt, accepted) }
-        is UserPrompt.Password -> PasswordDialog(prompt) { answer ->
-            connection.answer(prompt, answer != null, answer)
-        }
-        is UserPrompt.Mode -> AlertDialog(
-            onDismissRequest = { prompt.answer.complete(null) },
-            title = { Text("Choose a session") },
-            text = {
-                Column {
-                    SessionMode.entries.forEach { mode ->
-                        val available = mode in prompt.available
-                        val name = if (mode == SessionMode.CORE) "herdr-core" else "Herdr TUI"
-                        TextButton(enabled = available, onClick = { prompt.answer.complete(mode) }) {
-                            Text(if (available) name else "$name · unavailable")
+    // One dialog per prompt. A tap outside asks to dismiss twice, on its way down and up; without the key a prompt
+    // that takes this one's place in between would get the second answer, and a password typed for the first.
+    key(prompt) {
+        when (prompt) {
+            is UserPrompt.HostKey -> HostKeyDialog(prompt) { accepted -> connection.answer(prompt, accepted) }
+            is UserPrompt.Password -> PasswordDialog(prompt) { answer ->
+                connection.answer(prompt, answer != null, answer)
+            }
+            is UserPrompt.Mode -> AlertDialog(
+                onDismissRequest = { prompt.answer.complete(null) },
+                title = { Text("Choose a session") },
+                text = {
+                    Column {
+                        SessionMode.entries.forEach { mode ->
+                            val available = mode in prompt.available
+                            val name = if (mode == SessionMode.CORE) "herdr-core" else "herdr TUI"
+                            TextButton(enabled = available, onClick = { prompt.answer.complete(mode) }) {
+                                Text(if (available) name else "$name · unavailable")
+                            }
                         }
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { prompt.answer.complete(null) }) { Text("Cancel") } },
-        )
-        null -> Unit
+                },
+                confirmButton = { TextButton(onClick = { prompt.answer.complete(null) }) { Text("Cancel") } },
+            )
+            null -> Unit
+        }
     }
 }
 
 @Composable
-private fun HostKeyDialog(prompt: UserPrompt.HostKey, onResult: (Boolean) -> Unit) {
+internal fun HostKeyDialog(prompt: UserPrompt.HostKey, onResult: (Boolean) -> Unit) {
     val c = prompt.challenge
     val changed = c.previousFingerprint != null
     AlertDialog(
@@ -109,12 +124,47 @@ private fun HostKeyDialog(prompt: UserPrompt.HostKey, onResult: (Boolean) -> Uni
                 }
             }
         },
+        // A changed key may be an attack: refusing it is the prominent answer.
         confirmButton = {
-            Button(onClick = { onResult(true) }) { Text(if (changed) "Trust new key" else "Trust & connect") }
+            if (changed) Button(onClick = { onResult(false) }) { Text("Cancel") }
+            else Button(onClick = { onResult(true) }) { Text("Trust & connect") }
         },
-        dismissButton = { TextButton(onClick = { onResult(false) }) { Text("Cancel") } },
+        dismissButton = {
+            if (changed) {
+                TextButton(
+                    onClick = { onResult(true) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("Trust new key") }
+            } else {
+                TextButton(onClick = { onResult(false) }) { Text("Cancel") }
+            }
+        },
     )
 }
+
+/** Whether Android lets agent alerts show, read again each time the screen resumes (back from Android's settings). */
+@Composable
+internal fun rememberAlertsAllowed(): Boolean {
+    val context = LocalContext.current
+    var allowed by remember(context) { mutableStateOf(Notifier.alertsAllowed(context)) }
+    LifecycleResumeEffect(context) {
+        allowed = Notifier.alertsAllowed(context)
+        onPauseOrDispose {}
+    }
+    return allowed
+}
+
+/** Blocked alerts are an error only once the user was asked about them: before, nothing has failed yet. */
+@Composable
+internal fun alertsBlockedColor(preferences: UiPreferences): Color {
+    val answered by preferences.alertsOfferAnswered.collectAsState()
+    return if (answered || !Notifier.permissionMissing(LocalContext.current)) MaterialTheme.colorScheme.error
+    else MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+internal fun Context.openNotificationSettings() = startActivity(
+    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+)
 
 @Composable
 private fun PasswordDialog(prompt: UserPrompt.Password, onResult: (PasswordAnswer?) -> Unit) {
@@ -122,12 +172,13 @@ private fun PasswordDialog(prompt: UserPrompt.Password, onResult: (PasswordAnswe
     var remember by remember { mutableStateOf(true) }
     var visible by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         onDismissRequest = { onResult(null) },
         title = { Text("Password for ${prompt.target}") },
         text = {
             Column {
+                // In the dialog, which is composed apart from the screen: out there it can run before the field exists.
+                LaunchedEffect(Unit) { focus.requestFocus() }
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
