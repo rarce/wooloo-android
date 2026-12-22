@@ -56,7 +56,12 @@ class KeyFormsTest {
 
     private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label))
 
-    private fun generateForm(work: () -> Unit = {}) = compose.setContent {
+    private fun show(content: @Composable () -> Unit) {
+        stuck.skipAfterAStuckTest()
+        compose.setContent(content)
+    }
+
+    private fun generateForm(work: () -> Unit = {}) = show {
         WoolooMobileTheme { GenerateKeyForm("wooloo-mobile@Pixel", onDismiss = { dismissals++ }) { names += it; work() } }
     }
 
@@ -101,7 +106,7 @@ class KeyFormsTest {
     @Test fun theEmptyScreenOpensTheImportFormWithRealText() = emptyScreenOpensTheImportForm()
 
     private fun emptyScreenOpensTheGenerateForm() {
-        compose.setContent { Scaled(2f) { KeysScreen(onBack = {}) } }
+        show { Scaled(2f) { KeysScreen(onBack = {}) } }
         compose.onNodeWithText("Generate key").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Generate a key").assertExists()
         compose.onNodeWithText("Cancel").performClick()
@@ -110,7 +115,7 @@ class KeyFormsTest {
     }
 
     private fun emptyScreenOpensTheImportForm() {
-        compose.setContent { Scaled(2f) { KeysScreen(onBack = {}) } }
+        show { Scaled(2f) { KeysScreen(onBack = {}) } }
         compose.onNodeWithText("Import key").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Choose file").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
@@ -137,7 +142,7 @@ class KeyFormsTest {
             }
         }
         val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
-        compose.setContent {
+        show {
             WoolooMobileTheme {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     ImportKeyForm(onDismiss = { dismissals++ }) { name, pem, _ -> imported += name to pem }
