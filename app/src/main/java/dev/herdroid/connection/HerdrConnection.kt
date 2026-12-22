@@ -217,8 +217,9 @@ class HerdrConnection(
 
     fun shutdown() {
         sessionModeOverride = null
-        _prompt.value?.let { cancelPrompt(it) }
+        // First, so what fails because of the rest finds the loop cancelled and publishes nothing.
         scope.cancel()
+        _prompt.value?.let { cancelPrompt(it) }
         closeTransport()
         _status.value = ConnectionStatus.Idle
     }
@@ -461,6 +462,7 @@ class HerdrConnection(
                     }
                     if (picked == null) {
                         coreSession.closeBounded()
+                        currentCoroutineContext().ensureActive()
                         _status.value = ConnectionStatus.Failed(FailureKind.OTHER, "Session selection cancelled.")
                         return
                     }
@@ -506,6 +508,8 @@ class HerdrConnection(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                // Closing the transport or a prompt to stop this loop fails here too: not a failure to report.
+                currentCoroutineContext().ensureActive()
                 closeTransport()
                 val kind = classify(e)
                 if (kind in setOf(

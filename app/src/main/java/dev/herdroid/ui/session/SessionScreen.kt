@@ -117,12 +117,17 @@ fun SessionScreen(
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val status by connection.status.collectAsState()
+    val disconnected = isDisconnected(app.connections, connection)
+    val liveStatus by connection.status.collectAsState()
+    // Whatever state it ended in, nothing about it can be retried.
+    val status = if (disconnected) ConnectionStatus.Idle else liveStatus
     val core by connection.core.collectAsState()
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
-    val onConnect = if (isDisconnected(app.connections, connection)) ({ connects++; Unit }) else null
+    // Disconnected from this screen's menu: it is closing, so there is nothing to explain.
+    var leaving by remember { mutableStateOf(false) }
+    val onConnect = if (disconnected && !leaving) ({ connects++; Unit }) else null
     val snackbar = remember { SnackbarHostState() }
     val ui = rememberSessionUi(connection, snackbar)
     val layoutLocked = core != null && snapshot?.layoutUnreadable == true
@@ -171,6 +176,7 @@ fun SessionScreen(
                                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, null) },
                                 onClick = {
                                     menu = false
+                                    leaving = true
                                     channelReaper.launch { app.connections.disconnect(hostId) }
                                     onBack()
                                 },
@@ -308,14 +314,13 @@ private fun subtitle(
     }
 
 /**
- * Whether [connection] was ended from elsewhere, such as its notification. It can't be retried, only
- * replaced by a new one. One that is about to start is idle too, but still the manager's.
+ * Whether [connection] was ended, for example from its notification. It can't be retried, only replaced by a
+ * new one. Its status doesn't tell: one that is about to start is idle too, but still the manager's.
  */
 @Composable
 internal fun isDisconnected(connections: ConnectionManager, connection: HerdrConnection): Boolean {
-    val status by connection.status.collectAsState()
     val live by connections.connections.collectAsState()
-    return status == ConnectionStatus.Idle && live[connection.profile.id] !== connection
+    return live[connection.profile.id] !== connection
 }
 
 /**

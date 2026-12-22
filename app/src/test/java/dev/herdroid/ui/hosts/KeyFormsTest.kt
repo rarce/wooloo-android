@@ -1,5 +1,10 @@
 package dev.herdroid.ui.hosts
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.performSemanticsAction
 import android.net.Uri
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -104,11 +109,12 @@ class KeyFormsTest {
     private val imported = CopyOnWriteArrayList<Pair<String, String>>()
 
     /** The import form, with a document picker that answers at once with what [open] reads. */
-    private fun importForm(open: () -> InputStream) {
+    private fun importForm(picker: Boolean = true, open: () -> InputStream) {
         val uri = Uri.parse("content://documents/key")
         shadowOf(RuntimeEnvironment.getApplication().contentResolver).registerInputStreamSupplier(uri) { open() }
         val registry = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                if (!picker) throw ActivityNotFoundException()
                 dispatchResult(requestCode, uri)
             }
         }
@@ -150,6 +156,23 @@ class KeyFormsTest {
         compose.onNodeWithText("Choose file").performClick()
         waitForText("Couldn't read that file.")
         compose.onNodeWithText("typed key").assertExists()
+        field("Private key").performTextReplacement(privateKey)
+        compose.onNodeWithText("Couldn't read that file.", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Import").assertIsEnabled()
+    }
+
+    @Test fun withoutAFilePickerTheKeyCanStillBePasted() {
+        importForm(picker = false) { error("nothing to open") }
+        compose.onNodeWithText("Choose file").performClick()
+        compose.onNodeWithText("This device has no file picker. You can still paste the key.").assertExists()
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("key", privateKey))
+        field("Private key").performSemanticsAction(SemanticsActions.RequestFocus)
+        field("Private key").performSemanticsAction(SemanticsActions.PasteText)
+        compose.onNodeWithText("no file picker", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Import").performClick()
+        compose.waitUntilMain { dismissals == 1 }
+        assertEquals("every line is kept", privateKey, imported.single().second)
     }
 
     private fun rejection(content: ByteArray) = (readKeyFile(content.inputStream()) as KeyFile.Rejected).reason

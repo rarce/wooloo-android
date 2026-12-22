@@ -99,11 +99,14 @@ fun SpaceScreen(
         return
     }
     val core by connection.core.collectAsState()
-    val status by connection.status.collectAsState()
+    val disconnected = isDisconnected(app.connections, connection)
+    val liveStatus by connection.status.collectAsState()
+    // Whatever state it ended in, nothing about it can be retried.
+    val status = if (disconnected) ConnectionStatus.Idle else liveStatus
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
-    val onConnect = if (isDisconnected(app.connections, connection)) ({ connects++; Unit }) else null
+    val onConnect = if (disconnected) ({ connects++; Unit }) else null
     val snackbar = remember { SnackbarHostState() }
     val ui = rememberSessionUi(connection, snackbar)
     var menu by remember { mutableStateOf(false) }

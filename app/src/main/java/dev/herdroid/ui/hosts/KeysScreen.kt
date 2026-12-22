@@ -1,5 +1,7 @@
 package dev.herdroid.ui.hosts
 
+import android.content.ActivityNotFoundException
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -260,8 +262,11 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         fileError = null
-        reading.submit(scope, "Couldn't read that file. Choose another one or paste the key.", work = {
-            checkNotNull(resolver.openInputStream(uri)).use(::readKeyFile)
+        val unreadable = "Couldn't read that file. Choose another one or paste the key."
+        reading.submit(scope, unreadable, work = {
+            // A rejection like the others, so that editing the key clears it too.
+            try { checkNotNull(resolver.openInputStream(uri)).use(::readKeyFile) }
+            catch (_: Exception) { KeyFile.Rejected(unreadable) }
         }, success = { file ->
             when (file) {
                 is KeyFile.PrivateKey -> pem = file.text
@@ -280,9 +285,12 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
             ) {
                 OutlinedTextField(name, { name = it }, enabled = !edits.busy, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 // Any type: key files rarely have one of their own.
-                OutlinedButton(enabled = editable, onClick = { chooser.launch(arrayOf("*/*")) }) { Text("Choose file") }
+                OutlinedButton(enabled = editable, onClick = {
+                    try { chooser.launch(arrayOf("*/*")) }
+                    catch (_: ActivityNotFoundException) { fileError = "This device has no file picker. You can still paste the key." }
+                }) { Text("Choose file") }
                 BusyStatus(reading, "Reading the file…")
-                (fileError ?: reading.error)?.let {
+                fileError?.let {
                     Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
@@ -292,6 +300,10 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
                     label = { Text("Private key") },
                     placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
+                    // A password for the keyboard, so it doesn't learn or correct it. The field still takes several lines.
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password,
+                    ),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 220.dp),
                 )
                 OutlinedTextField(
