@@ -27,7 +27,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.core.app.ActivityOptionsCompat
 import dev.herdroid.WoolooMobileApp
-import dev.herdroid.ui.RealDialogSize
 import dev.herdroid.ui.StuckTestReport
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.assertEquals
@@ -50,8 +49,7 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [35], qualifiers = "w393dp-h851dp", application = WoolooMobileApp::class)
 class KeyFormsTest {
     @get:Rule(order = 0) val stuck = StuckTestReport()
-    @get:Rule(order = 1) val dialogs = RealDialogSize()
-    @get:Rule(order = 2) val compose = createComposeRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
 
     private val names = CopyOnWriteArrayList<String>()
     private var dismissals = 0

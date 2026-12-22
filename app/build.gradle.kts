@@ -96,6 +96,8 @@ android {
                 test.systemProperty("roborazzi.test.record", "true")
                 test.systemProperty("herdroid.screenshots", project.hasProperty("screenshots").toString())
                 test.systemProperty("herdroid.screenshotDir", rootProject.file("docs/screenshots").absolutePath)
+                // Windows get the size they ask for, as on Android; otherwise a text field in a dialog never settles.
+                test.systemProperty("robolectric.windowManager.useRequestedSize", "true")
                 // Optional: point Robolectric at pre-downloaded android-all jars (offline CI).
                 project.findProperty("robolectricDeps")?.let { dir ->
                     test.systemProperty("robolectric.offline", "true")
