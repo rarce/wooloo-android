@@ -1,6 +1,9 @@
 package dev.herdroid.ui.terminal
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import com.github.takahirom.roborazzi.captureRoboImage
 import androidx.compose.runtime.CompositionLocalProvider
@@ -129,42 +132,80 @@ class TerminalPresentationTest {
         assertEquals(listOf("6", "5", "1"), keys)
     }
 
-    @Test fun largeFontHeaderKeepsSpaceStatusAndMetricsInsideItsBounds() {
+    private fun headerKeepsMetricsToOneLine(fontScale: Float): String {
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 WoolooMobileTheme {
-                    Column(Modifier.fillMaxWidth().testTag("header")) {
-                        TerminalTopBar(
-                            pane = PaneInfo("p", workspaceId = "w", tabId = "t", title = "Review fixture", cwd = "/tmp/review"),
-                            snapshot = SessionSnapshot(workspaces = listOf(WorkspaceInfo("w", label = "Workspace")),
-                                tabs = listOf(TabInfo("t", "w", label = "Shell"))),
-                            agentName = "Claude", agentStatus = AgentStatus.BLOCKED, agentLabel = "blocked", onBack = {},
-                            menu = false, onMenu = {}, readOnly = false, onToggleReadOnly = {},
-                            onFont = {}, onCopy = {}, onZoom = {}, onSplit = {}, onRename = {},
-                            onClosePane = {}, onReconnect = {},
-                            metrics = { PaneMetricsContent(HostStats(HostSample("fixture", memoryUsed = 50, memoryTotal = 100), 0.25), null) },
-                        )
+                    Column(Modifier.fillMaxWidth()) {
+                        Box(Modifier.testTag("header")) {
+                            TerminalTopBar(
+                                pane = PaneInfo("p", workspaceId = "w", tabId = "t", title = "Review fixture", cwd = "/tmp/review"),
+                                snapshot = SessionSnapshot(workspaces = listOf(WorkspaceInfo("w", label = "Workspace")),
+                                    tabs = listOf(TabInfo("t", "w", label = "Shell"))),
+                                agentName = "Claude", agentStatus = AgentStatus.BLOCKED, agentLabel = "blocked", onBack = {},
+                                menu = false, onMenu = {}, readOnly = false, onToggleReadOnly = {},
+                                onFont = {}, onCopy = {}, onZoom = {}, onSplit = {}, onRename = {},
+                                onClosePane = {}, onReconnect = {},
+                                metrics = {
+                                    PaneMetricsContent(
+                                        HostStats(HostSample("fixture", memoryUsed = 50, memoryTotal = 100,
+                                            gpus = listOf(GpuSample("gpu", utilization = 0.37))), 0.25),
+                                        "Claude 5H 80% left",
+                                    )
+                                },
+                            )
+                        }
+                        Box(Modifier.testTag("below").fillMaxWidth().height(10.dp))
                     }
                 }
             }
         }
         if (System.getProperty("herdroid.screenshots") == "true") {
-            compose.onRoot().captureRoboImage("build/screenshots/terminal-header-font200.png")
+            compose.onRoot().captureRoboImage("build/screenshots/terminal-header-font${(fontScale * 100).toInt()}.png")
         }
         val header = compose.onNodeWithTag("header").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithText("Workspace › Shell › review").assertDoesNotExist()
-        val title = compose.onNodeWithText("Workspace").fetchSemanticsNode().boundsInRoot
+        val title = compose.onNodeWithText("Workspace").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(compose.onNodeWithText("blocked").fetchSemanticsNode().boundsInRoot.top >= title.bottom)
-        for (text in listOf("Workspace", "CPU 25% · RAM 50%")) {
-            val node = compose.onNodeWithText(text).assertIsDisplayed()
-            val bounds = node.fetchSemanticsNode().boundsInRoot
-            assertTrue(text, bounds.top >= header.top && bounds.bottom <= header.bottom)
-            val layouts = mutableListOf<TextLayoutResult>()
-            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            val layout = layouts.single()
-            assertFalse(text, (0 until layout.lineCount).any { layout.isLineEllipsized(it) })
-            assertTrue(text, bounds.height + 1f >= layout.size.height)
-        }
+        // One metrics line beside the title, never a row of its own: whatever fits, whole.
+        val metrics = compose.onAllNodes(hasText("%", substring = true)).fetchSemanticsNodes()
+        assertEquals(1, metrics.size)
+        val node = metrics.single()
+        val text = node.config[SemanticsProperties.Text].joinToString()
+        val bounds = node.boundsInRoot
+        assertTrue(text, bounds.top >= header.top && bounds.bottom <= header.bottom && bounds.right <= header.right)
+        assertTrue(text, bounds.left > title.left)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNode(hasText(text)).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertEquals(text, 1, layout.lineCount)
+        assertFalse(text, layout.isLineEllipsized(0))
+        // Whole: the line's ink fits the node, nothing clipped.
+        assertTrue(text, layout.getLineRight(0) - layout.getLineLeft(0) <= bounds.width + 1f)
+        // The header is only as tall as its title, pill and buttons.
+        assertEquals(header.bottom, compose.onNodeWithTag("below").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+        return text
+    }
+
+    @Test fun headerMetricsAreOneLineAtNormalText() {
+        // The agent's remaining quota first, then what else fits.
+        assertTrue(headerKeepsMetricsToOneLine(1f).contains("Claude 5H 80% left"))
+    }
+
+    @Test fun headerMetricsAreOneLineAtOneAndAHalfText() { headerKeepsMetricsToOneLine(1.5f) }
+
+    @Test fun headerMetricsAreOneLineAtDoubleText() { headerKeepsMetricsToOneLine(2f) }
+
+    @Test fun metricsKeepTheirOrderAndDropByPriority() {
+        val stats = HostStats(HostSample("h", memoryUsed = 50, memoryTotal = 100, gpus = listOf(GpuSample("g", utilization = 0.37))), 0.25)
+        val segments = metricSegments(stats, "Codex 5H 70% left")
+        assertEquals("CPU 25% · RAM 50% · GPU 37% · Codex 5H 70% left", fitMetrics(segments) { true })
+        assertEquals("Codex 5H 70% left", fitMetrics(segments) { it.length <= 20 })
+        assertEquals("CPU 25% · Codex 5H 70% left", fitMetrics(segments) { it.length <= 30 })
+        assertEquals(null, fitMetrics(segments) { false })
+        // A quota that is only "off" goes before the host readings.
+        val noGpu = HostStats(HostSample("h", memoryUsed = 50, memoryTotal = 100), 0.25)
+        assertEquals("CPU 25% · RAM 50%", fitMetrics(metricSegments(noGpu, "Claude quota off")) { it.length <= 18 })
     }
 
     @Test fun onlyShortensSpaceNamesAtASeparator() {

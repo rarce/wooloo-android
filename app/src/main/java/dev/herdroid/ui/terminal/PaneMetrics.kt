@@ -1,7 +1,6 @@
 package dev.herdroid.ui.terminal
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -64,35 +64,27 @@ internal fun PaneMetrics(connection: HerdrConnection, agent: String?) {
     )
 }
 
+/**
+ * The metrics on one line, never more, at any font scale: as many as fit in the header's slot (150 dp,
+ * less with large text or on a narrow screen), dropped by [metricSegments]' priority and shown in
+ * their usual order. None fit: nothing shows, rather than a row of its own pushing the terminal down.
+ */
 @Composable
 internal fun PaneMetricsContent(stats: HostStats?, quotaText: String?) {
-    val expanded = LocalDensity.current.fontScale > 1.3f || LocalConfiguration.current.screenWidthDp < 360
-    Column((if (expanded) Modifier.fillMaxWidth() else Modifier.widthIn(max = 150.dp)).padding(horizontal = 6.dp)) {
-        // CPU usage needs a second sample: until then it is left out rather than shown as "–".
-        hostMetricText(stats)?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (expanded) Int.MAX_VALUE else 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-        }
-        gpuMetricText(stats)?.let {
-            Text(
-                it,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (expanded) Int.MAX_VALUE else 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-        }
-        if (quotaText != null) Text(
-            quotaText,
-            style = MaterialTheme.typography.labelSmall,
+    val segments = metricSegments(stats, quotaText)
+    if (segments.isEmpty()) return
+    val density = LocalDensity.current
+    val compact = density.fontScale > 1.3f || LocalConfiguration.current.screenWidthDp < 360
+    val style = MaterialTheme.typography.labelSmall
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.widthIn(max = if (compact) 124.dp else 150.dp).padding(horizontal = 6.dp)) {
+        val room = constraints.maxWidth
+        val text = fitMetrics(segments) { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width <= room }
+        if (text != null) Text(
+            text,
+            style = style,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = if (expanded) Int.MAX_VALUE else 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            maxLines = 1,
         )
     }
 }
