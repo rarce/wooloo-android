@@ -1,5 +1,11 @@
 package dev.herdroid.ui
 
+import dev.herdroid.ui.components.alertsBlockedColor
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.heading
+import dev.herdroid.ui.components.ReadableWidth
 import dev.herdroid.ui.components.openNotificationSettings
 import dev.herdroid.ui.components.rememberAlertsAllowed
 import androidx.compose.ui.semantics.semantics
@@ -63,15 +69,17 @@ import dev.herdroid.ui.theme.Mono
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit, onOpenHelp: () -> Unit) {
     val context = LocalContext.current
     var document by remember { mutableStateOf<Pair<String, String>?>(null) }
     val scope = rememberCoroutineScope()
-    var notices by remember { mutableStateOf(false) }
-    if (notices && document == null) {
-        ThirdPartyNoticesDialog(
+    var licenses by remember { mutableStateOf(false) }
+    val licensesList = rememberLazyListState()
+    if (licenses && document == null) {
+        LicensesDialog(
             onOpen = { title, path -> document = title to path },
-            onDismiss = { notices = false },
+            onDismiss = { licenses = false },
+            list = licensesList,
         )
     }
     document?.let { (title, path) ->
@@ -93,12 +101,17 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                expandedHeight = maxOf(64.dp, 48.dp * LocalDensity.current.fontScale),
                 title = { Text("Settings") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
+        // The rows have their own side padding.
+        ReadableWidth(Modifier.padding(padding).fillMaxSize(), minimum = 0.dp) { gutter -> Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = gutter).padding(bottom = 24.dp),
+        ) {
+            SettingsHeading("Terminal")
             ListItem(
                 headlineContent = { Text("Terminal text size") },
                 supportingContent = {
@@ -133,6 +146,8 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
                                     selected = inputMode == mode,
                                     onClick = { prefs.setTerminalInputMode(mode) },
                                     shape = SegmentedButtonDefaults.itemShape(index, modes.size),
+                                    // With large text the label needs the check mark's room.
+                                    icon = { if (LocalDensity.current.fontScale <= 1.3f) SegmentedButtonDefaults.Icon(inputMode == mode) },
                                 ) { Text(label) }
                             }
                         }
@@ -172,19 +187,20 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
                 headlineContent = { Text("Key haptics") },
                 trailingContent = { Switch(haptics, onCheckedChange = null) },
             )
-            ListItem(
-                headlineContent = { Text("Agent quotas") },
-                supportingContent = {
-                    Text("Enable quotas on each machine's spaces screen. Permission applies separately to each remote sign-in.")
-                },
-            )
+            SettingsHeading("Alerts")
             ListItem(
                 modifier = Modifier.clickable { context.openNotificationSettings() },
                 headlineContent = { Text("Notifications") },
                 supportingContent = {
                     if (rememberAlertsAllowed()) Text("Enable or disable agent alerts in Android settings")
-                    else Text("Off: Android is blocking agent alerts. Tap to open Android settings.", color = MaterialTheme.colorScheme.error)
+                    else Text("Off: Android is blocking agent alerts. Tap to open Android settings.", color = alertsBlockedColor(prefs))
                 },
+            )
+            SettingsHeading("Help")
+            ListItem(
+                modifier = Modifier.clickable(onClick = onOpenHelp),
+                headlineContent = { Text("How it works") },
+                supportingContent = { Text("Machines, spaces, agent states, keys and quotas. Available offline.") },
             )
             ListItem(
                 modifier = Modifier.clickable {
@@ -195,34 +211,33 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit) {
                 headlineContent = { Text("Demo machine") },
                 supportingContent = { Text("Try the app with a simulated herdr session that runs on this phone") },
             )
-            UpdateSettings(context.app.updater)
-            listOf(
-                "Privacy" to "legal/privacy.txt",
-                "App license (MIT)" to "legal/LICENSE.txt",
-                "Atkinson font license" to "licenses/atkinson-hyperlegible-OFL.txt",
-                "Third-party inventory" to "legal/dependencies.txt",
-            ).forEach { (title, path) ->
-                ListItem(
-                    modifier = Modifier.clickable { document = title to path },
-                    headlineContent = { Text(title) },
-                    supportingContent = { Text("Read offline") },
-                )
+            if (context.app.updater.enabled) {
+                SettingsHeading("Updates")
+                UpdateSettings(context.app.updater)
             }
+            SettingsHeading("About")
             ListItem(
-                modifier = Modifier.clickable { notices = true },
-                headlineContent = { Text("Third-party notices") },
-                supportingContent = { Text("Original licenses and attributions, available offline") },
+                headlineContent = { Text("${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}") },
+                supportingContent = { Text("Watch your agents, reply to them and open their terminals over SSH.") },
             )
-
             ListItem(
-                headlineContent = { Text("About") },
-                supportingContent = {
-                    Text(
-                        "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}\n" +
-                            "Watch your agents, reply to them and open their terminals over SSH.",
-                    )
-                },
+                modifier = Modifier.clickable { document = "Privacy" to "legal/privacy.txt" },
+                headlineContent = { Text("Privacy") },
+                supportingContent = { Text("Read offline") },
             )
-        }
+            ListItem(
+                modifier = Modifier.clickable { licenses = true },
+                headlineContent = { Text("Licenses") },
+                supportingContent = { Text("The app's license and third-party notices. Read offline.") },
+            )
+        } }
     }
 }
+
+@Composable
+private fun SettingsHeading(text: String) = Text(
+    text,
+    Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
+    color = MaterialTheme.colorScheme.primary,
+    style = MaterialTheme.typography.titleSmall,
+)

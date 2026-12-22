@@ -1,5 +1,18 @@
 package dev.herdroid.ui.hosts
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import dev.herdroid.herdr.readAtMostBytes
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import dev.herdroid.ui.components.ReadableWidth
 import kotlinx.coroutines.launch
 import androidx.compose.material3.SnackbarHostState
@@ -18,7 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Key
@@ -36,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,27 +74,34 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
     val scope = rememberCoroutineScope()
     val edits = remember { BackgroundEdit() }
     BusyBackHandler(edits)
-    fun generate() {
-        edits.submit(scope, "Could not generate a key. Try again.", work = {
-            app.keys.generateEd25519("wooloo-mobile@${android.os.Build.MODEL.replace(' ', '-')}")
-        })
-    }
-    var importing by remember { mutableStateOf(false) }
+    var generating by remember { mutableStateOf(false) }
+    // Saved, unlike what is typed in it: the file picker can outlive this screen, and its answer needs the dialog.
+    var importing by rememberSaveable { mutableStateOf(startWithImport) }
     var deleting by remember { mutableStateOf<SshKeyInfo?>(null) }
-    LaunchedEffect(startWithImport) { if (startWithImport) importing = true }
 
     val snackbar = remember { SnackbarHostState() }
     Scaffold(
         snackbarHost = { EditSnackbarHost(edits, snackbar) },
         topBar = {
             TopAppBar(
+                expandedHeight = maxOf(64.dp, 48.dp * LocalDensity.current.fontScale),
                 title = { Text("SSH keys") },
                 navigationIcon = { IconButton(enabled = !edits.busy, onClick = { if (!edits.busy) onBack() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } },
                 actions = {
                     IconButton(enabled = !edits.busy, onClick = { if (!edits.busy) importing = true }) { Icon(Icons.Outlined.FileDownload, "Import key") }
-                    IconButton(enabled = !edits.busy, onClick = ::generate) { Icon(Icons.Outlined.AutoAwesome, "Generate key") }
                 },
             )
+        },
+        floatingActionButton = {
+            if (keys.isNotEmpty()) {
+                ExtendedFloatingActionButton(
+                    onClick = { if (!edits.busy) generating = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    icon = { Icon(Icons.Outlined.Add, null) },
+                    text = { Text("Generate key") },
+                )
+            }
         },
     ) { padding ->
         if (keys.isEmpty()) {
@@ -93,14 +112,13 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
                     "Private keys are encrypted with the Android Keystore and never leave the device.",
                 modifier = Modifier.padding(padding),
             ) {
-                Button(enabled = !edits.busy, onClick = ::generate) {
-                    Text("Generate key")
-                }
+                Button(onClick = { generating = true }) { Text("Generate key") }
+                OutlinedButton(onClick = { importing = true }) { Text("Import key") }
             }
         } else {
             ReadableWidth { gutter ->
                 LazyColumn(
-                    contentPadding = PaddingValues(gutter, padding.calculateTopPadding() + 8.dp, gutter, padding.calculateBottomPadding() + 32.dp),
+                    contentPadding = PaddingValues(gutter, padding.calculateTopPadding() + 8.dp, gutter, padding.calculateBottomPadding() + 96.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(keys, key = { it.id }) { key ->
@@ -124,6 +142,9 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
             }
         }
     }
+
+    if (generating) GenerateKeyForm("wooloo-mobile@${android.os.Build.MODEL.replace(' ', '-')}",
+        onDismiss = { generating = false }) { app.keys.generateEd25519(it) }
 
     if (importing) ImportKeyDialog(onDismiss = { importing = false })
 
@@ -151,6 +172,72 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
     }
 }
 
+/** Names a new key before creating it. The name is also the comment at the end of its public key's line. */
+@Composable
+internal fun GenerateKeyForm(suggestedName: String, onDismiss: () -> Unit, generate: (String) -> Unit) {
+    var name by remember { mutableStateOf(suggestedName) }
+    val scope = rememberCoroutineScope()
+    val edits = remember { BackgroundEdit() }
+    BusyBackHandler(edits)
+    fun dismiss() { if (edits.busy) edits.holdBack() else onDismiss() }
+    AlertDialog(
+        onDismissRequest = ::dismiss,
+        title = { Text("Generate a key") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Creates an Ed25519 key on this phone. Its name is also added to the public key you give to a machine, " +
+                    "so you can tell which phone it belongs to.")
+                OutlinedTextField(name, { name = it }, enabled = !edits.busy, label = { Text("Name") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth())
+                BusyStatus(edits, "Generating…")
+                edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            Button(enabled = name.isNotBlank() && !edits.busy, onClick = {
+                // One line, as the public key is.
+                val keyName = name.trim().replace(Regex("\\s+"), " ")
+                edits.submit(scope, "Could not generate a key. Try again.", work = { generate(keyName) }, success = { onDismiss() })
+            }) { Text("Generate") }
+        },
+        dismissButton = { TextButton(enabled = !edits.busy, onClick = ::dismiss) { Text("Cancel") } },
+    )
+}
+
+/** What a chosen file holds. Not a data class: a private key must not end up in a printed value. */
+internal sealed interface KeyFile {
+    class PrivateKey(val text: String) : KeyFile
+    class Rejected(val reason: String) : KeyFile
+}
+
+/** Far more than the largest key needs. */
+internal const val MAX_KEY_FILE_BYTES = 64 * 1024
+
+/** The headers of what SshKeyManager.import can load: OpenSSH, PEM and PKCS#8 keys. */
+private val privateKeyHeader = Regex("^-----BEGIN (?:(?:OPENSSH|RSA|DSA|EC|ENCRYPTED) )?PRIVATE KEY-----", RegexOption.MULTILINE)
+private val publicKeyStart = Regex("^(?:(?:sk-)?(?:ssh|ecdsa)-\\S+ |-----BEGIN (?:RSA )?PUBLIC KEY-----|---- BEGIN SSH2 PUBLIC KEY ----)")
+
+/** Reads a key file in memory only, and no more of it than a key could take. */
+internal fun readKeyFile(input: InputStream): KeyFile {
+    val bytes = input.readAtMostBytes(MAX_KEY_FILE_BYTES + 1)
+    if (bytes.size > MAX_KEY_FILE_BYTES) return KeyFile.Rejected("That file is too large to be a private key.")
+    val text = try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
+    } catch (_: CharacterCodingException) { null } finally { bytes.fill(0) }
+    return when {
+        text == null || text.any { it.isISOControl() && it !in "\r\n\t" } ->
+            KeyFile.Rejected("That file isn't text, so it can't be a private key this app can import.")
+        text.isBlank() -> KeyFile.Rejected("That file is empty.")
+        privateKeyHeader.containsMatchIn(text) -> KeyFile.PrivateKey(text)
+        publicKeyStart.containsMatchIn(text.trimStart()) ->
+            KeyFile.Rejected("That's a public key. Choose the private key: usually the file with the same name, without .pub.")
+        else -> KeyFile.Rejected("No private key found in that file. The app imports OpenSSH, PEM and PKCS#8 keys.")
+    }
+}
+
 @Composable
 fun ImportKeyDialog(onDismiss: () -> Unit) {
     val app = LocalContext.current.app
@@ -166,6 +253,23 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
     val edits = remember { BackgroundEdit() }
     BusyBackHandler(edits)
     fun dismiss() { if (edits.busy) edits.holdBack() else onDismiss() }
+    // Reading a file can be cancelled: closing the dialog drops it.
+    val reading = remember { BackgroundEdit() }
+    var fileError by remember { mutableStateOf<String?>(null) }
+    val resolver = LocalContext.current.contentResolver
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        fileError = null
+        reading.submit(scope, "Couldn't read that file. Choose another one or paste the key.", work = {
+            checkNotNull(resolver.openInputStream(uri)).use(::readKeyFile)
+        }, success = { file ->
+            when (file) {
+                is KeyFile.PrivateKey -> pem = file.text
+                is KeyFile.Rejected -> fileError = file.reason
+            }
+        })
+    }
+    val editable = !edits.busy && !reading.busy
     AlertDialog(
         onDismissRequest = ::dismiss,
         title = { Text("Import private key") },
@@ -175,9 +279,16 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(name, { name = it }, enabled = !edits.busy, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                // Any type: key files rarely have one of their own.
+                OutlinedButton(enabled = editable, onClick = { chooser.launch(arrayOf("*/*")) }) { Text("Choose file") }
+                BusyStatus(reading, "Reading the file…")
+                (fileError ?: reading.error)?.let {
+                    Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
                 OutlinedTextField(
-                    pem, { pem = it },
-                    enabled = !edits.busy,
+                    pem, { pem = it; fileError = null },
+                    enabled = editable,
                     label = { Text("Private key") },
                     placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Mono),
@@ -197,7 +308,7 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
             }
         },
         confirmButton = {
-            Button(enabled = pem.isNotBlank() && !edits.busy, onClick = {
+            Button(enabled = pem.isNotBlank() && editable, onClick = {
                 val importName = name
                 val importPem = pem
                 val importPassphrase = passphrase.ifEmpty { null }
