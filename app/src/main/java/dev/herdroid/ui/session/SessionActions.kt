@@ -20,29 +20,54 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentInfo
+import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.WorkspaceInfo
+import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.ConfirmDialog
+import dev.herdroid.ui.components.DraftKey
 import dev.herdroid.ui.components.FieldSpec
 import dev.herdroid.ui.components.FormDialog
 import dev.herdroid.ui.components.ImageAttachments
+import dev.herdroid.ui.components.PromptChangedException
+import dev.herdroid.ui.components.QuickReply
+import dev.herdroid.ui.components.showReplyFailed
+import dev.herdroid.ui.components.showReplySent
+import dev.herdroid.ui.terminal.PromptOptions
+import dev.herdroid.ui.terminal.composerAnswers
+import dev.herdroid.ui.terminal.isClaudeAgent
+import dev.herdroid.ui.terminal.paneRectIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+/** How many lines to read for an agent's prompt when its pane's height isn't known. */
+private const val PROMPT_LINES = 60
+private const val MIN_PROMPT_LINES = 24
+
+/** The terminal composer's answers, also marking what is checked: here no terminal shows it. */
+internal fun paneAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
+    composerAnswers(prompt, claude).mapIndexed { index, reply ->
+        if (prompt.options.getOrNull(index)?.checked == true) reply.copy(label = reply.label + " ✓") else reply
+    }
 
 /** A pending dialog on the spaces or space screen. */
 internal sealed interface SessionDialog {
@@ -94,6 +119,8 @@ internal fun SessionOverlays(
     ui: SessionUi,
     connection: HerdrConnection,
     onOpenPane: (String) -> Unit,
+    drafts: ComposerDrafts = ComposerDrafts.shared,
+    readPane: suspend (paneId: String, lines: Int) -> Result<String> = connection::readPane,
     sendQuickReply: suspend (paneId: String, input: String) -> Result<Unit> = connection::sendQuickReply,
 ) {
     val act = ui.act
@@ -116,7 +143,21 @@ internal fun SessionOverlays(
         )
     }
 
-    ui.composeFor?.let { agent ->
+    ui.composeFor?.let { opened -> key(opened.paneId) {
+        // Live: the agent can stop waiting, or ask something else, while the sheet is open.
+        val agent = snapshot?.agentFor(opened.paneId) ?: opened
+        val status by connection.status.collectAsState()
+        val blocked = agent.agentStatus == AgentStatus.BLOCKED
+        val pane = snapshot?.pane(agent.paneId)
+        // Only as many lines as the pane shows: older ones are history.
+        val rows by rememberUpdatedState(
+            pane?.let { paneRectIn(snapshot?.layout(it.tabId), it.paneId) }?.height?.coerceAtLeast(MIN_PROMPT_LINES) ?: PROMPT_LINES)
+        val prompt = remember(connection) { PanePrompt { readPane(opened.paneId, rows) } }
+        LaunchedEffect(prompt, blocked, agent.stateChangeSeq, status == ConnectionStatus.Connected) {
+            if (blocked) prompt.refresh()
+        }
+        val state = prompt.state.takeIf { blocked }
+        val shown = (state as? PanePrompt.State.Shown)?.screen
         val snackbar = remember(agent.paneId) { SnackbarHostState() }
         DisposableEffect(snackbar) {
             ui.sheetSnackbar = snackbar
@@ -128,13 +169,29 @@ internal fun SessionOverlays(
             title = "Message ${agent.displayName}",
             agentStatus = agent.agentStatus,
             isAgent = true,
+            question = shown?.question,
+            answers = shown?.let {
+                paneAnswers(it.prompt, isClaudeAgent(agent.agent, agent.displayAgent, pane?.agentName))
+            }.orEmpty(),
+            readingPrompt = state == PanePrompt.State.Reading,
+            onOpenTerminal = if (state != PanePrompt.State.Unrecognized) null else ({
+                ui.composeFor = null
+                onOpenPane(agent.paneId)
+            }),
+            drafts = drafts,
+            draftKey = DraftKey(connection.profile.id, connection.profile.session, agent.paneId),
             onDismiss = { ui.composeFor = null },
             onQuickReply = { reply ->
                 scope.launch {
-                    sendQuickReply(agent.paneId, reply.input).onFailure {
-                        // The sheet may have closed, reopened or changed agent since the tap, and a
-                        // snackbar no host shows never returns: use whichever host is up now.
-                        ui.visibleSnackbar.showSnackbar("Send to ${agent.displayName} failed: ${it.message}")
+                    // The sheet may have closed, reopened or changed agent since the tap, and a
+                    // snackbar no host shows never returns: use whichever host is up now.
+                    prompt.send(reply, shown) { sendQuickReply(agent.paneId, it) }.onSuccess {
+                        if (blocked) launch { prompt.refresh() }
+                        ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
+                    }.onFailure {
+                        ui.visibleSnackbar.showReplyFailed(
+                            if (it is PromptChangedException) it.message.orEmpty()
+                            else "Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }
             },
@@ -147,7 +204,7 @@ internal fun SessionOverlays(
                 }
             },
         )
-    }
+    } }
 
     val dismiss = { ui.dialog = null }
     when (val d = ui.dialog) {

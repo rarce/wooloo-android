@@ -74,10 +74,10 @@ object ImageAttachments {
         }
     }
 
-    /** Drops attachments left behind by prompts that were never sent. */
-    fun pruneStale(context: Context) {
+    /** Drops attachments left behind by prompts that were never sent, except [keep]: a draft's own. */
+    fun pruneStale(context: Context, keep: Set<File> = emptySet()) {
         val cutoff = System.currentTimeMillis() - MAX_AGE_MS
-        dir(context).listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
+        dir(context).listFiles()?.filter { it.lastModified() < cutoff && it !in keep }?.forEach { it.delete() }
     }
 
     /** Reuses uploads only while the same session/SSH connection remains active. */

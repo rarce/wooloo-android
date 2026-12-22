@@ -92,7 +92,13 @@ internal fun parsePromptOptions(rows: Sequence<String>): List<PromptOption> = pa
  * [parsePromptOptions] plus a multi-select question's [AdvanceRow]: the "Next"/"Submit" row right
  * after a checkbox item, which can hold the run's one focus marker instead of an item.
  */
-internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
+internal fun parsePrompt(rows: Sequence<String>): PromptOptions = locatePrompt(rows).prompt
+
+/** A prompt and where it sits: the rows of its first item and of its last item's end, or -1 without one. */
+private class LocatedPrompt(val prompt: PromptOptions, val firstRow: Int = -1, val lastRow: Int = -1)
+
+/** [unwrapped]: the terminal's own line wraps are already joined, so a row can be wider than the screen. */
+private fun locatePrompt(rows: Sequence<String>, unwrapped: Boolean = false): LocatedPrompt {
     val raw = rows.toList()
     val lines = raw.map(::unboxed)
     // The screen's width, from the rules Claude draws across it (and the demo too). Without one the
@@ -111,6 +117,7 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     var textColumn = 0
     var last = PromptOptions()
     var lastRow = -1
+    var lastStart = -1
     var lastIndent = 0
     var run = ArrayList<PromptOption>()
     var runAdvance: AdvanceRow? = null
@@ -120,6 +127,7 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     // Where the run's last item's text starts, after "N. " (its "[" for a checkbox).
     var labelColumn = 0
     var runEnd = -1
+    var runStart = -1
     var runFromTop = false
     var seenItem = false
     fun close(broken: Boolean = false) {
@@ -128,6 +136,7 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
             val focus = run.count { it.focused } + if (runAdvance?.focused == true) 1 else 0
             last = if (!broken && focus == 1) PromptOptions(run, runAdvance) else PromptOptions()
             lastRow = runEnd
+            lastStart = runStart
             lastIndent = runIndent
         }
         run = ArrayList()
@@ -142,7 +151,7 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
     for ((row, body) in lines.withIndex()) {
         val trimmed = body.trimStart()
         val match = promptItem.matchEntire(trimmed)
-        if (match == null && wrapFrom >= 0 && isWrapOf(lines[wrapFrom], limit(wrapFrom), body, setOf(0, labelColumn, textColumn))) {
+        if (match == null && wrapFrom >= 0 && isWrapOf(lines[wrapFrom], limit(wrapFrom), body, setOf(0, labelColumn, textColumn), unwrapped)) {
             val item = run.last()
             run[run.lastIndex] = item.copy(label = item.label + " " + trimmed)
             joined += row
@@ -186,6 +195,7 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
         }
         if (run.lastOrNull() === option) {
             runEnd = row
+            if (run.size == 1) runStart = row
             underLastItem = true
             labelColumn = body.length - trimmed.length + match.groups[3]!!.range.first
             textColumn = labelColumn + (box?.range?.last?.plus(1) ?: 0)
@@ -194,14 +204,17 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
         seenItem = true
     }
     close()
-    if (last.options.isEmpty()) return last
+    if (last.options.isEmpty()) return LocatedPrompt(last)
     // Rows indented under the last item (its description, wrapped lines) belong to the prompt.
     val below = (lastRow + 1 until lines.size).count { row ->
         val line = lines[row]
         if (row in joined) return@count false
         line.isNotBlank() && line.length - line.trimStart().length <= lastIndent
     }
-    return if (below <= MAX_ROWS_BELOW_PROMPT) last else PromptOptions()
+    if (below > MAX_ROWS_BELOW_PROMPT) return LocatedPrompt(PromptOptions())
+    var end = lastRow
+    while (end + 1 in joined) end++
+    return LocatedPrompt(last, lastStart, end)
 }
 
 /**
@@ -210,14 +223,17 @@ internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
  * isn't an item, and its first word wouldn't have fit at the end of [previous]. A description, hint or
  * footer under a short item is its own row; a rule or a "Next" row is never a continuation.
  */
-private fun isWrapOf(previous: String, limit: Int?, next: String, columns: Set<Int>): Boolean {
+private fun isWrapOf(previous: String, limit: Int?, next: String, columns: Set<Int>, unwrapped: Boolean): Boolean {
     if (limit == null) return false
     val text = next.trimStart()
     if (text.isEmpty() || (next.length - text.length) !in columns) return false
     if (advanceItem.matchEntire(text) != null) return false
     val word = text.substringBefore(' ')
     if (word.none { it.isLetterOrDigit() }) return false
-    return previous.trimEnd().length + 1 + word.length > limit
+    val length = previous.trimEnd().length
+    // Of a joined row, only what was its last row on screen counts.
+    val end = if (unwrapped && length > limit) (length - 1) % limit + 1 else length
+    return end + 1 + word.length > limit
 }
 
 /** [line] without trailing spaces and box borders; a leading border counts as indentation. */
@@ -226,6 +242,48 @@ private fun unboxed(line: String): String {
     val lead = text.length - text.trimStart().length
     return if (text.startsWith("│", lead)) text.replaceRange(lead, lead + 1, " ") else text
 }
+
+/** A prompt read as text: its options and the [question] above them, with what it is about (the command). */
+@Immutable
+internal data class ScreenPrompt(val prompt: PromptOptions, val question: String)
+
+/** How far above the options the question's start is looked for. */
+private const val MAX_QUESTION_ROWS = 40
+
+/** What an agent's output, or an input line, starts with: below a prompt, they mean it was answered. */
+private const val OUTPUT_MARKS = "●⏺•⎿✻>❯›$"
+
+/**
+ * The prompt an agent is waiting on, from its pane's recent [text] (`pane.read`: history, then the
+ * screen, with the terminal's line wraps joined). Read as [parsePrompt] reads the screen, but null
+ * whenever the whole prompt isn't there: options cut off the top, no question to show, or output
+ * after it, which means it is history.
+ */
+internal fun parseScreenPrompt(text: String): ScreenPrompt? {
+    val rows = text.replace('\u00a0', ' ').lines()
+    val located = locatePrompt(rows.asSequence(), unwrapped = true)
+    if (located.prompt.options.firstOrNull()?.number != 1) return null
+    val movedOn = rows.drop(located.lastRow + 1).any { row ->
+        val line = unboxed(row).trimStart()
+        line.isNotEmpty() && line[0] in OUTPUT_MARKS && advanceItem.matchEntire(line) == null
+    }
+    if (movedOn) return null
+    val question = questionAbove(rows, located.firstRow)
+    return if (question.isBlank()) null else ScreenPrompt(located.prompt, question)
+}
+
+/** The text above the prompt's [item] row, up to the rule that opens the prompt, or else its nearest paragraph. */
+private fun questionAbove(rows: List<String>, item: Int): String {
+    val above = rows.subList(maxOf(0, item - MAX_QUESTION_ROWS), item).map(::unboxed)
+    fun isRule(row: Int) = above[row].isNotBlank() && above[row].trim().all { it in RULE_CHARS }
+    var end = above.size
+    while (end > 0 && (above[end - 1].isBlank() || isRule(end - 1))) end--
+    val top = (end - 1 downTo 0).firstOrNull { isRule(it) } ?: (end - 1 downTo 0).firstOrNull { above[it].isBlank() } ?: -1
+    return above.subList(top + 1, end).filter { it.isNotBlank() }.joinToString("\n").trimIndent()
+}
+
+/** Whether any of an agent's [names] says it is Claude Code, whose prompts take some keys their own way. */
+internal fun isClaudeAgent(vararg names: String?): Boolean = names.any { it?.contains("claude", ignoreCase = true) == true }
 
 /** Claude Code's final review of a multi-question form: "1. Submit answers", "2. Cancel". */
 internal fun isSubmitMenu(options: List<PromptOption>): Boolean =

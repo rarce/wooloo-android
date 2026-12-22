@@ -1,0 +1,30 @@
+package dev.herdroid.ui.components
+
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
+
+/** Nothing was sent: the answer was for a prompt that is no longer the one on screen. */
+internal class PromptChangedException : IllegalStateException("The prompt changed, so nothing was sent.")
+
+private class SentNotice(override val message: String) : SnackbarVisuals {
+    override val actionLabel: String? = null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Short
+}
+
+/** Only the latest reply matters: a notice about an earlier one gives way at once. Failures don't. */
+private fun SnackbarHostState.dropSentNotice() {
+    currentSnackbarData?.takeIf { it.visuals is SentNotice }?.dismiss()
+}
+
+/** Confirms a quick reply; the snackbar host announces it to screen readers. */
+internal suspend fun SnackbarHostState.showReplySent(message: String) {
+    dropSentNotice()
+    showSnackbar(SentNotice(message))
+}
+
+internal suspend fun SnackbarHostState.showReplyFailed(message: String) {
+    dropSentNotice()
+    showSnackbar(message)
+}

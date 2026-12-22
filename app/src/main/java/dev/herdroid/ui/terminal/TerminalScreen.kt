@@ -147,7 +147,14 @@ import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.RemoteCommand
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
+import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
+import dev.herdroid.ui.components.DraftKey
+import dev.herdroid.ui.components.PromptChangedException
+import dev.herdroid.ui.components.ShellQuickReplies
+import dev.herdroid.ui.components.showReplyFailed
+import dev.herdroid.ui.components.showReplySent
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.components.ConfirmDialog
 import dev.herdroid.ui.components.SnapshotBanner
@@ -249,7 +256,7 @@ private fun TerminalScreenContent(
     val controller = remember(hostId, paneId) { TerminalController(connection, paneId) }
     // Outside the quick answers, which a frame without the prompt removes for a moment.
     val answerLock = remember(controller) { AnswerLock() }
-    val claudeAgent = listOf(agent?.agent, agent?.displayAgent, pane?.agentName).any { it?.contains("claude", ignoreCase = true) == true }
+    val claudeAgent = isClaudeAgent(agent?.agent, agent?.displayAgent, pane?.agentName)
     val blocked = agent?.agentStatus == AgentStatus.BLOCKED
     // The screen only shows the active prompt while scrolled to the bottom.
     val detectOptions = (pane?.scroll?.offsetFromBottom ?: 0L) == 0L && (claudeAgent || blocked)
@@ -527,8 +534,9 @@ private fun TerminalScreenContent(
         )
     }
 
-    if (composer) {
+    if (composer) key(paneId) {
         val isAgent = agent != null
+        val replies = remember { SnackbarHostState() }
         ComposerSheet(
             title = if (isAgent) "Message ${agent!!.displayName}" else "Send to ${pane?.displayTitle ?: paneId}",
             agentStatus = agent?.agentStatus,
@@ -538,7 +546,18 @@ private fun TerminalScreenContent(
             watchOnly = controller.readOnly,
             canTakeControl = controller.state == PaneState.Live,
             onTakeControl = { controller.takeControl() },
-            onQuickReply = { reply -> answerLock.inputSent(controller.promptOptions); controller.input(reply.input) },
+            snackbar = replies,
+            drafts = ComposerDrafts.shared,
+            draftKey = DraftKey(hostId, connection.profile.session, paneId),
+            onQuickReply = { reply ->
+                val current = controller.promptOptions
+                val result = controller.sendReply(reply, claudeAgent)
+                if (result.isSuccess) answerLock.inputSent(current)
+                scope.launch {
+                    result.onSuccess { replies.showReplySent("Sent ${reply.label}") }
+                        .onFailure { replies.showReplyFailed(it.message.orEmpty()) }
+                }
+            },
             onSend = { text, images, uploads ->
                 answerLock.inputSent(controller.promptOptions)
                 runCatching {
@@ -964,6 +983,18 @@ internal fun PromptOption.asQuickReply(input: String = number.toString()) =
 internal fun composerAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
     prompt.options.map { it.asQuickReply(prompt.digitInput(it.number, claude)) } +
         listOfNotNull(prompt.advance?.let { row -> prompt.advanceInput?.let { QuickReply(row.label, it) } })
+
+/**
+ * Sends the composer's [reply] to the pane, unless it is an answer to a prompt no longer on screen
+ * or the pane takes no input now: then nothing was sent, and the failure says so.
+ */
+internal fun TerminalController.sendReply(reply: QuickReply, claude: Boolean): Result<Unit> = when {
+    reply !in AgentKeyReplies && reply !in ShellQuickReplies && reply !in composerAnswers(promptOptions, claude) ->
+        Result.failure(PromptChangedException())
+    state != PaneState.Live || readOnly || !tryInput(reply.input) ->
+        Result.failure(IllegalStateException("Not sent: this pane isn't taking input."))
+    else -> Result.success(Unit)
+}
 
 /** What an alert about another agent shows over the terminal. */
 internal data class AlertBanner(

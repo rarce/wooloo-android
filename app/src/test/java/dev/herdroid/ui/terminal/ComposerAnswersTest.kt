@@ -3,7 +3,9 @@ package dev.herdroid.ui.terminal
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.herdroid.ui.components.ComposerSheet
-import dev.herdroid.ui.components.agentQuickReplies
+import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.ui.components.composerKeyboard
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -23,15 +25,15 @@ class ComposerAnswersTest {
         "❯ 1. Postgres", "  2. MySQL", "  3. SQLite", "  4. DuckDB", "  5. Type something.", "  6. Submit",
     ))
 
-    @Test fun promptOptionsReplaceOneToThreeAndComeBeforeTheKeys() {
-        val labels = agentQuickReplies(six.map { it.asQuickReply() }).map { it.label }
+    @Test fun promptOptionsAreLabelledAndTheKeysHaveNoDigits() {
+        val labels = (six.map { it.asQuickReply() } + AgentKeyReplies).map { it.label }
         assertEquals(
             listOf("1 Postgres", "2 MySQL", "3 SQLite", "4 DuckDB", "5 Type something.", "6 Submit",
                 "⏎ Enter", "y", "n", "Esc", "⇧Tab", "Ctrl‑C"),
             labels,
         )
         assertEquals((1..6).map { "$it" }, six.map { it.asQuickReply().input })
-        assertEquals(listOf("1", "2", "3"), agentQuickReplies().map { it.label }.filter { it.length == 1 && it[0].isDigit() })
+        assertEquals(emptyList<String>(), AgentKeyReplies.map { it.label }.filter { it[0].isDigit() })
     }
 
     @Test fun chipsSendTheOptionsDigit() {
@@ -49,19 +51,23 @@ class ComposerAnswersTest {
         compose.runOnIdle { assertEquals(listOf("1", "6"), sent) }
     }
 
-    @Test fun withoutOptionsTheChipsStayOneToThree() {
-        val sent = mutableListOf<String>()
+    @Test fun withoutOptionsThereAreNoNumberedAnswers() {
         compose.setContent {
             WoolooMobileTheme {
-                ComposerSheet("Message", null, true, onDismiss = {}, onQuickReply = { sent += it.input },
+                ComposerSheet("Message", null, true, onDismiss = {}, onQuickReply = {},
                     onSend = { _, _, _ -> Result.success(Unit) })
             }
         }
-        listOf("1", "2", "3").forEach { compose.onNodeWithText(it).assertExists() }
-        compose.onNodeWithText("2").performClick()
-        compose.runOnIdle { assertEquals(listOf("2"), sent) }
+        listOf("1", "2", "3").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        compose.onNodeWithText("⏎ Enter").assertExists()
     }
 
+    @Test fun onlyAnAgentsMessageIsWrittenAsProse() {
+        assertEquals(KeyboardCapitalization.Sentences, composerKeyboard(isAgent = true).capitalization)
+        assertEquals(null, composerKeyboard(isAgent = true).autoCorrectEnabled)
+        assertEquals(KeyboardCapitalization.None, composerKeyboard(isAgent = false).capitalization)
+        assertEquals(false, composerKeyboard(isAgent = false).autoCorrectEnabled)
+    }
 
     private fun watching(isAgent: Boolean, sent: MutableList<String>, sentKeys: MutableList<String>,
                          live: Boolean = true, takeControl: () -> Unit) {
@@ -80,7 +86,7 @@ class ComposerAnswersTest {
         var takeControl = 0
         watching(isAgent = true, sent, keys) { takeControl++ }
         compose.onNodeWithText("⏎ Enter").assertIsNotEnabled()
-        compose.onNodeWithText("1").assertIsNotEnabled()
+        compose.onNodeWithText("Esc").assertIsNotEnabled()
         compose.onNodeWithText("Watching only, take control to send keys.").assertExists()
         compose.onNodeWithText("Take control").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("carry on")

@@ -41,15 +41,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clip
@@ -61,7 +59,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -109,11 +109,6 @@ import dev.herdroid.herdr.AgentStatus
 /** A quick reply that is typed straight into the pane (raw terminal input). */
 data class QuickReply(val label: String, val input: String)
 
-private val DefaultAnswers = listOf(QuickReply("1", "1"), QuickReply("2", "2"), QuickReply("3", "3"))
-
-/** The prompt's own [answers], in the terminal bar's order, or 1/2/3 when they aren't known. */
-fun agentAnswerReplies(answers: List<QuickReply> = emptyList()): List<QuickReply> = answers.ifEmpty { DefaultAnswers }
-
 /** The raw keys offered to an agent after its answers. */
 val AgentKeyReplies = listOf(
     QuickReply("⏎ Enter", "\r"),
@@ -123,13 +118,6 @@ val AgentKeyReplies = listOf(
     QuickReply("⇧Tab", "\u001b[Z"),
     QuickReply("Ctrl‑C", "\u0003"),
 )
-
-/** Everything the composer offers an agent: its [answers] first, then the keys. */
-fun agentQuickReplies(answers: List<QuickReply> = emptyList()): List<QuickReply> =
-    agentAnswerReplies(answers) + AgentKeyReplies
-
-// After [AgentKeyReplies]: top-level values initialize in order.
-val AgentQuickReplies = agentQuickReplies()
 
 val ShellQuickReplies = listOf(
     QuickReply("Ctrl‑C", "\u0003"),
@@ -144,6 +132,10 @@ val ShellQuickReplies = listOf(
  * autocorrect, swipe typing and voice input, sent as one prompt. Typing into a TUI
  * keystroke-by-keystroke is reserved for the terminal itself. Images can be attached from the
  * photo picker or inserted from the keyboard; see [ImageAttachments].
+ *
+ * What is written stays in [drafts] under [draftKey] until it is sent, however the sheet closes.
+ * An agent's prompt shows as its [question] and [answers]; while it is being read ([readingPrompt])
+ * or when it can't be ([onOpenTerminal], which leads to it), no answer is offered.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -159,19 +151,24 @@ fun ComposerSheet(
     canTakeControl: Boolean = true,
     onTakeControl: () -> Unit = {},
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    question: String? = null,
+    readingPrompt: Boolean = false,
+    onOpenTerminal: (() -> Unit)? = null,
+    drafts: ComposerDrafts = remember { ComposerDrafts() },
+    draftKey: DraftKey = DraftKey("", "", ""),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
-    val uploads = remember { AttachmentUploads() }
+    val draft = remember(drafts, draftKey) { drafts.of(draftKey) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !sending })
-    val text = rememberTextFieldState()
-    val images = remember { mutableStateListOf<File>() }
-    var preparing by remember { mutableIntStateOf(0) }
+    val text = draft.text
+    val images = draft.images
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { ImageAttachments.pruneStale(context) }
+        val keep = drafts.images
+        withContext(Dispatchers.IO) { ImageAttachments.pruneStale(context, keep) }
     }
     // Watching: keystrokes wouldn't reach the pane. A message to an agent goes through herdr instead.
     val shellWatching = watchOnly && !isAgent
@@ -179,10 +176,11 @@ fun ComposerSheet(
     val attachBlocked by rememberUpdatedState(shellWatching)
 
     fun attach(uri: Uri): Boolean {
-        if (sending || attachBlocked || images.size + preparing >= MAX_IMAGES) return false
-        preparing++
-        scope.launch {
-            try { images += ImageAttachments.prepare(context, uri) }
+        if (sending || attachBlocked || images.size + draft.preparing >= MAX_IMAGES) return false
+        // Started at once and not cancelled with the sheet: the image belongs to the draft.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            draft.preparing++
+            try { withContext(NonCancellable) { images += ImageAttachments.prepare(context, uri) } }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 scope.launch {
@@ -195,7 +193,7 @@ fun ComposerSheet(
                     if (result == SnackbarResult.ActionPerformed) attach(uri)
                 }
             }
-            finally { preparing-- }
+            finally { draft.preparing-- }
         }
         return true
     }
@@ -211,8 +209,8 @@ fun ComposerSheet(
         }
     }
     // Decided once, on open: a prompt answered or appearing later doesn't pop the keyboard up.
-    val focusOnOpen = remember { !shellWatching && !(isAgent && answers.isNotEmpty()) }
-    val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && preparing == 0 && !sending && !shellWatching
+    val focusOnOpen = remember { !shellWatching && !(isAgent && (answers.isNotEmpty() || readingPrompt)) }
+    val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && draft.preparing == 0 && !sending && !shellWatching
 
     ModalBottomSheet(
         onDismissRequest = { if (!sending) onDismiss() },
@@ -266,7 +264,23 @@ fun ComposerSheet(
                 if (isAgent) {
                     // The answers as their own group, in the terminal bar's order; the raw keys (y and n
                     // among them) after a label, so neither reads as part of the other.
-                    replies(agentAnswerReplies(answers), Modifier.semantics { isTraversalGroup = true })
+                    if (answers.isNotEmpty() || readingPrompt || onOpenTerminal != null) Column(
+                        Modifier.semantics { isTraversalGroup = true },
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (answers.isNotEmpty()) {
+                            question?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                            replies(answers)
+                        } else if (readingPrompt) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text("Reading the agent's question…", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        } else if (onOpenTerminal != null) {
+                            Text("The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
+                            OutlinedButton(onClick = onOpenTerminal, enabled = !sending) { Text("Open terminal to answer") }
+                        }
+                    }
                     Column(Modifier.semantics { isTraversalGroup = true }) {
                         Text(
                             "Keys",
@@ -297,12 +311,12 @@ fun ComposerSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (images.isNotEmpty() || preparing > 0) {
+                if (images.isNotEmpty() || draft.preparing > 0) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(images, key = { it.path }) { file ->
                             AttachmentThumbnail(file, enabled = !sending, onRemove = { images -= file; file.delete() })
                         }
-                        if (preparing > 0) item {
+                        if (draft.preparing > 0) item {
                             Box(Modifier.size(THUMB_SIZE), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                             }
@@ -317,7 +331,8 @@ fun ComposerSheet(
                         onAttach = {
                             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
-                        attachEnabled = !sending && !shellWatching && images.size + preparing < MAX_IMAGES,
+                        attachEnabled = !sending && !shellWatching && images.size + draft.preparing < MAX_IMAGES,
+                        isAgent = isAgent,
                         enabled = !sending,
                         // A watched shell can't run what is typed: don't pop the keyboard up for it.
                         // Nor over a prompt's answers, which are what the sheet opened for.
@@ -338,10 +353,10 @@ fun ComposerSheet(
                             val attachments = images.toList()
                             scope.launch {
                                 try {
-                                    onSend(message, attachments, uploads).getOrThrow()
-                                    withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
+                                    onSend(message, attachments, draft.uploads).getOrThrow()
                                     text.clearText()
                                     images.clear()
+                                    withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
                                     sending = false
                                     onDismiss()
                                 } catch (e: CancellationException) { throw e }
@@ -375,6 +390,11 @@ fun ComposerSheet(
     }
 }
 
+/** Prose for an agent; a shell gets its command exactly as typed. */
+internal fun composerKeyboard(isAgent: Boolean): KeyboardOptions =
+    if (isAgent) KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+    else KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
+
 /** An outlined multi-line field on [TextFieldState], which keyboard image insertion requires. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -382,6 +402,7 @@ private fun ComposerField(
     state: TextFieldState,
     focus: FocusRequester,
     placeholder: String,
+    isAgent: Boolean,
     onAttach: () -> Unit,
     attachEnabled: Boolean,
     modifier: Modifier,
@@ -395,7 +416,7 @@ private fun ComposerField(
         state = state,
         enabled = enabled,
         modifier = modifier,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        keyboardOptions = composerKeyboard(isAgent),
         textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         interactionSource = interaction,

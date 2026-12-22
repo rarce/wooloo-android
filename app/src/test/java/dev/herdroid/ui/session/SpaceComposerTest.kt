@@ -1,0 +1,170 @@
+package dev.herdroid.ui.session
+
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import dev.herdroid.connection.ConnectionDeps
+import dev.herdroid.connection.HerdrConnection
+import dev.herdroid.connection.Notifier
+import dev.herdroid.data.HostProfile
+import dev.herdroid.data.HostRepository
+import dev.herdroid.data.KnownHostsStore
+import dev.herdroid.data.SecretStore
+import dev.herdroid.data.SshKeyManager
+import dev.herdroid.herdr.AgentInfo
+import dev.herdroid.herdr.AgentStatus
+import dev.herdroid.ui.components.ComposerDrafts
+import dev.herdroid.ui.theme.WoolooMobileTheme
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** Answering a blocked agent from its space, where no terminal shows what it asks. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w393dp-h851dp", application = android.app.Application::class)
+class SpaceComposerTest {
+    @get:Rule val compose = createComposeRule()
+    @get:Rule val temporary = TemporaryFolder()
+
+    private val agent = AgentInfo("p1", workspaceId = "w1", tabId = "t1", agent = "claude",
+        name = "reviewer", agentStatus = AgentStatus.BLOCKED)
+    private val sent = mutableListOf<String>()
+    private val opened = mutableListOf<String>()
+    private var reads = 0
+    private lateinit var ui: SessionUi
+
+    private fun asking(command: String) =
+        "────────────\n$command\nDo you want to proceed?\n❯ 1. Yes\n  2. No, and tell Claude what to do"
+
+    /** Never started: the overlays only need it for their defaults. */
+    private fun connection(): HerdrConnection {
+        val context = RuntimeEnvironment.getApplication()
+        val directory = temporary.newFolder()
+        val secrets = SecretStore(context)
+        val hosts = HostRepository(File(directory, "hosts.json"))
+        val profile = HostProfile(label = "Demo machine", hostname = "demo", demo = true).also(hosts::upsert)
+        return HerdrConnection(profile, ConnectionDeps(
+            hosts, SshKeyManager(File(directory, "keys.json"), secrets), secrets,
+            KnownHostsStore(File(directory, "known-hosts.json")), Notifier(context),
+        ))
+    }
+
+    private fun show(agent: AgentInfo = this.agent, reply: Result<Unit> = Result.success(Unit), read: suspend () -> Result<String>) {
+        val connection = connection()
+        val drafts = ComposerDrafts()
+        compose.setContent {
+            WoolooMobileTheme {
+                val screen = remember { SnackbarHostState() }
+                ui = remember { SessionUi(screen) { _, _ -> } }
+                SnackbarHost(screen)
+                SessionOverlays(ui, connection, onOpenPane = { opened += it }, drafts = drafts,
+                    readPane = { _, _ -> reads++; read() }) { _, input ->
+                    sent += input
+                    reply
+                }
+            }
+        }
+        compose.runOnIdle { ui.composeFor = agent }
+    }
+
+    private fun waitForText(text: String) = compose.waitUntil(5_000) {
+        compose.onAllNodes(hasText(text, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun assertNoNumberedAnswers() {
+        assertEquals(0, compose.onAllNodes(SemanticsMatcher("a numbered answer") { node ->
+            node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { it.text.matches(Regex("[1-9]( .*)?")) }
+        }, useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun theQuestionAndItsOptionsShowAndAnAnswerIsConfirmed() {
+        show { Result.success(asking("npm run migrate")) }
+        waitForText("npm run migrate")
+        compose.onNodeWithText("2 No, and tell Claude what to do").assertExists()
+        compose.onNodeWithText("1 Yes").performClick()
+        waitForText("Sent 1 Yes to reviewer")
+        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+        // Screen readers announce it.
+        compose.onNode(hasText("Sent 1 Yes to reviewer") and
+            hasAnyAncestor(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)),
+            useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun aChangedPromptIsShownInsteadOfAnswered() {
+        var command = "npm run migrate"
+        show { Result.success(asking(command)) }
+        waitForText("npm run migrate")
+        command = "rm -rf dist"
+        compose.onNodeWithText("1 Yes").performClick()
+        waitForText("The prompt changed, so nothing was sent.")
+        waitForText("rm -rf dist")
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+    }
+
+    @Test fun anUnrecognizedPromptOffersTheTerminal() {
+        show { Result.success("Continue? (y/n)") }
+        waitForText("Open terminal to answer")
+        assertNoNumberedAnswers()
+        compose.onNodeWithText("Open terminal to answer").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("p1"), opened)
+            assertNull(ui.composeFor)
+        }
+    }
+
+    @Test fun readingNeverBlocksAMessage() {
+        val answer = CompletableDeferred<Result<String>>()
+        show { answer.await() }
+        waitForText("Reading the agent's question…")
+        assertNoNumberedAnswers()
+        compose.onNode(hasSetTextAction()).performTextInput("wait")
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        compose.runOnIdle { answer.complete(Result.success(asking("npm test"))) }
+        waitForText("npm test")
+        compose.onNodeWithText("wait").assertExists()
+    }
+
+    @Test fun anAgentThatIsNotBlockedHasNoAnswers() {
+        show(agent.copy(agentStatus = AgentStatus.IDLE)) { Result.success(asking("npm test")) }
+        waitForText("Keys")
+        assertNoNumberedAnswers()
+        compose.onNodeWithText("Open terminal to answer").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(0, reads) }
+    }
+
+    @Test fun aFailedReplyIsNotReportedAsSent() {
+        show(reply = Result.failure(IllegalStateException("connection lost"))) { Result.success(asking("npm test")) }
+        waitForText("npm test")
+        compose.onNodeWithText("1 Yes").performClick()
+        waitForText("Send to reviewer failed: connection lost")
+        assertTrue(compose.onAllNodes(hasText("Sent", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun checkedOptionsAreMarked() {
+        val prompt = dev.herdroid.ui.terminal.PromptOptions(listOf(
+            dev.herdroid.ui.terminal.PromptOption(1, "Apple", focused = true, checked = true),
+            dev.herdroid.ui.terminal.PromptOption(2, "Banana", checked = false)))
+        assertEquals(listOf("1 Apple ✓", "2 Banana"), paneAnswers(prompt, claude = true).map { it.label })
+    }
+}

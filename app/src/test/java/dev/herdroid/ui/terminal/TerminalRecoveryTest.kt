@@ -1,6 +1,8 @@
 package dev.herdroid.ui.terminal
 
 import dev.herdroid.connection.ConnectionStatus
+import dev.herdroid.ui.components.PromptChangedException
+import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.herdr.TerminalOpenException
 import dev.herdroid.herdr.TerminalStream
 import dev.herdroid.ssh.CommandChannel
@@ -113,6 +115,28 @@ class TerminalRecoveryTest {
         assertFalse(connection.observers.last())
         assertFalse(controller.readOnly)
         assertFalse(controller.controlMoved)
+    }
+
+    @Test(timeout = 10_000) fun aComposerReplyIsOnlySentToALivePaneInControl(): Unit = runBlocking {
+        val esc = QuickReply("Esc", "\u001b")
+        assertTrue("not open yet", controller.sendReply(esc, claude = true).isFailure)
+        startLive()
+        assertTrue(controller.sendReply(esc, claude = true).isSuccess)
+        controller.setObserveOnly(true)
+        assertTrue("watching", controller.sendReply(esc, claude = true).isFailure)
+        connection.status.value = ConnectionStatus.Reconnecting(1, "fixture", 0)
+        assertEquals(PaneState.Offline, controller.state)
+        assertTrue("offline", controller.sendReply(esc, claude = true).isFailure)
+    }
+
+    @Test(timeout = 10_000) fun aComposerAnswerIsOnlySentWhileItsPromptIsOnScreen(): Unit = runBlocking {
+        startLive()
+        // "❯ 1. Yes\r\n  2. No"
+        connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":24,"full":true,"bytes":"4p2vIDEuIFllcw0KICAyLiBObw=="}""")
+        await { controller.promptOptions.options.isNotEmpty() }
+        assertTrue(controller.sendReply(QuickReply("2 No", "2"), claude = true).isSuccess)
+        val stale = controller.sendReply(QuickReply("2 Maybe", "2"), claude = true)
+        assertTrue(stale.exceptionOrNull() is PromptChangedException)
     }
 
     @Test(timeout = 10_000) fun choosingToWatchReleasesTheModifiers(): Unit = runBlocking {
