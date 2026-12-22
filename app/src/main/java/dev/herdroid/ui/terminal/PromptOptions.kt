@@ -289,7 +289,7 @@ private fun excerptAbove(raw: List<String>, first: Int): List<String> {
         val text = raw[row].trim()
         text.isNotEmpty() && text.all { it in RULE_CHARS }
     } ?: return emptyList()
-    val rows = (top + 1 until first).map { unboxed(raw[it]) }.filter { it.isNotEmpty() }
+    val rows = (top + 1 until first).map { unboxed(raw[it]).trimEnd() }.filter { it.isNotEmpty() }
     // Kept relative to the least indented line: a command indented under its tool stays indented.
     val indent = rows.minOfOrNull { it.length - it.trimStart().length } ?: 0
     val text = rows.map { it.drop(indent) }

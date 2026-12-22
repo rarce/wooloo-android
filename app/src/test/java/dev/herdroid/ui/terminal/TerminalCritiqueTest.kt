@@ -122,6 +122,18 @@ class TerminalCritiqueTest {
             "╰──────────────────────────────╯",
         ))
         assertEquals(listOf("Allow this command?"), boxed.excerpt)
+        // Blank rows inside a box are left out too, and don't shift the indentation.
+        val spaced = parsePrompt(sequenceOf(
+            "╭──────────────────────────────╮",
+            "│ Allow this command?          │",
+            "│                              │",
+            "│   npm test                   │",
+            "│                              │",
+            "│ › 1) Yes                     │",
+            "│   2) No                      │",
+            "╰──────────────────────────────╯",
+        ))
+        assertEquals(listOf("Allow this command?", "  npm test"), spaced.excerpt)
     }
 
     @Test fun aLongQuestionKeepsItsEndsAndMarksTheGap() {
