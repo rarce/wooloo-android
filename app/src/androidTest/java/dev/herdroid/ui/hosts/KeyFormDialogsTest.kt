@@ -23,7 +23,7 @@ class KeyFormDialogsTest {
         compose.onNodeWithText("Generate key").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithText("Generate a key").assertExists()
         compose.onNode(hasSetTextAction() and hasText("Name")).performTextReplacement("work phone")
-        compose.onNodeWithText("work phone").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("work phone")).assertExists()
         compose.onNodeWithText("Generate").assertIsEnabled()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Generate a key").assertDoesNotExist()

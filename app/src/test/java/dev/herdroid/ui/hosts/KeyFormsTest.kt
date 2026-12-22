@@ -27,7 +27,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.core.app.ActivityOptionsCompat
 import dev.herdroid.WoolooMobileApp
-import dev.herdroid.ui.StuckTestReport
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,20 +47,14 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w393dp-h851dp", application = WoolooMobileApp::class)
 class KeyFormsTest {
-    @get:Rule(order = 0) val stuck = StuckTestReport()
-    @get:Rule(order = 1) val compose = createComposeRule()
+    @get:Rule val compose = createComposeRule()
 
     private val names = CopyOnWriteArrayList<String>()
     private var dismissals = 0
 
     private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label))
 
-    private fun show(content: @Composable () -> Unit) {
-        stuck.skipAfterAStuckTest()
-        compose.setContent(content)
-    }
-
-    private fun generateForm(work: () -> Unit = {}) = show {
+    private fun generateForm(work: () -> Unit = {}) = compose.setContent {
         WoolooMobileTheme { GenerateKeyForm("wooloo-mobile@Pixel", onDismiss = { dismissals++ }) { names += it; work() } }
     }
 
@@ -95,18 +88,10 @@ class KeyFormsTest {
         assertEquals(1, names.size)
     }
 
-    @Test fun theEmptyScreenOpensTheGenerateForm() = emptyScreenOpensTheGenerateForm()
-
+    // Native graphics wrap the enlarged text as a phone does.
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test fun theEmptyScreenOpensTheGenerateFormWithRealText() = emptyScreenOpensTheGenerateForm()
-
-    @Test fun theEmptyScreenOpensTheImportForm() = emptyScreenOpensTheImportForm()
-
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Test fun theEmptyScreenOpensTheImportFormWithRealText() = emptyScreenOpensTheImportForm()
-
-    private fun emptyScreenOpensTheGenerateForm() {
-        show { Scaled(2f) { KeysScreen(onBack = {}) } }
+    @Test fun theEmptyScreenOpensTheGenerateForm() {
+        compose.setContent { Scaled(2f) { KeysScreen(onBack = {}) } }
         compose.onNodeWithText("Generate key").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Generate a key").assertExists()
         compose.onNodeWithText("Cancel").performClick()
@@ -114,8 +99,9 @@ class KeyFormsTest {
         compose.onNodeWithText("No keys yet").assertExists()
     }
 
-    private fun emptyScreenOpensTheImportForm() {
-        show { Scaled(2f) { KeysScreen(onBack = {}) } }
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun theEmptyScreenOpensTheImportForm() {
+        compose.setContent { Scaled(2f) { KeysScreen(onBack = {}) } }
         compose.onNodeWithText("Import key").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Choose file").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
@@ -142,7 +128,7 @@ class KeyFormsTest {
             }
         }
         val owner = object : ActivityResultRegistryOwner { override val activityResultRegistry = registry }
-        show {
+        compose.setContent {
             WoolooMobileTheme {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     ImportKeyForm(onDismiss = { dismissals++ }) { name, pem, _ -> imported += name to pem }
