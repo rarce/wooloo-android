@@ -1,5 +1,6 @@
 package dev.herdroid.ui.session
 
+import androidx.compose.runtime.mutableIntStateOf
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.ReadableWidth
 import androidx.compose.material3.SnackbarHost
@@ -91,7 +92,8 @@ fun SpaceScreen(
             onBack()
         }
     }
-    val connection = remember(hostId) { app.connections.connect(hostId) }
+    var connects by remember { mutableIntStateOf(0) }
+    val connection = remember(hostId, connects) { app.connections.connect(hostId) }
     if (connection == null) {
         LaunchedEffect(Unit) { popOnce() }
         return
@@ -101,6 +103,7 @@ fun SpaceScreen(
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
+    val onConnect = if (isDisconnected(app.connections, connection)) ({ connects++; Unit }) else null
     val snackbar = remember { SnackbarHostState() }
     val ui = rememberSessionUi(connection, snackbar)
     var menu by remember { mutableStateOf(false) }
@@ -166,7 +169,7 @@ fun SpaceScreen(
                         }
                     } else if (snap == null || workspace == null) {
                         MissingContent(status, snapshotHealth, onRetry = { connection.retryNow() },
-                            onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost)
+                            onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost, onConnect = onConnect)
                     } else {
                         SpaceContent(
                             snapshot = snap,
@@ -183,7 +186,7 @@ fun SpaceScreen(
             }
             if (layoutLocked) LayoutLockedBanner()
             StatusBanners(status, snapshotHealth, contentMissing = workspace == null, onRetry = { connection.retryNow() },
-                onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost)
+                onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost, onConnect = onConnect)
         }
     }
 

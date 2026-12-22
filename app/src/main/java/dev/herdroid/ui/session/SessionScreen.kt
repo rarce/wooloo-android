@@ -1,5 +1,11 @@
 package dev.herdroid.ui.session
 
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.window.DialogProperties
+import dev.herdroid.connection.ConnectionManager
+import dev.herdroid.connection.UserPrompt
+import dev.herdroid.data.HostProfile
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -105,7 +111,8 @@ fun SessionScreen(
     onEditHost: () -> Unit,
 ) {
     val app = LocalContext.current.app
-    val connection = remember(hostId) { app.connections.connect(hostId) }
+    var connects by remember { mutableIntStateOf(0) }
+    val connection = remember(hostId, connects) { app.connections.connect(hostId) }
     if (connection == null) {
         LaunchedEffect(Unit) { onBack() }
         return
@@ -115,6 +122,7 @@ fun SessionScreen(
     val snapshot by connection.snapshot.collectAsState()
     val snapshotHealth by connection.snapshotHealth.collectAsState()
     val prompt by connection.prompt.collectAsState()
+    val onConnect = if (isDisconnected(app.connections, connection)) ({ connects++; Unit }) else null
     val snackbar = remember { SnackbarHostState() }
     val ui = rememberSessionUi(connection, snackbar)
     val layoutLocked = core != null && snapshot?.layoutUnreadable == true
@@ -180,7 +188,7 @@ fun SessionScreen(
                     val snap = snapshot
                     when {
                         snap == null -> MissingContent(status, snapshotHealth, onRetry = { connection.retryNow() },
-                            onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost)
+                            onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost, onConnect = onConnect)
                         snap.workspaces.isEmpty() -> if (activeCore != null && layoutLocked) {
                             EmptyState(
                                 icon = Icons.Outlined.Workspaces,
@@ -236,21 +244,13 @@ fun SessionScreen(
             }
             if (layoutLocked) LayoutLockedBanner()
             StatusBanners(status, snapshotHealth, contentMissing = snapshot == null, onRetry = { connection.retryNow() },
-                onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost)
+                onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost, onConnect = onConnect)
         }
     }
 
     ConnectionPrompts(connection, prompt)
     SessionOverlays(ui, connection, onOpenPane = {})
-    val profile = connection.profile
-    AlertsOffer(
-        eligible = status == ConnectionStatus.Connected && prompt == null && ui.dialog == null && !profile.demo &&
-            (profile.notifyWhenBlocked || profile.notifyWhenDone),
-        preferences = app.preferences,
-        onDenied = {
-            scope.launch { snackbar.showSnackbar("Alerts are off. You can turn them on in Settings, under Notifications.") }
-        },
-    )
+    AlertsOffer(offersAlerts(connection.profile, status, prompt, busy = ui.dialog != null), app.preferences, snackbar)
 }
 
 @Composable
@@ -308,6 +308,17 @@ private fun subtitle(
     }
 
 /**
+ * Whether [connection] was ended from elsewhere, such as its notification. It can't be retried, only
+ * replaced by a new one. One that is about to start is idle too, but still the manager's.
+ */
+@Composable
+internal fun isDisconnected(connections: ConnectionManager, connection: HerdrConnection): Boolean {
+    val status by connection.status.collectAsState()
+    val live by connections.connections.collectAsState()
+    return status == ConnectionStatus.Idle && live[connection.profile.id] !== connection
+}
+
+/**
  * Stands in for content that hasn't been read: progress, or what went wrong with its recovery actions.
  * [StatusBanners] leaves those failures to it, so only one place offers them.
  */
@@ -318,10 +329,20 @@ internal fun MissingContent(
     onRetry: () -> Unit,
     onRefresh: () -> Unit,
     onEditHost: () -> Unit,
+    /** Set once the machine was disconnected ([isDisconnected]). */
+    onConnect: (() -> Unit)? = null,
 ) {
     val announced = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     val readError = health.error.takeIf { status == ConnectionStatus.Connected && !health.refreshing }
     when {
+        onConnect != null -> EmptyState(
+            icon = Icons.Outlined.CloudOff,
+            title = "Disconnected",
+            body = "The app is no longer connected to this machine.",
+            modifier = announced,
+        ) {
+            Button(onClick = onConnect) { Text("Connect") }
+        }
         status is ConnectionStatus.Failed -> EmptyState(
             icon = Icons.Outlined.ErrorOutline,
             title = failureTitle(status.kind),
@@ -365,28 +386,51 @@ internal fun StatusBanners(
     onRetry: () -> Unit,
     onRefresh: () -> Unit,
     onEditHost: () -> Unit,
+    onConnect: (() -> Unit)? = null,
 ) {
+    if (!contentMissing && onConnect != null) {
+        val colors = MaterialTheme.colorScheme
+        Row(
+            Modifier.fillMaxWidth().background(colors.tertiaryContainer).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Disconnected. Showing the last known state.",
+                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                color = colors.onTertiaryContainer, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onConnect) { Text("Connect", color = colors.onTertiaryContainer) }
+        }
+    }
     if (!contentMissing || status !is ConnectionStatus.Failed) {
         ConnectionBanner(status, onRetry = onRetry, onEditHost = onEditHost)
     }
     if (!contentMissing && status == ConnectionStatus.Connected) SnapshotBanner(health, onRetry = onRefresh)
 }
 
+/** Only for a connected, real machine with an alert on, and never over what else the user has to answer. */
+internal fun offersAlerts(profile: HostProfile, status: ConnectionStatus, prompt: UserPrompt?, busy: Boolean) =
+    status == ConnectionStatus.Connected && prompt == null && !busy && !profile.demo &&
+        (profile.notifyWhenBlocked || profile.notifyWhenDone)
+
 /**
  * Offers agent alerts once, on Android 13 and later, while [eligible] and the permission is missing. Only
  * "Turn on alerts" opens Android's own request. Waits while another screen (the terminal) is in front.
  */
 @Composable
-internal fun AlertsOffer(eligible: Boolean, preferences: UiPreferences, onDenied: () -> Unit) {
+internal fun AlertsOffer(eligible: Boolean, preferences: UiPreferences, snackbar: SnackbarHostState) {
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val answered by preferences.alertsOfferAnswered.collectAsState()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) onDenied()
+        if (!granted) scope.launch {
+            snackbar.showSnackbar("Alerts are off. You can turn them on in Settings, under Notifications.")
+        }
     }
     if (!eligible || answered || !lifecycle.isAtLeast(Lifecycle.State.RESUMED) || !Notifier.permissionMissing(context)) return
     AlertDialog(
+        // Back only. It can appear just as the user taps a space, which must not dismiss it unread.
         onDismissRequest = preferences::setAlertsOfferAnswered,
+        properties = DialogProperties(dismissOnClickOutside = false),
         icon = { Icon(Icons.Outlined.Notifications, null) },
         title = { Text("Know when an agent needs you?") },
         text = {

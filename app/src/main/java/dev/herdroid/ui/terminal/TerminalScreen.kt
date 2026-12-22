@@ -156,7 +156,7 @@ import dev.herdroid.ui.components.ShellQuickReplies
 import dev.herdroid.ui.components.checkStillOpen
 import dev.herdroid.ui.components.draftKey
 import dev.herdroid.ui.components.rememberOpenPanes
-import dev.herdroid.ui.components.failedMessageNotice
+import dev.herdroid.ui.components.showMessageFailed
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
 import dev.herdroid.ui.components.QuickReply
@@ -564,8 +564,8 @@ private fun TerminalScreenContent(
             agentStatus = composedAgent?.agentStatus,
             isAgent = isAgent,
             onDismiss = { composer = false },
-            onFailedAfterClose = { reason, kept ->
-                scope.launch { (composerSnackbar ?: snackbar).showReplyFailed(failedMessageNotice(recipient, reason, kept)) }
+            onFailedAfterClose = { reason, closed ->
+                scope.launch { (composerSnackbar ?: snackbar).showMessageFailed(recipient, reason, closed) }
             },
             answers = if (detectOptions) composerAnswers(controller.promptOptions, claudeAgent) else emptyList(),
             watchOnly = controller.readOnly,

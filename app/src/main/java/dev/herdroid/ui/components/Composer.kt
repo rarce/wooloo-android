@@ -163,7 +163,7 @@ internal fun ComposerSheet(
     /** The pane's terminal in a current snapshot (see [ComposerDrafts.of]). */
     terminalId: String? = null,
     /** A send failed after this sheet closed: only the screen, if it's still there, can say so. */
-    onFailedAfterClose: (reason: String, draftKept: Boolean) -> Unit = { _, _ -> },
+    onFailedAfterClose: (reason: String, paneClosed: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -385,7 +385,7 @@ internal fun ComposerSheet(
                                     catch (e: Exception) { e.message ?: "Couldn't send the message" }
                                     finally { draft.sendEnded() }
                                     if (error == null) withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
-                                    else if (!this@launch.isActive) onFailedAfterClose(error, !draft.paneClosed)
+                                    else if (!this@launch.isActive) onFailedAfterClose(error, draft.paneClosed)
                                     error
                                 }
                                 if (failure != null) sendError = failure

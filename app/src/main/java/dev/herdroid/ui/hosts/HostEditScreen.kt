@@ -1,5 +1,6 @@
 package dev.herdroid.ui.hosts
 
+import dev.herdroid.ui.components.alertsBlockedColor
 import dev.herdroid.ui.components.openNotificationSettings
 import dev.herdroid.ui.components.rememberAlertsAllowed
 import android.os.Build
@@ -546,9 +547,9 @@ fun HostEditScreen(
             SectionTitle("Notifications")
             ToggleRow("Notify when an agent needs you", notifyBlocked, enabled = !edits.busy) { notifyBlocked = it }
             ToggleRow("Notify when an agent finishes", notifyDone, enabled = !edits.busy) { notifyDone = it }
-            if (!rememberAlertsAllowed()) {
+            if (!rememberAlertsAllowed() && (notifyBlocked || notifyDone)) {
                 Text("Android is blocking notifications for wooloo mobile, so these alerts won't show.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    style = MaterialTheme.typography.bodySmall, color = alertsBlockedColor(context.app.preferences))
                 TextButton(
                     enabled = !edits.busy,
                     onClick = { context.openNotificationSettings() },

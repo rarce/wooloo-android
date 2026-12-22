@@ -171,7 +171,7 @@ class ComposerDraftsTest {
                 shownFor?.let { key ->
                     ComposerSheet("Message", null, true, onDismiss = { shownFor = null }, onQuickReply = {},
                         onSend = { _, _, _ -> delivered.await(); Result.failure(IOException("offline")) },
-                        onFailedAfterClose = { reason, kept -> failures += reason to kept }, drafts = drafts, draftKey = key)
+                        onFailedAfterClose = { reason, closed -> failures += reason to closed }, drafts = drafts, draftKey = key)
                 }
             }
         }
@@ -189,7 +189,7 @@ class ComposerDraftsTest {
 
     @Test fun aSendFailingAfterItsSheetClosedKeepsTheDraftAndSaysSo() {
         val image = imageFile("failed.png")
-        assertEquals(listOf("offline" to true), failAfterClosing(image))
+        assertEquals(listOf("offline" to false), failAfterClosing(image))
         assertTrue(image.exists())
         open(first)
         compose.onNodeWithText("try again").assertExists()
@@ -199,15 +199,15 @@ class ComposerDraftsTest {
 
     @Test fun aSendFailingBecauseItsPaneClosedDoesNotPromiseADraft() {
         val image = imageFile("gone.png")
-        assertEquals(listOf("offline" to false),
+        assertEquals(listOf("offline" to true),
             failAfterClosing(image) { drafts.retainPanes("host", context, emptyMap()) })
         assertFalse(image.exists())
     }
 
-    @Test fun theNoticeNamesTheRecipientAndTheDraft() {
-        assertEquals("Message to reviewer failed: offline. Your draft was kept.", failedMessageNotice("reviewer", "offline.", true))
+    @Test fun theNoticeNamesTheRecipientAndWhatToDo() {
+        assertEquals("Message to reviewer failed: offline. Open its composer to try again.", failedMessageNotice("reviewer", "offline.", false))
         assertEquals("Message to reviewer failed: offline. Its pane closed, so the draft is gone.",
-            failedMessageNotice("reviewer", "offline", false))
+            failedMessageNotice("reviewer", "offline", true))
     }
 
     private fun assertClosedPane(image: File) {

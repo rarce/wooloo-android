@@ -1,5 +1,7 @@
 package dev.herdroid.ui.components
 
+import dev.herdroid.ui.backInDialog
+import dev.herdroid.ui.tapOutsideDialog
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -38,6 +40,14 @@ class HostKeyDialogTest {
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Trust new key").performClick()
         assertEquals(listOf(false, true), answers)
+    }
+
+    @Test fun backAndOutsideTapsRejectAChangedKey() {
+        dialog(previous = "SHA256:old")
+        compose.tapOutsideDialog()
+        compose.runOnIdle { assertEquals(listOf(false), answers) }
+        compose.backInDialog()
+        compose.runOnIdle { assertEquals(listOf(false, false), answers) }
     }
 
     @Test fun aFirstKeyKeepsTrustAsThePrimaryAction() {

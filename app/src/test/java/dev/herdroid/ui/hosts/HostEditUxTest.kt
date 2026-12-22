@@ -173,6 +173,15 @@ class HostEditUxTest {
         compose.onNodeWithText("Open Android settings").assertDoesNotExist()
     }
 
+    @Test fun blockedAlertsAreNotMentionedWithBothTogglesOff() {
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        editor()
+        compose.onNodeWithText("Notify when an agent needs you").performScrollTo().performClick()
+        compose.onNodeWithText("Open Android settings").assertExists()
+        compose.onNodeWithText("Notify when an agent finishes").performScrollTo().performClick()
+        compose.onNodeWithText("Open Android settings").assertDoesNotExist()
+    }
+
     @Test fun aMachineWithAChosenModeOpensAdvanced() {
         val profile = HostProfile(id = "ux-core", hostname = "core.example", username = "alice",
             auth = AuthMethod.PASSWORD, sessionMode = SessionMode.CORE)

@@ -11,9 +11,9 @@ internal class PromptChangedException : IllegalStateException("The prompt change
 internal class UnseenPromptException : Exception("Not sent: the agent is waiting on a question you can't see here.")
 
 /** A message that failed once its composer was closed, so the sheet couldn't say it. */
-internal fun failedMessageNotice(recipient: String, reason: String, draftKept: Boolean) =
+internal fun failedMessageNotice(recipient: String, reason: String, paneClosed: Boolean) =
     "Message to $recipient failed: ${reason.trim().removeSuffix(".")}. " +
-        if (draftKept) "Your draft was kept." else "Its pane closed, so the draft is gone."
+        if (paneClosed) "Its pane closed, so the draft is gone." else "Open its composer to try again."
 
 private class SentNotice(override val message: String) : SnackbarVisuals {
     override val actionLabel: String? = null
@@ -35,4 +35,10 @@ internal suspend fun SnackbarHostState.showReplySent(message: String) {
 internal suspend fun SnackbarHostState.showReplyFailed(message: String) {
     dropSentNotice()
     showSnackbar(message)
+}
+
+/** [failedMessageNotice], for long enough to read it. */
+internal suspend fun SnackbarHostState.showMessageFailed(recipient: String, reason: String, paneClosed: Boolean) {
+    dropSentNotice()
+    showSnackbar(failedMessageNotice(recipient, reason, paneClosed), duration = SnackbarDuration.Long)
 }

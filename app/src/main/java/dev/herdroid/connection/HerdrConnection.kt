@@ -638,7 +638,7 @@ class HerdrConnection(
                 } finally { channel.closeBounded() }
             } ?: throw SocketTimeoutException("Uploading $name timed out or returned no path")
             output.trim().takeIf { it.startsWith("/") }?.let { Result.success(it) }
-                ?: Result.failure(IllegalStateException("Couldn't store $name on the host"))
+                ?: Result.failure(IllegalStateException("Couldn't store $name on the machine"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -871,7 +871,7 @@ class HerdrConnection(
 
     private suspend fun credential(profile: HostProfile): SshCredential = when (profile.auth) {
         AuthMethod.KEY -> {
-            val keyId = profile.keyId ?: throw SshAuthException("No SSH key selected for this host.")
+            val keyId = profile.keyId ?: throw SshAuthException("No SSH key selected for this machine.")
             SshCredential.Key { deps.keys.keyProvider(keyId) }
         }
         AuthMethod.PASSWORD -> {

@@ -78,4 +78,30 @@ class ConnectionStatesTest {
         compose.onNodeWithText("Retry").performClick()
         compose.runOnIdle { assertEquals(listOf("refresh"), calls) }
     }
+
+    @Test fun aDisconnectedMachineSaysSoAndOffersToConnect() {
+        val missing = mutableStateOf(true)
+        compose.setContent {
+            WoolooMobileTheme {
+                Column {
+                    Box(Modifier.height(600.dp)) {
+                        if (missing.value) MissingContent(ConnectionStatus.Idle, SnapshotHealth(), {}, {}, {}, onConnect = { calls += "connect" })
+                    }
+                    StatusBanners(ConnectionStatus.Idle, SnapshotHealth(), missing.value, {}, {}, {}, onConnect = { calls += "connect" })
+                }
+            }
+        }
+        compose.onNodeWithText("Disconnected").assertExists()
+        compose.onNodeWithText("Connect").performClick()
+        compose.runOnIdle { missing.value = false }
+        compose.onNodeWithText("Disconnected. Showing the last known state.").assertExists()
+        compose.onNodeWithText("Connect").performClick()
+        compose.runOnIdle { assertEquals(listOf("connect", "connect"), calls) }
+    }
+
+    @Test fun aConnectionAboutToStartIsNotCalledDisconnected() {
+        compose.setContent { Body(ConnectionStatus.Idle, SnapshotHealth(), missing = true) }
+        compose.onNodeWithText("Disconnected").assertDoesNotExist()
+        compose.onNodeWithText("Connect").assertDoesNotExist()
+    }
 }

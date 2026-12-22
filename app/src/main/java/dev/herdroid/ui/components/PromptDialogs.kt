@@ -1,5 +1,8 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.Color
+import dev.herdroid.data.UiPreferences
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -144,6 +147,14 @@ internal fun rememberAlertsAllowed(): Boolean {
         onPauseOrDispose {}
     }
     return allowed
+}
+
+/** Blocked alerts are an error only once the user was asked about them: before, nothing has failed yet. */
+@Composable
+internal fun alertsBlockedColor(preferences: UiPreferences): Color {
+    val answered by preferences.alertsOfferAnswered.collectAsState()
+    return if (answered || !Notifier.permissionMissing(LocalContext.current)) MaterialTheme.colorScheme.error
+    else MaterialTheme.colorScheme.onSurfaceVariant
 }
 
 internal fun Context.openNotificationSettings() = startActivity(
