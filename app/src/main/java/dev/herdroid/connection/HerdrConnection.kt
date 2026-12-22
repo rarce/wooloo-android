@@ -156,7 +156,9 @@ class HerdrConnection(
     private val ssh: RemoteShell? get() = transport?.ssh
     /** Captured configuration owned by the current transport; check status before using it. */
     val activeProfile: HostProfile? get() = transport?.profile
-    private var remoteContext: RemoteContextKey? = null
+    private val _remoteContext = MutableStateFlow<RemoteContextKey?>(null)
+    /** What [snapshot] came from, also while offline: an edited [profile] only counts once it reconnects. */
+    internal val remoteContext: StateFlow<RemoteContextKey?> = _remoteContext.asStateFlow()
     // The API generation and its cached state must change as one transaction.
     // Readers perform network work outside this lock, then validate at commit time.
     private val remoteStateLock = Any()
@@ -431,12 +433,12 @@ class HerdrConnection(
                 val cycleProfile = profile
                 val context = cycleProfile.remoteContextKey()
                 synchronized(remoteStateLock) {
-                    if (context != remoteContext) {
+                    if (context != _remoteContext.value) {
                         _snapshotHealth.value = SnapshotHealth()
                         _snapshot.value = null
                         subscribedPanes.value = emptySet()
                         remoteHome = null
-                        remoteContext = context
+                        _remoteContext.value = context
                     }
                 }
                 _status.value = ConnectionStatus.Connecting(

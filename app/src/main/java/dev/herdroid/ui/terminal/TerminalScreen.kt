@@ -151,10 +151,11 @@ import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.DiscardClosedPaneDrafts
-import dev.herdroid.ui.components.DraftKey
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.ShellQuickReplies
-import dev.herdroid.ui.components.openPanes
+import dev.herdroid.ui.components.checkStillOpen
+import dev.herdroid.ui.components.draftKey
+import dev.herdroid.ui.components.rememberOpenPanes
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
 import dev.herdroid.ui.components.QuickReply
@@ -350,11 +351,14 @@ private fun TerminalScreenContent(
     // have seen it: a pane we just created by splitting isn't in the snapshot yet.
     var paneSeen by remember(paneId) { mutableStateOf(false) }
     var closingLocally by remember(paneId) { mutableStateOf(false) }
-    LaunchedEffect(snapshot, paneId, status, snapshotHealth.stale) {
+    LaunchedEffect(snapshot, paneId, status, snapshotHealth.stale, composer) {
         val snap = snapshot ?: return@LaunchedEffect
         if (snap.pane(paneId) != null) {
             paneSeen = true
-        } else if (paneSeen && status == ConnectionStatus.Connected && !snapshotHealth.stale && !popped && !closingLocally) {
+        } else if (paneSeen && status == ConnectionStatus.Connected && !snapshotHealth.stale && !popped && !closingLocally &&
+            // The composer says so itself, and still has what was written.
+            !composer
+        ) {
             // The root pops this screen and says why, so the message outlives it.
             popped = true
             onPaneClosed()
@@ -538,11 +542,18 @@ private fun TerminalScreenContent(
     }
 
     if (composer) key(paneId) {
-        val isAgent = agent != null
+        // Once the pane closed, still what it was.
+        val opened = remember { arrayOf(agent) }
+        if (pane != null) opened[0] = agent
+        val composedAgent = opened[0]
+        val isAgent = composedAgent != null
+        val context by connection.remoteContext.collectAsState()
+        val draftKey = connection.draftKey(context, paneId)
+        val terminalId = rememberOpenPanes(connection, context)?.get(paneId)
         val replies = remember { SnackbarHostState() }
         ComposerSheet(
-            title = if (isAgent) "Message ${agent!!.displayName}" else "Send to ${pane?.displayTitle ?: paneId}",
-            agentStatus = agent?.agentStatus,
+            title = if (isAgent) "Message ${composedAgent!!.displayName}" else "Send to ${pane?.displayTitle ?: paneId}",
+            agentStatus = composedAgent?.agentStatus,
             isAgent = isAgent,
             onDismiss = { composer = false },
             answers = if (detectOptions) composerAnswers(controller.promptOptions, claudeAgent) else emptyList(),
@@ -551,8 +562,8 @@ private fun TerminalScreenContent(
             onTakeControl = { controller.takeControl() },
             snackbar = replies,
             drafts = ComposerDrafts.shared,
-            draftKey = DraftKey(hostId, connection.profile.session, paneId),
-            terminalId = openPanes(status, snapshotHealth, snapshot)?.get(paneId).orEmpty(),
+            draftKey = draftKey,
+            terminalId = terminalId,
             onQuickReply = { reply ->
                 val result = controller.sendReply(reply, claudeAgent, answerLock)
                 scope.launch {
@@ -566,6 +577,7 @@ private fun TerminalScreenContent(
                     when {
                         isAgent -> {
                             val paths = ImageAttachments.upload(connection, images, uploads)
+                            connection.checkStillOpen(draftKey, terminalId)
                             connection.promptAgent(paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
                         }
                         else -> {
@@ -573,6 +585,7 @@ private fun TerminalScreenContent(
                             val paths = ImageAttachments.upload(connection, images, uploads).joinToString(" ") { RemoteCommand.shellQuote(it) }
                             val input = if (images.isEmpty()) text.replace("\n", "\r") + "\r"
                             else listOf(text.trim(), paths).filter { it.isNotEmpty() }.joinToString(" ").replace("\n", "\r") + "\r"
+                            connection.checkStillOpen(draftKey, terminalId)
                             check(controller.tryInput(input)) { "Terminal is not accepting input" }
                         }
                     }

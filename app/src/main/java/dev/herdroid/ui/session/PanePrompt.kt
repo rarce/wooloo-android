@@ -8,6 +8,7 @@ import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
+import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.terminal.ScreenPrompt
 import dev.herdroid.ui.terminal.parseScreenPrompt
 import kotlinx.coroutines.delay
@@ -53,10 +54,15 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     /**
      * Sends [reply] with [deliver]. With a prompt [shown] to the user, only if the pane still shows
      * that one: otherwise nothing is sent, and [state] has the new one. The keys that cancel always
-     * go, and so do all the keys when no prompt is shown.
+     * go. The others, without a prompt shown, only if the agent isn't [blocked] on one now.
      */
-    suspend fun send(reply: QuickReply, shown: ScreenPrompt?, deliver: suspend (String) -> Result<Unit>): Result<Unit> {
-        if (reply in AgentKeyReplies && (shown == null || reply.input in CancelInputs)) return deliver(reply.input)
+    suspend fun send(
+        reply: QuickReply, shown: ScreenPrompt?, blocked: Boolean, deliver: suspend (String) -> Result<Unit>,
+    ): Result<Unit> {
+        if (reply in AgentKeyReplies) {
+            if (reply.input in CancelInputs || (shown == null && !blocked)) return deliver(reply.input)
+            if (shown == null) return Result.failure(UnseenPromptException())
+        }
         return lock.withLock {
             // Answered already (a second tap), or replaced since the tap.
             if (shown == null || (state as? State.Shown)?.screen != shown) return@withLock Result.failure(PromptChangedException())

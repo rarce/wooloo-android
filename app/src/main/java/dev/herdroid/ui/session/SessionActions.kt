@@ -45,13 +45,15 @@ import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.ConfirmDialog
 import dev.herdroid.ui.components.DiscardClosedPaneDrafts
-import dev.herdroid.ui.components.DraftKey
 import dev.herdroid.ui.components.FieldSpec
 import dev.herdroid.ui.components.FormDialog
 import dev.herdroid.ui.components.ImageAttachments
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
-import dev.herdroid.ui.components.openPanes
+import dev.herdroid.ui.components.UnseenPromptException
+import dev.herdroid.ui.components.checkStillOpen
+import dev.herdroid.ui.components.draftKey
+import dev.herdroid.ui.components.rememberOpenPanes
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
 import dev.herdroid.ui.terminal.PromptOptions
@@ -154,7 +156,9 @@ internal fun SessionOverlays(
         // Live: the agent can stop waiting, or ask something else, while the sheet is open.
         val agent = snapshot?.agentFor(opened.paneId) ?: opened
         val status by connection.status.collectAsState()
-        val health by connection.snapshotHealth.collectAsState()
+        val context by connection.remoteContext.collectAsState()
+        val draftKey = connection.draftKey(context, opened.paneId)
+        val terminalId = rememberOpenPanes(connection, context)?.get(opened.paneId)
         val blocked = agent.agentStatus == AgentStatus.BLOCKED
         val pane = snapshot?.pane(agent.paneId)
         val prompt = remember(connection) {
@@ -186,19 +190,21 @@ internal fun SessionOverlays(
                 onOpenPane(agent.paneId)
             }),
             drafts = drafts,
-            draftKey = DraftKey(connection.profile.id, connection.profile.session, agent.paneId),
-            terminalId = openPanes(status, health, snapshot)?.get(agent.paneId).orEmpty(),
+            draftKey = draftKey,
+            terminalId = terminalId,
             onDismiss = { ui.composeFor = null },
             onQuickReply = { reply ->
                 scope.launch {
                     // The sheet may have closed, reopened or changed agent since the tap, and a
                     // snackbar no host shows never returns: use whichever host is up now.
-                    prompt.send(reply, shown) { sendQuickReply(agent.paneId, it) }.onSuccess {
+                    // The agent may have asked something since what is on screen was drawn.
+                    val waiting = (connection.snapshot.value?.agentFor(opened.paneId) ?: agent).agentStatus == AgentStatus.BLOCKED
+                    prompt.send(reply, shown, waiting) { sendQuickReply(agent.paneId, it) }.onSuccess {
                         if (blocked) launch { prompt.refresh() }
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
                         ui.visibleSnackbar.showReplyFailed(
-                            if (it is PromptChangedException) it.message.orEmpty()
+                            if (it is PromptChangedException || it is UnseenPromptException) it.message.orEmpty()
                             else "Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }
@@ -206,6 +212,7 @@ internal fun SessionOverlays(
             onSend = { text, images, uploads ->
                 runCatching {
                     val paths = ImageAttachments.upload(connection, images, uploads)
+                    connection.checkStillOpen(draftKey, terminalId)
                     connection.promptAgent(agent.paneId, ImageAttachments.withPaths(text, paths)).getOrThrow()
                 }.also { result ->
                     if (result.exceptionOrNull() is CancellationException) throw result.exceptionOrNull()!!

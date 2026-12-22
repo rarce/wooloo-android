@@ -1,5 +1,7 @@
 package dev.herdroid.ui.session
 
+import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.terminal.ScreenPrompt
@@ -27,8 +29,8 @@ class PanePromptTest {
     private val yes = QuickReply("1 Yes", "1")
 
     private val shown: ScreenPrompt? get() = (prompt.state as? PanePrompt.State.Shown)?.screen
-    private suspend fun send(reply: QuickReply, seen: ScreenPrompt? = shown) =
-        prompt.send(reply, seen) { sent += it; Result.success(Unit) }
+    private suspend fun send(reply: QuickReply, seen: ScreenPrompt? = shown, blocked: Boolean = true) =
+        prompt.send(reply, seen, blocked) { sent += it; Result.success(Unit) }
 
     @Test fun anAnswerGoesOutWhileItsPromptIsStillThere() = runTest {
         prompt.refresh()
@@ -77,6 +79,18 @@ class PanePromptTest {
         assertEquals(listOf("\u001b"), sent)
     }
 
+    @Test fun keysThatCouldAnswerAnUnseenPromptAreRefused() = runTest {
+        for (key in AgentKeyReplies) {
+            sent.clear()
+            val cancels = key.input in CancelInputs
+            assertEquals(key.label, cancels, send(key, seen = null).isSuccess)
+            assertEquals(key.label, if (cancels) listOf(key.input) else emptyList<String>(), sent)
+            // Nothing is asked: every key goes.
+            assertTrue(key.label, send(key, seen = null, blocked = false).isSuccess)
+        }
+        assertEquals("nothing was read for it", 0, reads)
+    }
+
     @Test fun anUnrecognizedPromptIsReadAgainBeforeGivingUp() = runTest {
         screen = Result.success("Continue? (y/n)")
         prompt.refresh()
@@ -104,7 +118,7 @@ class PanePromptTest {
     @Test fun aFailedDeliveryKeepsThePrompt() = runTest {
         prompt.refresh()
         val seen = shown
-        assertTrue(prompt.send(yes, seen) { Result.failure(IOException("lost")) }.isFailure)
+        assertTrue(prompt.send(yes, seen, blocked = true) { Result.failure(IOException("lost")) }.isFailure)
         assertEquals(seen, shown)
     }
 }

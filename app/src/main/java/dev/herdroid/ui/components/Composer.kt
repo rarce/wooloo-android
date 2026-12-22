@@ -143,7 +143,7 @@ internal val CancelInputs = setOf("\u001b", "\u0003")
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun ComposerSheet(
+internal fun ComposerSheet(
     title: String,
     agentStatus: AgentStatus?,
     isAgent: Boolean,
@@ -159,14 +159,20 @@ fun ComposerSheet(
     readingPrompt: Boolean = false,
     onOpenTerminal: (() -> Unit)? = null,
     drafts: ComposerDrafts = remember { ComposerDrafts() },
-    draftKey: DraftKey = DraftKey("", "", ""),
-    /** The pane's terminal in a current snapshot; empty when it isn't known now, which keeps the draft. */
-    terminalId: String = "",
+    draftKey: DraftKey = DraftKey("", null, ""),
+    /** The pane's terminal in a current snapshot (see [ComposerDrafts.of]). */
+    terminalId: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sendError by remember { mutableStateOf<String?>(null) }
-    val draft = remember(drafts, draftKey, terminalId) { drafts.of(draftKey, terminalId) }
+    // Not another draft if the terminal changes: this one says that its pane closed.
+    val draft = remember(drafts, draftKey) { drafts.of(draftKey, terminalId) }
+    LaunchedEffect(draft, terminalId) { drafts.note(draftKey, draft, terminalId) }
+    DisposableEffect(draft) {
+        draft.sheetOpened()
+        onDispose { draft.sheetClosed() }
+    }
     val sending = draft.sending
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !draft.sending })
     val text = draft.text
@@ -182,7 +188,7 @@ fun ComposerSheet(
     val attachBlocked by rememberUpdatedState(shellWatching)
 
     fun attach(uri: Uri): Boolean {
-        if (draft.sending || attachBlocked || images.size + draft.preparing >= MAX_IMAGES) return false
+        if (draft.sending || draft.paneClosed || attachBlocked || images.size + draft.preparing >= MAX_IMAGES) return false
         // Started at once and not cancelled with the sheet: the image belongs to the draft.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             draft.preparing++
@@ -216,7 +222,7 @@ fun ComposerSheet(
     }
     // Decided once, on open: a prompt answered or appearing later doesn't pop the keyboard up.
     val focusOnOpen = remember { !shellWatching && !(isAgent && (answers.isNotEmpty() || readingPrompt)) }
-    val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && draft.preparing == 0 && !sending && !shellWatching
+    val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && draft.preparing == 0 && !sending && !shellWatching && !draft.paneClosed
 
     ModalBottomSheet(
         onDismissRequest = { if (!sending) onDismiss() },
@@ -257,7 +263,7 @@ fun ComposerSheet(
                     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         replies.forEach { reply ->
                             AssistChip(
-                                enabled = !sending && !watchOnly && allowed(reply),
+                                enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
                                 onClick = { onQuickReply(reply) },
                                 label = {
                                     Text(reply.label, modifier = Modifier.padding(vertical = 4.dp))
@@ -283,7 +289,7 @@ fun ComposerSheet(
                             }
                         } else if (onOpenTerminal != null) {
                             Text("The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
-                            OutlinedButton(onClick = onOpenTerminal, enabled = !sending) { Text("Open terminal to answer") }
+                            OutlinedButton(onClick = onOpenTerminal, enabled = !sending && !draft.paneClosed) { Text("Open terminal to answer") }
                         }
                     }
                     val unseenPrompt = readingPrompt || onOpenTerminal != null
@@ -342,7 +348,7 @@ fun ComposerSheet(
                         onAttach = {
                             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
-                        attachEnabled = !sending && !shellWatching && images.size + draft.preparing < MAX_IMAGES,
+                        attachEnabled = !sending && !shellWatching && !draft.paneClosed && images.size + draft.preparing < MAX_IMAGES,
                         isAgent = isAgent,
                         enabled = !sending,
                         // A watched shell can't run what is typed: don't pop the keyboard up for it.
@@ -357,8 +363,8 @@ fun ComposerSheet(
                     FilledIconButton(
                         enabled = canSend,
                         onClick = send@ {
-                            if (draft.sending) return@send
-                            draft.sending = true
+                            if (draft.sending || draft.paneClosed) return@send
+                            draft.sendStarted()
                             sendError = null
                             val message = text.text.toString()
                             val attachments = images.toList()
@@ -370,14 +376,14 @@ fun ComposerSheet(
                                         onSend(message, attachments, draft.uploads).getOrThrow()
                                         text.clearText()
                                         images.clear()
-                                        draft.sending = false
+                                        draft.sendEnded()
                                         withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
                                     }
                                     // Only this sheet: by now another one may be open.
                                     if (isActive) onDismiss()
                                 } catch (e: CancellationException) { throw e }
                                 catch (e: Exception) { sendError = e.message ?: "Couldn't send the message" }
-                                finally { draft.sending = false }
+                                finally { draft.sendEnded() }
                             }
                         },
                     ) {
@@ -385,6 +391,10 @@ fun ComposerSheet(
                         else Icon(Icons.AutoMirrored.Outlined.Send, "Send")
                     }
                 }
+                if (draft.paneClosed) Text(
+                    "This pane closed, so nothing more can be sent to it. Copy what you need: it goes away with this sheet.",
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error,
+                )
                 sendError?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
                 // One helper line is enough: for an agent, the placeholder already says what the field is for.
                 val helper = when {

@@ -178,6 +178,21 @@ class SpaceComposerTest {
         compose.runOnIdle { assertEquals(0, reads) }
     }
 
+    @Test fun anAgentThatStartsAskingWithTheSheetOpenTurnsTheKeysOff() {
+        val answer = CompletableDeferred<Result<String>>()
+        show(agent.copy(agentStatus = AgentStatus.IDLE)) { answer.await() }
+        waitForText("Keys")
+        assertAnsweringKeys(enabled = true)
+        compose.onNode(hasSetTextAction()).performTextInput("draft")
+        compose.runOnIdle { ui.composeFor = agent }
+        waitForText("Reading the agent's question…")
+        assertAnsweringKeys(enabled = false)
+        compose.runOnIdle { answer.complete(Result.success(asking("npm test"))) }
+        waitForText("npm test")
+        compose.onNodeWithText("1 Yes").assertIsEnabled()
+        compose.onNodeWithText("draft").assertExists()
+    }
+
     @Test fun aFailedReplyIsNotReportedAsSent() {
         show(reply = Result.failure(IllegalStateException("connection lost"))) { Result.success(asking("npm test")) }
         waitForText("npm test")

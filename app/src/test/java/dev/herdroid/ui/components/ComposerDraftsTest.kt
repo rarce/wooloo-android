@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -24,6 +25,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.SnapshotHealth
+import dev.herdroid.data.HostProfile
+import dev.herdroid.data.remoteContextKey
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.ui.theme.WoolooMobileTheme
@@ -53,7 +56,9 @@ class ComposerDraftsTest {
     @get:Rule val compose = createComposeRule()
 
     private val drafts = ComposerDrafts()
-    private val first = DraftKey("host", "default", "p1")
+    private val context = HostProfile(hostname = "a.example").remoteContextKey()
+    private val first = DraftKey("host", context, "p1")
+    private var terminalId by mutableStateOf<String?>(null)
     private var shownFor by mutableStateOf<DraftKey?>(first)
     private var result: Result<Unit> = Result.success(Unit)
 
@@ -61,7 +66,7 @@ class ComposerDraftsTest {
         WoolooMobileTheme {
             shownFor?.let { key ->
                 ComposerSheet("Message", null, true, onDismiss = { shownFor = null }, onQuickReply = {},
-                    onSend = { _, _, _ -> result }, drafts = drafts, draftKey = key)
+                    onSend = { _, _, _ -> result }, drafts = drafts, draftKey = key, terminalId = terminalId)
             }
         }
     }
@@ -93,7 +98,8 @@ class ComposerDraftsTest {
     @Test fun eachPaneHasItsOwnDraft() {
         show()
         write("for the first")
-        listOf(first.copy(paneId = "p2"), first.copy(hostId = "other"), first.copy(session = "work")).forEach { other ->
+        listOf(first.copy(paneId = "p2"), first.copy(hostId = "other"),
+            first.copy(context = context.copy(hostname = "b.example")), first.copy(context = context.copy(session = "work"))).forEach { other ->
             open(null)
             open(other)
             compose.onNodeWithText("for the first").assertDoesNotExist()
@@ -152,6 +158,62 @@ class ComposerDraftsTest {
         }
     }
 
+    private fun assertClosedPane(image: File) {
+        compose.onNodeWithText("This pane closed", substring = true).assertExists()
+        compose.onNodeWithText("still here").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        compose.onNodeWithText("Esc").assertIsNotEnabled()
+        assertTrue(image.exists())
+        // No other pane gets it, even under the same id.
+        compose.runOnIdle { assertEquals("", drafts.of(first).text.text.toString()) }
+        open(null)
+        assertFalse(image.exists())
+    }
+
+    @Test fun aPaneClosingUnderItsSheetKeepsTheTextUntilItIsDismissed() {
+        val image = imageFile("closing.png")
+        terminalId = "term-1"
+        draft(first, "term-1", image)
+        show()
+        write("still here")
+        compose.runOnIdle { drafts.retainPanes("host", context, emptyMap()) }
+        assertClosedPane(image)
+    }
+
+    @Test fun aNewTerminalUnderAnOpenSheetClosesItsDraftToo() {
+        val image = imageFile("replaced.png")
+        terminalId = "term-1"
+        draft(first, "term-1", image)
+        show()
+        write("still here")
+        compose.runOnIdle { terminalId = "" }
+        compose.onNodeWithText("This pane closed", substring = true).assertDoesNotExist()
+        compose.runOnIdle { terminalId = "term-2" }
+        assertClosedPane(image)
+    }
+
+    @Test fun aSendInProgressKeepsItsFilesWhenThePaneCloses() {
+        val image = imageFile("sending.png")
+        val draft = draft(first, "term-1", image)
+        draft.sendStarted()
+        drafts.retainPanes("host", context, mapOf("p1" to "term-1"))
+        drafts.retainPanes("host", context, emptyMap())
+        assertTrue(image.exists())
+        draft.sendEnded()
+        assertFalse(image.exists())
+    }
+
+    @Test fun aMessageOnlyGoesToTheTerminalItWasWrittenFor() {
+        assertTrue(stillOpen("p1", "term-1", mapOf("p1" to "term-1")))
+        assertFalse(stillOpen("p1", "term-1", mapOf("p1" to "term-2")))
+        assertFalse(stillOpen("p1", "term-1", mapOf("p2" to "term-1")))
+        // Unknown on either side isn't a change.
+        assertTrue(stillOpen("p1", "", mapOf("p1" to "term-2")))
+        assertTrue(stillOpen("p1", "term-1", mapOf("p1" to "")))
+        assertTrue(stillOpen("p1", "term-1", null))
+        assertTrue(stillOpen("p1", null, emptyMap()))
+    }
+
     @Test fun emptyingTheFieldEmptiesTheDraft() {
         show()
         write("never mind")
@@ -168,13 +230,13 @@ class ComposerDraftsTest {
 
     @Test fun aClosedPanesDraftIsDiscardedWithItsImages() {
         val second = first.copy(paneId = "p2")
-        val otherSession = first.copy(session = "work")
+        val otherSession = first.copy(context = context.copy(session = "work"))
         val otherHost = first.copy(hostId = "other")
         val keys = listOf(first, second, otherSession, otherHost)
         val images = keys.mapIndexed { i, key -> imageFile("pane-$i.png").also { draft(key, "term-$i", it) } }
-        drafts.retainPanes("host", "default", mapOf("p1" to "term-0", "p2" to "term-1"))
+        drafts.retainPanes("host", context, mapOf("p1" to "term-0", "p2" to "term-1"))
         assertEquals(images.toSet(), drafts.images)
-        drafts.retainPanes("host", "default", mapOf("p2" to "term-1"))
+        drafts.retainPanes("host", context, mapOf("p2" to "term-1"))
         assertEquals(images.drop(1).toSet(), drafts.images)
         assertEquals(listOf(false, true, true, true), images.map { it.exists() })
     }
@@ -184,23 +246,23 @@ class ComposerDraftsTest {
         val old = draft(first, "term-1", image)
         // Offline, or without an id in the snapshot, the terminal isn't known: still the same draft.
         assertTrue(drafts.of(first) === old)
-        drafts.retainPanes("host", "default", mapOf("p1" to ""))
+        drafts.retainPanes("host", context, mapOf("p1" to ""))
         assertTrue(drafts.of(first, "term-1") === old)
         val new = drafts.of(first, "term-2")
         assertTrue(new !== old)
         assertTrue(new.images.isEmpty())
         assertFalse(image.exists())
-        drafts.retainPanes("host", "default", mapOf("p1" to "term-3"))
+        drafts.retainPanes("host", context, mapOf("p1" to "term-3"))
         assertTrue(drafts.of(first) !== new)
     }
 
     @Test fun aPaneNoSnapshotHasShownYetKeepsItsDraft() {
         val draft = drafts.of(first)
-        drafts.retainPanes("host", "default", emptyMap())
+        drafts.retainPanes("host", context, emptyMap())
         assertTrue(drafts.of(first) === draft)
-        drafts.retainPanes("host", "default", mapOf("p1" to "term-1"))
+        drafts.retainPanes("host", context, mapOf("p1" to "term-1"))
         assertTrue("its terminal became known", drafts.of(first, "term-1") === draft)
-        drafts.retainPanes("host", "default", emptyMap())
+        drafts.retainPanes("host", context, emptyMap())
         assertTrue(drafts.of(first) !== draft)
     }
 

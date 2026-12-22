@@ -7,6 +7,9 @@ import androidx.compose.material3.SnackbarVisuals
 /** Nothing was sent: the answer was for a prompt that is no longer the one on screen. */
 internal class PromptChangedException : IllegalStateException("The prompt changed, so nothing was sent.")
 
+/** A key that could answer an agent's question wasn't sent, as the question isn't shown. */
+internal class UnseenPromptException : Exception("Not sent: the agent is waiting on a question you can't see here.")
+
 private class SentNotice(override val message: String) : SnackbarVisuals {
     override val actionLabel: String? = null
     override val withDismissAction = false

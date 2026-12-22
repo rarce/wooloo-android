@@ -7,14 +7,22 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.herdroid.WoolooMobileApp
-import dev.herdroid.connection.ConnectionStatus
+import dev.herdroid.connection.HerdrConnection
+import dev.herdroid.data.HostProfile
+import dev.herdroid.data.remoteContextKey
+import dev.herdroid.herdr.HerdrApi
 import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.DiscardClosedPaneDrafts
 import dev.herdroid.ui.components.DraftKey
+import dev.herdroid.ui.components.checkStillOpen
+import dev.herdroid.ui.components.draftKey
+import dev.herdroid.ui.components.openPanes
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -50,7 +58,7 @@ class DraftDiscardTest {
     }
 
     @Test fun removingAMachineDiscardsItsDrafts() {
-        val key = DraftKey(host.id, host.session, "p1")
+        val key = DraftKey(host.id, host.remoteContextKey(), "p1")
         ComposerDrafts.shared.write(key)
         removeMachine()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Remove ${host.displayName}?").fetchSemanticsNodes().isEmpty() }
@@ -58,7 +66,7 @@ class DraftDiscardTest {
     }
 
     @Test fun aFailedRemovalKeepsThem() {
-        val key = DraftKey(host.id, host.session, "p1")
+        val key = DraftKey(host.id, host.remoteContextKey(), "p1")
         ComposerDrafts.shared.write(key)
         // A directory in the file's place: the list can't be saved.
         val store = File(app.filesDir, "store/hosts.json")
@@ -71,12 +79,66 @@ class DraftDiscardTest {
         compose.runOnIdle { assertEquals("draft", ComposerDrafts.shared.written(key)) }
     }
 
+    private fun connect(): HerdrConnection = app.connections.connect(host.id)!!.also { awaitFresh(it, null) }
+
+    /** Until [connection] has a snapshot of its own, from another transport than [old]'s. */
+    private fun awaitFresh(connection: HerdrConnection, old: HerdrApi?) = compose.waitUntil(10_000) {
+        connection.api.let { it != null && it !== old } && connection.openPanes() != null
+    }
+
+    private fun reconnect(connection: HerdrConnection) {
+        val old = connection.api
+        connection.retryNow()
+        awaitFresh(connection, old)
+        compose.waitForIdle()
+    }
+
+    private fun HerdrConnection.key(paneId: String) = draftKey(remoteContext.value, paneId)
+
+    @Test fun anOrdinaryReconnectKeepsDrafts() {
+        val connection = connect()
+        val drafts = ComposerDrafts()
+        compose.setContent { DiscardClosedPaneDrafts(connection, drafts) }
+        val pane = connection.snapshot.value!!.panes.first().paneId
+        val key = connection.key(pane)
+        drafts.write(key)
+        reconnect(connection)
+        assertEquals(key, connection.key(pane))
+        assertEquals("draft", drafts.written(key))
+    }
+
+    /** The demo's panes have the same ids in every session and on every host name. */
+    private fun assertAnotherContextStartsEmpty(edit: (HostProfile) -> HostProfile) {
+        val connection = connect()
+        val drafts = ComposerDrafts()
+        compose.setContent { DiscardClosedPaneDrafts(connection, drafts) }
+        val pane = connection.snapshot.value!!.panes.first().paneId
+        val before = connection.key(pane)
+        connection.updateProfile(edit(connection.profile))
+        assertEquals("still connected to the old one", before, connection.key(pane))
+        drafts.write(before)
+        val terminalId = connection.openPanes()!!.terminals.getValue(pane)
+        connection.checkStillOpen(before, terminalId)
+
+        reconnect(connection)
+        assertNotNull(connection.snapshot.value!!.pane(pane))
+        val after = connection.key(pane)
+        assertNotEquals(before, after)
+        assertEquals("", drafts.written(after))
+        // A message still uploading for the old one doesn't go to the new one.
+        assertTrue(runCatching { connection.checkStillOpen(before, terminalId) }.isFailure)
+        connection.checkStillOpen(after, connection.openPanes()!!.terminals.getValue(pane))
+    }
+
+    @Test fun editingTheSessionWhileConnectedNeverShowsItsDraftsInTheNewOne() =
+        assertAnotherContextStartsEmpty { it.copy(session = "other") }
+
+    @Test fun editingTheHostNameWhileConnectedNeverShowsItsDraftsOnTheNewOne() =
+        assertAnotherContextStartsEmpty { it.copy(hostname = "other-demo") }
+
     @Test fun closingAPaneDiscardsOnlyItsDraftAndGoingOfflineNone() {
-        val connection = app.connections.connect(host.id)!!
-        compose.waitUntil(10_000) {
-            connection.status.value == ConnectionStatus.Connected && !connection.snapshotHealth.value.stale
-        }
-        val (closed, open) = connection.snapshot.value!!.panes.map { DraftKey(host.id, host.session, it.paneId) }
+        val connection = connect()
+        val (closed, open) = connection.snapshot.value!!.panes.map { connection.key(it.paneId) }
         val drafts = ComposerDrafts()
         listOf(closed, open).forEach { drafts.write(it) }
         compose.setContent { DiscardClosedPaneDrafts(connection, drafts) }
