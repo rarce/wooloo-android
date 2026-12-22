@@ -1,6 +1,9 @@
 package dev.herdroid.terminal
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -45,8 +48,10 @@ class ExtraKeysBarGestureTest {
     /** Everything the bar asked for, in order. */
     private val sent = mutableListOf<String>()
     private var buzzes = 0
+    private var inputOn by mutableStateOf(true)
 
     private fun show(inputEnabled: Boolean = true, keyboardEnabled: Boolean = true) {
+        inputOn = inputEnabled
         val haptics = object : HapticFeedback {
             override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { buzzes++ }
         }
@@ -59,7 +64,7 @@ class ExtraKeysBarGestureTest {
                         composerHighlighted = false,
                         inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
                         modifier = Modifier.testTag("keys"), onModifier = { sent += "modifier" },
-                        inputEnabled = inputEnabled, keyboardEnabled = keyboardEnabled)
+                        inputEnabled = inputOn, keyboardEnabled = keyboardEnabled)
                 }
             }
         }
@@ -155,16 +160,63 @@ class ExtraKeysBarGestureTest {
     @Test fun aScrollStopsARepeatingKey() {
         show()
         compose.mainClock.autoAdvance = false
-        key("Left arrow").performTouchInput { down(center) }
+        val before = left("Left arrow")
+        // From the key's right edge, so the whole drag stays on the key: only the scroll can stop it.
+        key("Left arrow").performTouchInput { down(centerRight - Offset(4.dp.toPx(), 0f)) }
         compose.mainClock.advanceTimeBy(600)
         assertTrue(compose.runOnIdle { sent.size } > 1)
-        key("Left arrow").performTouchInput { repeat(4) { moveBy(Offset(-15.dp.toPx(), 0f), delayMillis = 0) } }
+        key("Left arrow").performTouchInput { repeat(4) { moveBy(Offset(-10.dp.toPx(), 0f), delayMillis = 0) } }
+        compose.mainClock.advanceTimeByFrame()
+        assertTrue("The row did not scroll", left("Left arrow") < before)
         val scrolled = compose.runOnIdle { sent.size }
         compose.mainClock.advanceTimeBy(1_000)
         compose.runOnIdle { assertEquals(scrolled, sent.size) }
         key("Left arrow").performTouchInput { up() }
         compose.mainClock.advanceTimeBy(1_000)
         compose.runOnIdle { assertEquals(scrolled, sent.size) }
+    }
+
+    @Test fun aTapThatSlipsOverTheKeysEdgeStillSends() {
+        show()
+        listOf("Escape" to "ESCAPE", "Paste" to "paste", "Control" to "modifier").forEach { (name, output) ->
+            key(name).performScrollTo().performTouchInput {
+                down(centerRight - Offset(1.dp.toPx(), 0f))
+                moveBy(Offset(3.dp.toPx(), 0f))
+                up()
+            }
+            assertSent(output)
+            compose.runOnIdle { sent.clear() }
+        }
+        compose.runOnIdle { assertTrue(modifiers.ctrl) }
+    }
+
+    @Test fun aFingerWellOffTheKeySendsNothing() {
+        show()
+        listOf("Escape", "Left arrow", "Paste", "Control").forEach { name ->
+            key(name).performScrollTo().performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -60.dp.toPx()))
+                up()
+            }
+            assertSent()
+        }
+    }
+
+    @Test fun losingControlStopsARepeatingKey() {
+        show()
+        compose.mainClock.autoAdvance = false
+        key("Left arrow").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(600)
+        assertTrue(compose.runOnIdle { sent.size } > 1)
+        compose.runOnIdle { inputOn = false }
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        key("Left arrow").assertIsNotEnabled()
+        val held = compose.runOnIdle { sent.size }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { assertEquals(held, sent.size) }
+        key("Left arrow").performTouchInput { up() }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { assertEquals(held, sent.size) }
     }
 
     @Test fun aHeldKeyThatDoesNotRepeatSendsOnceOnRelease() {

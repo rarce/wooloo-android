@@ -22,8 +22,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -54,9 +52,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -347,7 +350,7 @@ private fun IconKey(
                 if (enabled) onClick { currentOnTap(); true } else disabled()
             }
             .then(
-                if (enabled) Modifier.pointerInput(Unit) { detectTapGestures(onTap = { currentOnTap() }) }
+                if (enabled) Modifier.pointerInput(Unit) { detectKeyGestures(onTap = { currentOnTap() }) }
                 else Modifier,
             ),
         contentAlignment = Alignment.Center,
@@ -395,10 +398,9 @@ private suspend fun PointerInputScope.detectKeyGestures(
             var waiting = true
             while (waiting) {
                 try {
-                    // Null once the scrolling row takes the drag or the finger leaves the key.
                     up = if (repeat) {
-                        withTimeout(if (repeated) REPEAT_INTERVAL_MS else REPEAT_DELAY_MS) { waitForUpOrCancellation() }
-                    } else waitForUpOrCancellation()
+                        withTimeout(if (repeated) REPEAT_INTERVAL_MS else REPEAT_DELAY_MS) { awaitRelease(down.id) }
+                    } else awaitRelease(down.id)
                     waiting = false
                 } catch (_: PointerEventTimeoutCancellationException) {
                     repeated = true
@@ -421,6 +423,23 @@ private suspend fun PointerInputScope.detectKeyGestures(
                 onTap()
             }
         }
+    }
+}
+
+/**
+ * The release of [pointer], or null once the scrolling row takes the drag or the finger is well off
+ * the key. A tap may slip over the key's edge by up to the touch slop, the most the row lets pass.
+ */
+private suspend fun AwaitPointerEventScope.awaitRelease(pointer: PointerId): PointerInputChange? {
+    val slop = Size(viewConfiguration.touchSlop, viewConfiguration.touchSlop)
+    while (true) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == pointer }
+        if (change == null || change.isConsumed) return null
+        if (change.changedToUp()) return change
+        if (change.isOutOfBounds(size, slop)) return null
+        // The row handles the same event after its keys: see whether it took it.
+        val taken = awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == pointer && it.isConsumed }
+        if (taken) return null
     }
 }
 

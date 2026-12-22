@@ -115,6 +115,43 @@ class TerminalRecoveryTest {
         assertFalse(controller.controlMoved)
     }
 
+    @Test(timeout = 10_000) fun choosingToWatchReleasesTheModifiers(): Unit = runBlocking {
+        startLive()
+        val changes = armModifiers()
+        controller.toggleWatching()
+        assertTrue(controller.readOnly)
+        assertModifiersReleased()
+        assertTrue("The bar was not told", changes() > 0)
+        controller.takeControl()
+        assertModifiersReleased()
+    }
+
+    @Test(timeout = 10_000) fun losingControlReleasesTheModifiers(): Unit = runBlocking {
+        startLive()
+        val changes = armModifiers()
+        connection.opened.last().record("""{"type":"terminal.closed","reason":"taken over"}""")
+        await { connection.opened.size == 2 }
+        assertTrue(controller.readOnly)
+        assertModifiersReleased()
+        assertTrue("The bar was not told", changes() > 0)
+        controller.takeControl()
+        assertModifiersReleased()
+    }
+
+    /** Locks Ctrl, arms Alt and Shift; returns how many changes the bar was told of since. */
+    private fun armModifiers(): () -> Int {
+        var changes = 0
+        with(controller.modifiers) {
+            ctrl = true; ctrlLocked = true; alt = true; shift = true
+            onChange = { changes++ }
+        }
+        return { changes }
+    }
+
+    private fun assertModifiersReleased() = with(controller.modifiers) {
+        assertFalse(ctrl || alt || shift || ctrlLocked || altLocked || shiftLocked)
+    }
+
     @Test(timeout = 10_000) fun takeoverIsNotUndoneBySshRecovery(): Unit = runBlocking {
         startLive()
         connection.opened.last().record("""{"type":"terminal.closed","reason":"taken over"}""")

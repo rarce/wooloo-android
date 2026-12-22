@@ -200,7 +200,9 @@ class TerminalController internal constructor(
     /** [quiet] keeps showing the live pane while a watcher reopens at a new size. */
     private fun start(takeover: Boolean, observeOnly: Boolean, recovery: Boolean, delayMs: Long, quiet: Boolean = false) {
         readOnly = observeOnly
-        if (!observeOnly) controlMoved = false
+        // The keys that would release a modifier are disabled while watching, and it must not
+        // reach the first key typed after taking control again.
+        if (observeOnly) releaseModifiers() else controlMoved = false
         if (cols == 0) return
         closeStream()
         observeResizeJob?.cancel()
@@ -325,6 +327,14 @@ class TerminalController internal constructor(
 
     fun tap(column: Int, row: Int) {
         stream?.click(column, row)
+    }
+
+    private fun releaseModifiers() {
+        with(modifiers) {
+            ctrl = false; alt = false; shift = false
+            ctrlLocked = false; altLocked = false; shiftLocked = false
+            onChange?.invoke()
+        }
     }
 
     fun setObserveOnly(observe: Boolean) {
