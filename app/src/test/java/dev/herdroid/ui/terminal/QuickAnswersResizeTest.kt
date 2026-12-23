@@ -258,6 +258,29 @@ class QuickAnswersResizeTest {
         assertSteady(LongQuestion)
     }
 
+    @Test fun aDragOnAFoldedListDoesNotReachItAndOneElsewhereScrolls() {
+        // As Claude Code 2.1.357 draws it in 14 rows: there the wheel moves the selection.
+        val folded = Prompt(listOf("❯ which one?", "", "─".repeat(40), "  Ask · Split", "", "  How should this be done?",
+            "  ❯ 1. Three", "       a", "  ↓ 2. One", "       b", "  +2 more options", "  ↑/↓ to navigate · enter to select"),
+            emptyList(), above = 0, footer = emptyList())
+        show(folded)
+        fun yOf(text: String) = (0 until terminal().height).first { rowAt(it.toFloat()) == drawnRow(text) } + 3f
+        touch(yOf("1. Three"), yOf("+2 more"))
+        touch(yOf("+2 more"), yOf("1. Three"))
+        assertEquals(0, sent("terminal.scroll").size)
+        touch(yOf("Ask · Split"), yOf("which one?"))
+        await { sent("terminal.scroll").isNotEmpty() }
+        assertTrue(sent("terminal.scroll").isNotEmpty())
+    }
+
+    @Test fun aDragOnAWholePromptStillScrolls() {
+        show(BashPrompt)
+        val y = (0 until terminal().height).first { rowAt(it.toFloat()) == drawnRow("4. No") } + 3f
+        touch(y, y - 60f)
+        await { sent("terminal.scroll").isNotEmpty() }
+        assertTrue(sent("terminal.scroll").isNotEmpty())
+    }
+
     @Test fun aHalfDrawnFrameNeitherBlinksTheAnswersNorSendsOne() {
         show(BashPrompt)
         val before = sizes.size

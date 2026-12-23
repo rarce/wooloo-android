@@ -185,6 +185,23 @@ private fun hasInputBox(rows: List<String>): Boolean = (1 until rows.size).any {
     isScreenRule(rows[it - 1].trimEnd()) && rows[it].startsWith("❯") && !focusedItem.matches(rows[it])
 }
 
+/**
+ * Where on the screen's [rows] a question of Claude's lists its options without room for all ("+2 more
+ * options"). There, unlike anywhere else on its prompts, the mouse wheel moves the selection. Null unless
+ * that count ends a list with the focus marker, at the bottom of the screen.
+ */
+internal fun foldedOptions(rows: List<String>): IntRange? {
+    val last = rows.indexOfLast(FOLDED_OPTIONS::matches)
+    val first = (last - 1 downTo 0).takeWhile { rows[it].isNotBlank() }.lastOrNull { listedOption.containsMatchIn(rows[it]) }
+    val below = rows.drop(last + 1).count { it.isNotBlank() }
+    return first?.let { it..last }?.takeIf { list -> below <= MAX_ROWS_BELOW_PROMPT && list.any { focusedOption.containsMatchIn(rows[it]) } }
+}
+
+private val FOLDED_OPTIONS = Regex("""\s*\+\d+ more options?\s*""")
+// "❯ 1. Three", "↓ 2. One": the arrows stand where the list goes on.
+private val listedOption = Regex("""^\s*[❯↑↓]?\s*\d+\.\s""")
+private val focusedOption = Regex("""^\s*❯\s*\d+\.\s""")
+
 // "❯ 1. Yes", "  2) No": an optional focus marker, a single-key number and a label.
 private val promptItem = Regex("""(?:([❯›>])\s*)?([1-9])[.)]\s+(\S.*?)""")
 // Claude Code's multi-select items: "[ ] Option", "[✔] Option".

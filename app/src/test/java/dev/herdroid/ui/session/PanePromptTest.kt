@@ -1,5 +1,6 @@
 package dev.herdroid.ui.session
 
+import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
@@ -96,10 +97,25 @@ class PanePromptTest {
             val cancels = key.input in CancelInputs
             assertEquals(key.label, cancels, send(key, seen = null).isSuccess)
             assertEquals(key.label, if (cancels) listOf(key.input) else emptyList<String>(), sent)
-            // Nothing is asked: every key goes.
-            assertTrue(key.label, send(key, seen = null, blocked = false).isSuccess)
         }
         assertEquals("nothing was read for it", 0, reads)
+    }
+
+    @Test fun withNothingAskedEveryKeyGoes() = runTest {
+        screen = Result.success("● Done.\n\n${"─".repeat(40)}\n❯ \n${"─".repeat(40)}")
+        for (key in AgentKeyReplies) assertTrue(key.label, send(key, seen = null, blocked = false).isSuccess)
+        assertEquals(AgentKeyReplies.map { it.input }, sent)
+    }
+
+    @Test fun aPromptTheStatusDoesNotTellOfYetGetsNoAnswer() = runTest {
+        for (key in AgentKeyReplies) {
+            sent.clear()
+            val cancels = key.input in CancelInputs
+            val result = send(key, seen = null, blocked = false)
+            assertEquals(key.label, cancels, result.isSuccess)
+            if (!cancels) assertTrue(key.label, result.exceptionOrNull() is UnseenPromptException)
+            assertEquals(key.label, if (cancels) listOf(key.input) else emptyList<String>(), sent)
+        }
     }
 
     @Test fun anUnrecognizedPromptIsReadAgainBeforeGivingUp() = runTest {

@@ -583,6 +583,7 @@ private fun TerminalScreenContent(
         }
         val recipient = composedAgent?.displayName ?: pane?.displayTitle ?: paneId
         val offered = if (detectOptions) controller.promptOptions else PromptOptions()
+        val latestOffered by rememberUpdatedState { if (detectOptions) controller.promptOptions else PromptOptions() }
         ComposerSheet(
             title = if (isAgent) "Message $recipient" else "Send to $recipient",
             agentStatus = composedAgent?.agentStatus,
@@ -601,7 +602,7 @@ private fun TerminalScreenContent(
             draftKey = draftKey,
             terminalId = terminalId,
             onQuickReply = { reply ->
-                val result = controller.sendReply(reply, claudeAgent, answerLock, offered)
+                val result = controller.sendReply(reply, claudeAgent, answerLock, offered, latestOffered())
                 scope.launch {
                     result.onSuccess { replies.showReplySent("Sent ${reply.label}") }
                         .onFailure { replies.showReplyFailed(it.message.orEmpty()) }
@@ -1036,20 +1037,21 @@ internal fun composerAnswers(prompt: PromptOptions, claude: Boolean): List<Quick
         listOfNotNull(prompt.advance?.let { row -> prompt.advanceInput?.let { QuickReply(row.label, it) } })
 
 /**
- * Sends the composer's [reply] to the pane, unless it is an answer to [shown] and that isn't on screen as it was,
+ * Sends the composer's [reply] to the pane, unless it is an answer to [shown] and that isn't on screen as it was
+ * ([current]), it is a key that would answer a prompt that came up since,
  * [lock] holds the answers (a second tap would answer the next prompt), or the pane takes no input
  * now: then nothing was sent, and the failure says so.
  */
 internal fun TerminalController.sendReply(
-    reply: QuickReply, claude: Boolean, lock: AnswerLock, shown: PromptOptions = promptOptions,
+    reply: QuickReply, claude: Boolean, lock: AnswerLock, shown: PromptOptions = promptOptions, current: PromptOptions = promptOptions,
 ): Result<Unit> {
-    val current = promptOptions
     val key = reply in AgentKeyReplies || reply in ShellQuickReplies
     val answer = composerAnswers(shown, claude).indexOf(reply)
     val option = shown.options.getOrNull(answer)
     val stands = answer >= 0 && if (option != null) shown.stillOffers(option.number, current) else shown.stillAdvances(current)
-    // Enter answers too: with a prompt shown, only that one.
-    val answersAnother = key && reply.input !in CancelInputs && shown.options.isNotEmpty() && !shown.isStill(current)
+    // Enter answers too: with a prompt shown, only that one, and without one, none.
+    val answersAnother = key && reply.input !in CancelInputs &&
+        if (shown.options.isEmpty()) current.options.isNotEmpty() else !shown.isStill(current)
     if (answersAnother || (!key && !stands)) return Result.failure(PromptChangedException())
     if (!key && lock.held) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
     val sent = state == PaneState.Live && !readOnly && when {

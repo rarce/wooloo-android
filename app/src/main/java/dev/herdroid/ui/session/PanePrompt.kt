@@ -55,14 +55,18 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     /**
      * Sends [reply] with [deliver]. With a prompt [shown] to the user, only if the pane still shows
      * that one: otherwise nothing is sent, and [state] has the new one. The keys that cancel always
-     * go. The others, without a prompt shown, only if the agent isn't [blocked] on one now.
+     * go. The others, without a prompt shown, only if the agent isn't [blocked] on one now, nor its pane
+     * shows one its status doesn't tell of yet.
      */
     suspend fun send(
         reply: QuickReply, shown: State.Shown?, blocked: Boolean, deliver: suspend (String) -> Result<Unit>,
     ): Result<Unit> {
         if (reply in AgentKeyReplies) {
-            if (reply.input in CancelInputs || (shown == null && !blocked)) return deliver(reply.input)
-            if (shown == null) return Result.failure(UnseenPromptException())
+            if (reply.input in CancelInputs) return deliver(reply.input)
+            if (shown == null) {
+                if (blocked || readScreen().getOrElse { return Result.failure(it) } != null) return Result.failure(UnseenPromptException())
+                return deliver(reply.input)
+            }
         }
         return lock.withLock {
             // Answered already (a second tap), or replaced since the tap.

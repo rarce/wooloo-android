@@ -1,5 +1,6 @@
 package dev.herdroid.ui.terminal
 
+import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.terminal.PromptAsks
@@ -422,7 +423,20 @@ class TerminalRecoveryTest {
         assertTrue(send("⏎ Enter", before).exceptionOrNull() is PromptChangedException)
         assertTrue(send("Esc", before).isSuccess)
         assertTrue(send("⏎ Enter", now).isSuccess)
-        assertTrue(send("⏎ Enter", PromptOptions()).isSuccess)
+    }
+
+    @Test(timeout = 10_000) fun aComposerKeyPressedWithoutAPromptDoesNotAnswerOneThatCameUp(): Unit = runBlocking {
+        startLive()
+        val before = controller.promptOptions
+        assertTrue(before.options.isEmpty())
+        fun send(reply: QuickReply) = controller.sendReply(reply, claude = true, AnswerLock { 0L }, before)
+        for (key in AgentKeyReplies) assertTrue(key.label, send(key).isSuccess)
+        drawPrompt()
+        for (key in AgentKeyReplies) {
+            val result = send(key)
+            if (key.input in CancelInputs) assertTrue(key.label, result.isSuccess)
+            else assertTrue(key.label, result.exceptionOrNull() is PromptChangedException)
+        }
     }
 
     @Test(timeout = 10_000) fun aComposerAnswerDoesNotGoToAPromptThatReadsTheSame(): Unit = runBlocking {
