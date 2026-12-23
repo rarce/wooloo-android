@@ -320,14 +320,16 @@ class TerminalPresentationTest {
 
     @Test fun anAnswerIsHeldUntilTheLocksOwnClockSaysSo() {
         // Slower than the timers: the first one is early.
-        val lock = AnswerLock { compose.mainClock.currentTime * 3 / 4 }
+        val lock = AnswerLock { compose.mainClock.currentTime / 2 }
         val keys = mutableListOf<String>()
         val yesNo = parsePromptOptions(sequenceOf("❯ 1. Yes", "  2. No"))
         compose.setContent { WoolooMobileTheme { QuickAnswers(yesNo, claude = true, lock = lock) { keys.add(it) } } }
         compose.onNodeWithText("No").performClick()
-        compose.mainClock.advanceTimeBy(AdvancePendingMillis)
+        // The timer starts with the held buttons.
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(AdvancePendingMillis + 100)
         assertTrue(lock.held)
-        compose.mainClock.advanceTimeBy(AdvancePendingMillis)
+        compose.mainClock.advanceTimeBy(2 * AdvancePendingMillis)
         compose.waitForIdle()
         assertTrue(lock.holds.isEmpty())
         compose.onNodeWithText("No").performClick()
