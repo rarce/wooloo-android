@@ -214,11 +214,6 @@ class LargeTextLayoutTest {
         compose.onNodeWithText("No, and always …", useUnmergedTree = true).assertExists()
     }
 
-    @Test fun theFallbackAnswersMarkNoneAsTheDefault() {
-        scaled(1f) { Column(Modifier.fillMaxWidth()) { QuickAnswers { true } } }
-        assertEquals(0, compose.onAllNodesWithText("❯", useUnmergedTree = true).fetchSemanticsNodes().size)
-    }
-
     @Test fun theComposerOffersTheTerminalsAnswersInTheSameOrder() {
         val composer = composerAnswers(PromptOptions(claudePrompt), claude = true).map { it.label }
         assertEquals(labels, composer)

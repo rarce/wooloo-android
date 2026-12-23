@@ -424,10 +424,11 @@ private fun TerminalScreenContent(
             snapshot?.let { snap ->
                 pane?.let { PaneSwitcher(snap, it) { id -> paneId = id } }
             }
-            val prompt = if (detectOptions) controller.promptOptions else PromptOptions()
+            val prompt = steadyPrompt(if (detectOptions) controller.promptOptions else PromptOptions(), controller)
             val options = prompt.options
             val claudeReview = claudeAgent && isSubmitMenu(options)
-            val answering = controller.state == PaneState.Live && !controller.readOnly && (claudeReview || blocked)
+            // Only what was read from the screen: a number alone wouldn't say what it answers.
+            val answering = controller.state == PaneState.Live && !controller.readOnly && options.isNotEmpty() && (claudeReview || blocked)
             var answersHeight by remember { mutableStateOf(0) }
             // This view's own row height, whatever size the pane has.
             var rowHeight by remember { mutableStateOf(0) }
@@ -496,8 +497,7 @@ private fun TerminalScreenContent(
                     QuickAnswersBar(
                         rowHeight, onHeight = { answersHeight = it }, question = prompt.question,
                     ) { oneRow ->
-                        QuickAnswers(options.ifEmpty { FallbackAnswers }, prompt.advance.takeIf { options.isNotEmpty() },
-                            fromScreen = options.isNotEmpty(), claude = claudeAgent, lock = answerLock,
+                        QuickAnswers(options, prompt.advance, claude = claudeAgent, lock = answerLock,
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
                             oneRow = oneRow,
                             onAnswer = { terminalView?.sendRaw(it) == true })
@@ -1017,7 +1017,7 @@ internal fun paneRectIn(layout: PaneLayoutSnapshot?, paneId: String): PaneLayout
  * it grants a standing permission.
  */
 internal fun PromptOption.asQuickReply(input: String = number.toString()) =
-    QuickReply(if (label.isEmpty()) "$number" else "$number $shownLabel", input, quiet = grantsStanding)
+    QuickReply("$number $shownLabel", input, quiet = grantsStanding)
 
 /**
  * The composer's chips for [prompt]: the same answers, in the same order, as the terminal's
@@ -1162,6 +1162,22 @@ internal suspend fun presentAlerts(
 }
 
 /**
+ * [read], or for [PromptGapMillis] the prompt before it when it has none: a frame can catch the screen
+ * half redrawn, and the answers would blink. Another [source] has nothing before.
+ */
+@Composable
+internal fun steadyPrompt(read: PromptOptions, source: Any): PromptOptions {
+    var last by remember(source) { mutableStateOf(PromptOptions()) }
+    LaunchedEffect(source, read) {
+        if (read.options.isEmpty() && last.options.isNotEmpty()) delay(PromptGapMillis)
+        last = read
+    }
+    return if (read.options.isEmpty()) last else read
+}
+
+private const val PromptGapMillis = 250L
+
+/**
  * Holds the quick answers over the bottom of the terminal, opaque; [onHeight] gets how much they cover.
  * They take at most [QuickAnswersMaxShare] of its height, so some of the prompt stays in view; taller
  * answers scroll inside, with a fade over the edge that has more. A terminal shorter than
@@ -1212,10 +1228,8 @@ private const val ShortTerminalRows = 18
  */
 @Composable
 internal fun QuickAnswers(
-    options: List<PromptOption> = FallbackAnswers,
+    options: List<PromptOption>,
     advance: AdvanceRow? = null,
-    // Only options read from the screen are highlighted there; the fallback's filled 1 is just a default.
-    fromScreen: Boolean = options !== FallbackAnswers,
     // A Claude agent's multi-select free-text field takes digits as text (see [PromptOptions.digitInput]).
     claude: Boolean = false,
     // Owned by the caller so a frame without the prompt doesn't drop it.
@@ -1232,7 +1246,7 @@ internal fun QuickAnswers(
     val advanceInput = prompt.advanceInput
     val composed by rememberUpdatedState(prompt)
     val latest = current ?: { composed }
-    if (fromScreen) LaunchedEffect(lock, prompt) { lock.observe(prompt) }
+    LaunchedEffect(lock, prompt) { lock.observe(prompt) }
     val holds = lock.holds
     // In case the keys were lost and the screen never changes; a deadline that passed while the
     // buttons were hidden ends at once.
@@ -1262,7 +1276,6 @@ internal fun QuickAnswers(
         val sharedLines = if (oneRow != null) 1 else 2
         val slot = (maxWidth - spacing * (count - 1)) / count
         val inRow = slot >= QuickAnswerMinWidth && options.all { option ->
-            if (option.label.isEmpty()) return@all true
             val reserved = QuickAnswerPadding * 2 + markerWidth + numberWidth + 6.dp + (if (option.checked != null) 22.dp else 0.dp)
             val width = with(density) { (slot - reserved).roundToPx() }
             width > 0 && !measurer.measure(
@@ -1327,19 +1340,18 @@ internal fun QuickAnswers(
         @Composable
         fun answers(slotModifier: Modifier) {
             options.forEach { option ->
-                // Only options read from the screen are marked; the fallback 1/2/3 has no selection.
-                val marked = fromScreen && option.focused
-                val quiet = fromScreen && option.grantsStanding
+                val marked = option.focused
+                val quiet = option.grantsStanding
                 val color = if (quiet) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                 val checked = option.checked
-                val highlight = if (fromScreen) Modifier.semantics {
+                val highlight = Modifier.semantics {
                     selected = marked
                     if (marked) stateDescription = when (checked) {
                         null -> "Highlighted in the prompt"
                         true -> "Checked, highlighted in the prompt"
                         false -> "Not checked, highlighted in the prompt"
                     }
-                } else Modifier
+                }
                 answer(
                     modifier = slotModifier,
                     marked = marked,
@@ -1364,38 +1376,36 @@ internal fun QuickAnswers(
                         fontWeight = if (quiet) FontWeight.Medium else FontWeight.Bold,
                         color = color,
                     )
-                    if (option.label.isNotEmpty()) {
-                        Text(
-                            option.shownLabel,
-                            style = labelStyle,
-                            fontWeight = when {
-                                marked -> FontWeight.Bold
-                                quiet -> FontWeight.Normal
-                                else -> FontWeight.Medium
-                            },
-                            color = color,
-                            // Side by side they fit in two lines (checked above). Stacked, a label gets
-                            // every line it needs: what is left out could be part of what it grants.
-                            maxLines = if (scrolling) 1 else if (inRow) 2 else Int.MAX_VALUE,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = if (inRow) TextAlign.Center else TextAlign.Start,
-                            // A scrolling row has no width to share out.
-                            modifier = Modifier.padding(start = 6.dp).then(if (scrolling) Modifier else Modifier.weight(1f, fill = !inRow)),
-                        )
-                    }
+                    Text(
+                        option.shownLabel,
+                        style = labelStyle,
+                        fontWeight = when {
+                            marked -> FontWeight.Bold
+                            quiet -> FontWeight.Normal
+                            else -> FontWeight.Medium
+                        },
+                        color = color,
+                        // Side by side they fit in two lines (checked above). Stacked, a label gets
+                        // every line it needs: what is left out could be part of what it grants.
+                        maxLines = if (scrolling) 1 else if (inRow) 2 else Int.MAX_VALUE,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = if (inRow) TextAlign.Center else TextAlign.Start,
+                        // A scrolling row has no width to share out.
+                        modifier = Modifier.padding(start = 6.dp).then(if (scrolling) Modifier else Modifier.weight(1f, fill = !inRow)),
+                    )
                 }
             }
             if (advance != null && advanceInput != null) {
                 val color = MaterialTheme.colorScheme.onSurface
-                val marked = fromScreen && advance.focused
+                val marked = advance.focused
                 val clickLabel = if (advance.label == "Submit") "Submit" else "Next question"
                 answer(
                     modifier = slotModifier,
                     marked = marked,
-                    semantics = if (fromScreen) Modifier.semantics {
+                    semantics = Modifier.semantics {
                         selected = marked
                         if (marked) stateDescription = "Highlighted in the prompt"
-                    } else Modifier,
+                    },
                     role = Role.Button,
                     clickLabel = clickLabel,
                     onClick = { lock.advance(latest(), onAnswer) },
@@ -1495,14 +1505,15 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
 
     /** Digit [number] on [current], unless held. Whether it went out. */
     fun digit(current: PromptOptions, number: Int, claude: Boolean, send: (String) -> Boolean): Boolean {
-        if (held) return false
+        // The prompt may be gone, or half redrawn, while its answers still show.
+        if (held || current.options.none { it.number == number }) return false
         val input = current.digitInput(number, claude)
         if (!sent(input, send)) return false
         when {
             // It moved the focus: Next and the field's position are stale until the screen shows it.
             input != number.toString() -> hold(AdvancePendingMillis) { it.options.isNotEmpty() && !it.sameAnswers(current) }
             // It answered the question; a second tap would answer the next one. Toggles don't.
-            claude && current.options.isNotEmpty() && current.options.none { it.checked != null } ->
+            claude && current.options.none { it.checked != null } ->
                 untilAnotherQuestion(current)
         }
         return true

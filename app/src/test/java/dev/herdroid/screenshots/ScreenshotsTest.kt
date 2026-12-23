@@ -42,6 +42,7 @@ import dev.herdroid.ui.session.SpacesContent
 import dev.herdroid.ui.terminal.ExtraKeysBar
 import dev.herdroid.ui.terminal.PaneSwitcher
 import dev.herdroid.ui.terminal.QuickAnswers
+import dev.herdroid.ui.terminal.parsePromptOptions
 import dev.herdroid.ui.terminal.TerminalTopBar
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Rule
@@ -149,6 +150,8 @@ class ScreenshotsTest {
     fun agentTerminal() {
         val model = TerminalModel()
         model.applyFrame(62, 24, true, SampleData.agentScreen.toByteArray())
+        val answers = parsePromptOptions((0 until 24).asSequence().map(model::rowText))
+        check(answers.isNotEmpty())
         val pane = snapshot.pane("w1:p1")!!
         val agent = snapshot.agentFor("w1:p1")!!
         capture("terminal") {
@@ -171,7 +174,7 @@ class ScreenshotsTest {
                             }
                         },
                     )
-                    QuickAnswers { true }
+                    QuickAnswers(answers) { true }
                     ExtraKeysBar(
                         modifiers = ModifierState().apply { ctrl = true },
                         haptics = false,

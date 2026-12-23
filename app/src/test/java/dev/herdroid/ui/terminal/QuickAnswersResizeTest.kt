@@ -194,13 +194,51 @@ class QuickAnswersResizeTest {
         shell.prompt = LongQuestion
         settle()
         assertSteady(LongQuestion)
-        // Dismissed with Esc: nothing of the old question stays, only the bare fallback while blocked.
+        // Dismissed with Esc: nothing of the old question stays, nor numbers that wouldn't say what they answer.
         shell.prompt = null
         settle()
-        assertEquals(listOf("1", "2", "3"), texts())
+        assertEquals(emptyList<String>(), texts())
+        assertEquals(0, covered)
         status(AgentStatus.WORKING)
         assertEquals(emptyList<String>(), texts())
         assertEquals("$sizes", opened, sizes.size)
+    }
+
+    @Test fun aFoldedQuestionHasNoButtonsAndNeverResizesThePane() {
+        show(LongQuestion)
+        assertEquals(LongQuestion.labels.size, texts().size)
+        // Over the keyboard only its first answer fits.
+        height = 480.dp
+        settle()
+        assertTrue(shell.drawn.any { "4 more" in it })
+        val before = sizes.size
+        val seen = LinkedHashSet<List<String>>()
+        settle(3_000) { seen += texts() }
+        assertEquals(setOf(emptyList<String>()), seen)
+        assertEquals(0, covered)
+        height = 851.dp
+        settle()
+        assertEquals(LongQuestion.labels.size, texts().size)
+        assertEquals("$sizes", before + 1, sizes.size)
+        assertSteady(LongQuestion)
+    }
+
+    @Test fun aHalfDrawnFrameNeitherBlinksTheAnswersNorSendsOne() {
+        show(BashPrompt)
+        val before = sizes.size
+        val answers = texts()
+        val bar = covered
+        shell.prompt = null
+        settle(100) { assertEquals(answers, texts()); assertEquals(bar, covered) }
+        // The screen no longer offers it.
+        compose.onNodeWithText("No").performClick()
+        shell.prompt = BashPrompt
+        settle(1_000) { assertEquals(answers, texts()); assertEquals(bar, covered) }
+        assertEquals(emptyList<String>(), shell.input.toList())
+        assertEquals(before, sizes.size)
+        compose.onNodeWithText("No").performClick()
+        settle(200)
+        assertEquals(listOf("4"), shell.input.toList())
     }
 
     @Test fun answersGoWhenTheStreamCloses() {

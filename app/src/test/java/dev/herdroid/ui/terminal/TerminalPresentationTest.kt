@@ -103,18 +103,6 @@ class TerminalPresentationTest {
         compose.runOnIdle { assertEquals(1, toggled) }
     }
 
-    @Test fun fallbackOffersOneToThree() {
-        val keys = mutableListOf<String>()
-        compose.setContent { WoolooMobileTheme { QuickAnswers { keys.add(it) } } }
-        compose.onNodeWithText("4").assertDoesNotExist()
-        // The filled 1 is only a default: TalkBack mustn't call it highlighted in the prompt.
-        compose.onNodeWithText("1")
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
-        compose.onNodeWithText("3").performClick()
-        assertEquals(listOf("3"), keys)
-    }
-
     @Test fun everyParsedOptionGetsAButtonInView() {
         val keys = mutableListOf<String>()
         val options = parsePromptOptions(sequenceOf(

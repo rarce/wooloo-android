@@ -108,9 +108,6 @@ data class PromptOptions(
         (label.startsWith(other.label) || other.label.startsWith(label))
 }
 
-/** Shown for a blocked agent whose prompt couldn't be read from the screen. */
-internal val FallbackAnswers = listOf(PromptOption(1, "", focused = true), PromptOption(2, ""), PromptOption(3, ""))
-
 // "❯ 1. Yes", "  2) No": an optional focus marker, a single-key number and a label.
 private val promptItem = Regex("""(?:([❯›>])\s*)?([1-9])[.)]\s+(\S.*?)""")
 // Claude Code's multi-select items: "[ ] Option", "[✔] Option".
