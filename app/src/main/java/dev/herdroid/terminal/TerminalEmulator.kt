@@ -116,6 +116,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
      *
      * That is where the two agree on the alternate screen, which Claude Code uses. On the primary one,
      * growing back only adds blank rows here, while Ghostty brings rows back from its scrollback.
+     * And a row of written spaces is blank here but not to Ghostty, which only drops erased ones; Claude
+     * Code's prompts leave none, and end on the last row.
      */
     fun resize(newCols: Int, newRows: Int) {
         val c = newCols.coerceAtLeast(1)
