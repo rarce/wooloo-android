@@ -195,4 +195,74 @@ class TerminalEmulatorTest {
         )
         assertEquals("https://example.com/\uFFFD", emu.linkAt(0, 1))
     }
+
+    // What Claude Code had drawn when herdr-core got 10 and 21 rows in the same instant and it never redrew.
+    private val promptRows = listOf(
+        "❯ GOBASH 9", "", "─".repeat(56), " Bash command", " Create a marker file", "╌".repeat(56),
+        " touch made-by-agent && ls -la", "  /home/tester", "╌".repeat(56), " Do you want to proceed?", " ❯ 1. Yes",
+        "   2. Yes, and allow access to /home/tester and touch", "      /home/tester/made-by-agent commands",
+        "   3. Yes, and switch to auto mode", "   4. No", "", " tab to amend · esc to cancel",
+    )
+
+    @Test fun shrinkingAndGrowingBackKeepsTheLastRowsWithoutARedraw() {
+        val emu = TerminalEmulator(56, 17)
+        emu.feed("\u001b[?1049h\u001b[?25l" + promptRows.joinToString("\r\n"))
+        emu.resize(56, 10)
+        assertEquals(promptRows.takeLast(10), (0 until 10).map(emu::rowText))
+        emu.resize(56, 17)
+        assertEquals(promptRows.takeLast(10) + List(7) { "" }, (0 until 17).map(emu::rowText))
+        assertEquals(9, emu.cursorY)
+    }
+
+    @Test fun shrinkingDropsBlankRowsBelowTheCursorFirst() {
+        val emu = TerminalEmulator(10, 6)
+        emu.feed("one\r\ntwo\r\n$ ")
+        emu.resize(10, 4)
+        assertEquals(listOf("one", "two", "$", ""), (0 until 4).map(emu::rowText))
+        assertEquals(2, emu.cursorY)
+        emu.resize(10, 2)
+        assertEquals(listOf("two", "$"), (0 until 2).map(emu::rowText))
+        assertEquals(1, emu.cursorY)
+    }
+
+    @Test fun leavingTheAlternateScreenAfterAShrinkKeepsThePromptAndItsCursor() {
+        val emu = TerminalEmulator(10, 5)
+        emu.feed("1\r\n2\r\n3\r\n4\r\n$ \u001b[?1049hvim")
+        emu.resize(10, 3)
+        emu.feed("\u001b[?1049l")
+        assertEquals(listOf("3", "4", "$"), (0 until 3).map(emu::rowText))
+        assertEquals(2 to 2, emu.cursorX to emu.cursorY)
+    }
+
+    @Test fun aSavedCursorMovesWithItsRow() {
+        for ((save, restore) in listOf("\u001b7" to "\u001b8", "\u001b[s" to "\u001b[u")) {
+            val emu = TerminalEmulator(10, 8)
+            emu.feed("\u001b[?1049h" + (1..8).joinToString("\r\n") { "r$it" } + "\u001b[6;1H$save\u001b[8;3H")
+            emu.resize(10, 4)
+            emu.feed("${restore}X")
+            assertEquals(listOf("r5", "X6", "r7", "r8"), (0 until 4).map(emu::rowText))
+        }
+    }
+
+    @Test fun eachScreenKeepsItsOwnSavedCursor() {
+        val emu = TerminalEmulator(10, 5)
+        // Saved on row 4 of the primary screen; the alternate one is resized and saves its own.
+        emu.feed("1\r\n2\r\n3\r\n4\u001b7\r\n$ \u001b[?1049h" + "a\r\n".repeat(4) + "b\u001b[1;1H\u001b7")
+        emu.resize(10, 3)
+        emu.feed("\u001b[?1049l\u001b8X")
+        assertEquals(listOf("3", "4X", "$"), (0 until 3).map(emu::rowText))
+    }
+
+    @Test fun theAlternateScreenKeepsItsSavedCursorWhileAway() {
+        val emu = TerminalEmulator(10, 5)
+        emu.feed("\u001b[2;1H\u001b7\u001b[?1049h\u001b[4;3H\u001b7\u001b[?1049l")
+        emu.feed("\u001b8P")
+        assertEquals("P", emu.rowText(1))
+        emu.feed("\u001b[?1049h\u001b8A")
+        assertEquals("  A", emu.rowText(3))
+        // A full redraw starts over.
+        emu.reset()
+        emu.feed("\u001b[?1049h\u001b8B")
+        assertEquals("B", emu.rowText(0))
+    }
 }

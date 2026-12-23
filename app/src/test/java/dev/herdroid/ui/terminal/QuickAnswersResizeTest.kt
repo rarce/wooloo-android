@@ -1,0 +1,583 @@
+package dev.herdroid.ui.terminal
+
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import dev.herdroid.WoolooMobileApp
+import dev.herdroid.connection.ConnectionDeps
+import dev.herdroid.connection.ConnectionManager
+import dev.herdroid.connection.ConnectionStatus
+import dev.herdroid.connection.HerdrConnection
+import dev.herdroid.data.HostProfile
+import dev.herdroid.demo.DemoChannel
+import dev.herdroid.herdr.AgentInfo
+import dev.herdroid.herdr.AgentStatus
+import dev.herdroid.herdr.PaneInfo
+import dev.herdroid.herdr.SessionSnapshot
+import dev.herdroid.herdr.TabInfo
+import dev.herdroid.herdr.WorkspaceInfo
+import dev.herdroid.herdr.herdrJson
+import dev.herdroid.herdr.string
+import dev.herdroid.ssh.CommandChannel
+import dev.herdroid.ssh.RemoteShell
+import dev.herdroid.terminal.TerminalView
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The quick answers over the whole terminal screen, against a pane that folds its options when it
+ * gets fewer rows, as Claude Code does: their bar must never change the size the pane is given.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w393dp-h851dp")
+class QuickAnswersResizeTest {
+    @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    private val app get() = RuntimeEnvironment.getApplication() as WoolooMobileApp
+    private val shell = FoldingShell()
+    private lateinit var connection: HerdrConnection
+    private var height by mutableStateOf(851.dp)
+    private var width by mutableStateOf(393.dp)
+    private var fontScale by mutableStateOf(1f)
+
+    @After fun tearDown() { if (::connection.isInitialized) connection.shutdown() }
+
+    private fun <T> field(owner: Any, name: String): T {
+        @Suppress("UNCHECKED_CAST")
+        return owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner) as T
+    }
+
+    private fun snapshot(status: AgentStatus) = SessionSnapshot(
+        workspaces = listOf(WorkspaceInfo("w1", 1, "api", activeTabId = "t1")),
+        tabs = listOf(TabInfo("t1", "w1", 1)),
+        panes = listOf("p1", "p2").map { PaneInfo(it, it, "w1", "t1", agent = "claude", agentStatus = status) },
+        agents = listOf(
+            AgentInfo("p1", "p1", "w1", "t1", status, agent = "claude", name = "reviewer"),
+            AgentInfo("p2", "p2", "w1", "t1", AgentStatus.IDLE, agent = "claude", name = "builder"),
+        ),
+    )
+
+    private fun status(status: AgentStatus) {
+        field<MutableStateFlow<SessionSnapshot?>>(connection, "_snapshot").value = snapshot(status)
+        settle()
+    }
+
+    /** The real screen over a connection whose transport is [shell]. */
+    private fun show(prompt: Prompt?) {
+        shell.prompt = prompt
+        val profile = HostProfile(label = "Fake", hostname = "fake", demo = true)
+        connection = HerdrConnection(profile, field<ConnectionDeps>(app.connections, "deps"))
+        val transport = Class.forName(HerdrConnection::class.java.name + "\$ActiveTransport")
+            .declaredConstructors.first { it.parameterCount == 2 }.apply { isAccessible = true }.newInstance(shell, profile)
+        HerdrConnection::class.java.getDeclaredField("transport").apply { isAccessible = true }.set(connection, transport)
+        field<MutableStateFlow<SessionSnapshot?>>(connection, "_snapshot").value = snapshot(AgentStatus.BLOCKED)
+        field<MutableStateFlow<ConnectionStatus>>(connection, "_status").value = ConnectionStatus.Connected
+        field<MutableStateFlow<Map<String, HerdrConnection>>>(app.connections as ConnectionManager, "_connections").value =
+            mapOf(profile.id to connection)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                Box(Modifier.requiredWidth(width).height(height)) {
+                    TerminalScreen(profile.id, "p1", {}, {}, { _, _ -> }, {})
+                }
+            }
+        }
+        settle()
+    }
+
+    /** Runs the main thread's timers for [ms], while the pane answers from its own threads. */
+    private fun settle(ms: Long = 1_500, each: () -> Unit = {}) {
+        var left = ms
+        while (left > 0) {
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+            compose.mainClock.advanceTimeBy(50)
+            Thread.sleep(4)
+            compose.waitForIdle()
+            each()
+            left -= 50
+        }
+    }
+
+    private fun texts(): List<String> = compose.onAllNodes(answerNode, useUnmergedTree = false).fetchSemanticsNodes()
+        .map { node -> node.config[SemanticsProperties.Text].map { it.text }.filter { it != "❯" }.joinToString(" ") }
+
+    // What a tap on it does tells an answer from everything else on the screen.
+    private val answerNode = SemanticsMatcher("a quick answer") { node ->
+        node.config.getOrNull(SemanticsActions.OnClick)?.label?.startsWith("Answer ") == true
+    }
+
+    private fun terminal(): TerminalView {
+        fun find(view: View): TerminalView? = view as? TerminalView
+            ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
+        return find(compose.activity.window.decorView)!!
+    }
+
+    private val sizes get() = shell.sizes.toList()
+
+    /** Nothing resized, and every answer of [prompt] stayed, for as long as the loop took to show. */
+    private fun assertSteady(prompt: Prompt) {
+        val before = sizes.size
+        val expected = prompt.labels.mapIndexed { i, label -> "${i + 1} $label" }
+        val seen = LinkedHashSet<List<String>>()
+        settle(3_000) { seen += texts() }
+        assertEquals("resizes ${sizes.drop(before)}", 0, sizes.size - before)
+        assertEquals(setOf(expected), seen)
+    }
+
+    @Test fun aLongQuestionNeverResizesThePane() {
+        show(LongQuestion)
+        assertEquals("resizes after opening: $sizes", 1, sizes.size)
+        assertSteady(LongQuestion)
+    }
+
+    @Test fun aPermissionPromptSettlesWithTheKeyboardOpen() {
+        show(BashPrompt)
+        height = 480.dp
+        settle()
+        assertEquals("the keyboard resizes once: $sizes", 2, sizes.size)
+        assertSteady(BashPrompt)
+        height = 851.dp
+        settle()
+        assertEquals("and once back: $sizes", 3, sizes.size)
+        assertEquals(sizes.first(), sizes.last())
+        assertSteady(BashPrompt)
+    }
+
+    @Test fun answersComeAndGoWithThePromptWithoutResizing() {
+        show(null)
+        status(AgentStatus.WORKING)
+        val opened = sizes.size
+        assertEquals(emptyList<String>(), texts())
+        shell.prompt = BashPrompt
+        status(AgentStatus.BLOCKED)
+        assertSteady(BashPrompt)
+        shell.prompt = LongQuestion
+        settle()
+        assertSteady(LongQuestion)
+        // Dismissed with Esc: nothing of the old question stays, only the bare fallback while blocked.
+        shell.prompt = null
+        settle()
+        assertEquals(listOf("1", "2", "3"), texts())
+        status(AgentStatus.WORKING)
+        assertEquals(emptyList<String>(), texts())
+        assertEquals("$sizes", opened, sizes.size)
+    }
+
+    @Test fun answersGoWhenTheStreamCloses() {
+        show(BashPrompt)
+        assertEquals(4, texts().size)
+        shell.close("pane exited")
+        settle()
+        assertEquals(emptyList<String>(), texts())
+    }
+
+    @Test fun answersGoWhenThePaneIsSwitched() {
+        show(BashPrompt)
+        assertEquals(4, texts().size)
+        compose.onNodeWithText("builder").performClick()
+        settle()
+        assertEquals(emptyList<String>(), texts())
+    }
+
+    @Test fun answersGoWhenWatching() {
+        show(BashPrompt)
+        assertEquals(4, texts().size)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Pane actions"))).performClick()
+        settle(300)
+        compose.onNodeWithText("Watch only").performClick()
+        settle()
+        assertEquals(emptyList<String>(), texts())
+        assertTrue(terminal().panWide)
+    }
+
+    @Test fun answeringStillSendsTheDigit() {
+        show(BashPrompt)
+        compose.onNodeWithText("No").performClick()
+        settle(200)
+        assertEquals(listOf("4"), shell.input.toList())
+    }
+
+    /** The bar's height, from the terminal's bottom edge up. */
+    private val covered get() = terminal().coveredBottom
+
+    private fun rowAt(y: Float) = terminal().cellAt(20f, y).second
+
+    private fun touch(fromY: Float, toY: Float = fromY) {
+        val view = terminal()
+        val t = SystemClock.uptimeMillis()
+        fun send(action: Int, y: Float, at: Long) = view.onTouchEvent(MotionEvent.obtain(t, t + at, action, 20f, y, 0))
+        compose.runOnIdle {
+            send(MotionEvent.ACTION_DOWN, fromY, 0)
+            // Ends at rest: no fling.
+            if (toY != fromY) for (i in 1..20) send(MotionEvent.ACTION_MOVE, fromY + (toY - fromY) * minOf(i, 10) / 10, i * 40L)
+            send(MotionEvent.ACTION_UP, toY, if (toY != fromY) 840 else 20)
+        }
+        settle(200)
+    }
+
+    private fun sent(type: String) = shell.records.map { herdrJson.parseToJsonElement(it).jsonObject }.filter { it.string("type") == type }
+
+    private fun drawnRow(text: String) = shell.drawn.indexOfFirst { text in it }
+
+    /** The row drawn last above the answers. */
+    private fun lastVisibleRow() = terminal().let { rowAt(it.height - covered - it.paddingBottom - 2f) }
+
+    private fun assertVisible(text: String) {
+        val row = drawnRow(text)
+        assertTrue("'$text' on row $row, showing ${rowAt(6f)}..${lastVisibleRow()}", row >= 0 && row in rowAt(6f)..lastVisibleRow())
+    }
+
+    @Test fun aPromptThatDoesNotFitShowsWhatItAsksAndTapsLandOnTheRowDrawnThere() {
+        show(BashPrompt)
+        height = 480.dp
+        settle()
+        assertEquals("starts at its rule", drawnRow("────"), rowAt(6f))
+        assertVisible("Bash command")
+        assertVisible("touch made-by-agent")
+        assertTrue("rows are hidden below", lastVisibleRow() < shell.drawn.lastIndex)
+        val view = terminal()
+        val y = (0 until view.height).first { rowAt(it.toFloat()) == drawnRow("touch made-by-agent") } + 3f
+        touch(y)
+        assertEquals(drawnRow("touch made-by-agent"), sent("terminal.mouse").first().getValue("row").jsonPrimitive.int)
+    }
+
+    @Test fun aRuleInTheCommandShowsTheLastRowsAndADragReachesWhatIsAboveIt() {
+        show(Prompt(BashPrompt.header.flatMap { if ("touch" in it) listOf(" rm -rf y", "─".repeat(40), " ls") else listOf(it) }, BashPrompt.labels))
+        height = 480.dp
+        settle()
+        assertEquals("all of it is on the pane", 4, texts().size)
+        assertEquals("esc to cancel", shell.drawn.lastIndex, lastVisibleRow())
+        assertTrue(rowAt(6f) > drawnRow("rm -rf y"))
+        touch(10f, 70f)
+        assertVisible("rm -rf y")
+        assertEquals(0, sent("terminal.scroll").size)
+    }
+
+    @Test fun aLongQuestionShowsWhatItAsks() {
+        show(LongQuestion)
+        height = 700.dp
+        settle()
+        assertEquals(LongQuestion.labels.size, texts().size)
+        assertVisible("How do you want me to split the work?")
+        assertTrue(lastVisibleRow() < shell.drawn.lastIndex)
+    }
+
+    @Test fun aPromptWithoutAKnownStartShowsItsLastRows() {
+        show(Prompt(BashPrompt.header.drop(1), BashPrompt.labels))
+        height = 480.dp
+        settle()
+        assertEquals("esc to cancel", shell.drawn.lastIndex, lastVisibleRow())
+    }
+
+    @Test fun dragsReachBothEndsAndNeverScrollThePaneMeanwhile() {
+        show(BashPrompt)
+        height = 480.dp
+        settle()
+        val before = sizes.size
+        val start = rowAt(6f)
+        assertTrue(start > 0)
+        touch(100f, 80f)
+        assertTrue(rowAt(6f) > start)
+        touch(200f, 0f)
+        assertEquals("the last rows", shell.drawn.lastIndex, lastVisibleRow())
+        touch(10f, 400f)
+        assertEquals("the first row", 0, rowAt(6f))
+        assertEquals(0, sent("terminal.scroll").size)
+        touch(50f, 150f)
+        assertTrue("the next drag scrolls the pane", sent("terminal.scroll").isNotEmpty())
+        assertEquals("$sizes", before, sizes.size)
+    }
+
+    @Test fun aRedrawKeepsThePositionAndAnotherPromptStartsAtItsOwn() {
+        show(BashPrompt)
+        height = 480.dp
+        settle()
+        val start = rowAt(6f)
+        shell.prompt = BashPrompt
+        settle(200)
+        assertEquals(start, rowAt(6f))
+        touch(100f, 40f)
+        val dragged = rowAt(6f)
+        assertTrue(dragged > start)
+        // Redrawn, also with a frame that caught it half done.
+        shell.prompt = BashPrompt
+        settle(200)
+        assertEquals(dragged, rowAt(6f))
+        shell.prompt = null
+        settle(100)
+        shell.prompt = BashPrompt
+        settle(200)
+        assertEquals(dragged, rowAt(6f))
+        // The same answers to another command.
+        shell.prompt = Prompt(BashPrompt.header.map { it.replace("touch", "rm") }, BashPrompt.labels)
+        settle(200)
+        assertEquals(start, rowAt(6f))
+    }
+
+    /** A phone on its side: 13 or 14 rows. */
+    private fun landscape(to: Dp = 380.dp) {
+        width = 800.dp
+        height = to
+        settle()
+        assertTrue("${terminal().currentGrid()}", terminal().currentGrid().second in 13..14)
+    }
+
+    private fun assertOneRowReachingEveryAnswer(prompt: Prompt) {
+        val size = sizes.size
+        val tops = compose.onAllNodes(answerNode).fetchSemanticsNodes().map { it.positionInRoot.y }
+        assertEquals(prompt.labels.size, tops.size)
+        assertEquals("one row", 1, tops.toSet().size)
+        assertTrue("${covered}px of ${terminal().height}", covered <= 54)
+        prompt.labels.forEachIndexed { i, label ->
+            shell.input.clear()
+            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
+            settle(200)
+            assertEquals(label, listOf("${i + 1}"), shell.input.toList())
+            // Another question ends the hold after an answer.
+            shell.prompt = Prompt(prompt.header, listOf("Red", "Blue"), above = prompt.above)
+            settle(200)
+            shell.prompt = prompt
+            settle(200)
+        }
+        assertEquals("$sizes", size, sizes.size)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideTheCommandShowsAboveOneRowOfAnswers() {
+        val prompt = Prompt(BashPrompt.header, LongLabels, above = 0)
+        show(prompt)
+        landscape()
+        assertEquals(drawnRow("────"), rowAt(6f))
+        assertVisible("touch made-by-agent")
+        assertSteady(prompt)
+        assertOneRowReachingEveryAnswer(prompt)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideTheCommandShowsWithThePromptsTopDropped() {
+        // What Claude Code leaves of it in 13 rows.
+        val dropped = Prompt(listOf(" Create a marker file", "", "╌".repeat(40), " touch made-by-agent && ls -la", "╌".repeat(40), "",
+            " Do you want to proceed?"), LongLabels, above = 0, footer = listOf(" ↑ 2 more lines", " esc to cancel"))
+        show(dropped)
+        landscape()
+        assertEquals(0, rowAt(6f))
+        assertVisible("touch made-by-agent")
+        assertSteady(dropped)
+        assertOneRowReachingEveryAnswer(dropped)
+    }
+
+    @Test fun turningThePhoneAndBackResizesOncePerTurn() {
+        show(BashPrompt)
+        val upright = covered
+        val before = sizes.size
+        landscape()
+        assertTrue(covered < upright)
+        width = 393.dp
+        height = 851.dp
+        settle()
+        assertEquals("stacked again", upright, covered)
+        assertEquals("$sizes", before + 2, sizes.size)
+        assertSteady(BashPrompt)
+    }
+
+    @Test fun uprightTheAnswersStayStacked() {
+        show(BashPrompt)
+        // What they took before the single row existed.
+        assertEquals(196, covered)
+    }
+
+    @Test fun inATallTerminalManyAnswersTakeTwoThirdsAndAreAllReachable() {
+        val many = Prompt(BashPrompt.header.takeLast(1), List(8) { "Answer number ${it + 1} that is too long to share a row" })
+        show(many)
+        height = 480.dp
+        settle()
+        assertTrue("${terminal().currentGrid()}", terminal().currentGrid().second >= 18)
+        val share = covered / terminal().height.toFloat()
+        assertTrue("$share", share in 0.6f..0.67f)
+        many.labels.forEach { compose.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+    }
+
+    @Test fun atLargeTextEveryAnswerAndTheCommandShowTogether() {
+        fontScale = 2f
+        show(Prompt(BashPrompt.header, LongLabels))
+        // The answers just fit in two thirds of it.
+        height = 600.dp
+        settle()
+        assertVisible("touch made-by-agent")
+        val shown = compose.onAllNodes(answerNode).fetchSemanticsNodes().map { it.boundsInRoot.height }
+        assertEquals(4, shown.size)
+        assertTrue("one is cut: $shown", shown.all { it >= 48f })
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideAtLargeTextTheAnswersAreStillOneRow() {
+        fontScale = 2f
+        // Few enough for the pane not to fold them away.
+        val short = Prompt(listOf(" Do you want to proceed?"), BashPrompt.labels.drop(1), above = 0)
+        show(short)
+        width = 800.dp
+        height = 400.dp
+        settle()
+        val before = sizes.size
+        val answers = compose.onAllNodes(answerNode).fetchSemanticsNodes()
+        assertEquals("${terminal().currentGrid()}", short.labels.size, answers.size)
+        assertEquals(1, answers.map { it.positionInRoot.y }.toSet().size)
+        short.labels.forEach { compose.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+        assertEquals(before, sizes.size)
+    }
+
+    @Test fun atLargeTextTheAnswersLeavePartOfTheTerminalAndScroll() {
+        fontScale = 2f
+        show(BashPrompt)
+        height = 560.dp
+        settle()
+        val view = terminal()
+        val share = covered / view.height.toFloat()
+        assertTrue("the answers are capped at two thirds: $share", share in 0.6f..0.67f)
+        assertVisible("touch made-by-agent")
+        assertSteady(BashPrompt)
+        compose.onNodeWithText("No").performScrollTo().performClick()
+        settle(200)
+        assertEquals(listOf("4"), shell.input.toList())
+    }
+
+    class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4,
+        val footer: List<String> = listOf("", " esc to cancel"))
+
+    private companion object {
+        val BashPrompt = Prompt(
+            listOf("─".repeat(40), " Bash command", " Create a marker file", "╌".repeat(40), " touch made-by-agent && ls -la",
+                "╌".repeat(40), " Do you want to proceed?"),
+            listOf("Yes", "Yes, and always allow access", "Yes, and switch to auto mode", "No"),
+        )
+        /** Too wide together for a phone on its side. */
+        val LongLabels = listOf("Yes", "Yes, and allow access to /home/tester and touch /home/tester/made-by-agent commands",
+            "Yes, and switch to auto mode · auto mode handles these prompts for you", "No")
+        val LongQuestion = Prompt(
+            listOf("─".repeat(40), " Split", "", " How do you want me to split the work?"),
+            listOf("Three pull requests", "One with three commits", "Connection layer first", "Behind a flag", "Type something else"),
+            List(5) { "     a description line that goes on" },
+        )
+    }
+
+    /** A machine whose panes draw [prompt], folding the options that don't fit ("↓ 3 more"). */
+    private class FoldingShell : RemoteShell {
+        override val isConnected = true
+        override fun close() = Unit
+        val sizes = CopyOnWriteArrayList<Pair<Int, Int>>()
+        val input = CopyOnWriteArrayList<String>()
+        val records = CopyOnWriteArrayList<String>()
+        private var channel: DemoChannel? = null
+        private var size = 0 to 0
+        @Volatile var drawn = emptyList<String>()
+
+        var prompt: Prompt? = null
+            set(value) { field = value; draw() }
+
+        override suspend fun exec(command: String): CommandChannel {
+            val channel = DemoChannel()
+            val open = Regex("""terminal session (?:control|observe) .*--cols '?(\d+)'? --rows '?(\d+)""").find(command)
+            if (open == null) return channel.also { it.end() }
+            val pane = if ("p2" in command) "p2" else "p1"
+            channel.onInput = { line -> record(line) }
+            synchronized(this) {
+                this.channel = channel
+                if (pane == "p2") prompt = null
+                resize(open.groupValues[1].toInt(), open.groupValues[2].toInt())
+            }
+            return channel
+        }
+
+        private fun record(line: String) {
+            val record = herdrJson.parseToJsonElement(line).jsonObject
+            records += line
+            when (record.string("type")) {
+                "terminal.resize" -> resize(record.getValue("cols").jsonPrimitive.int, record.getValue("rows").jsonPrimitive.int)
+                "terminal.input" -> record.string("text")?.let { input += it }
+            }
+        }
+
+        private fun resize(cols: Int, rows: Int) {
+            sizes += cols to rows
+            size = cols to rows
+            draw()
+        }
+
+        fun close(reason: String) {
+            channel?.send(buildJsonObject { put("type", "terminal.closed"); put("reason", reason) }.toString())
+            channel?.end()
+        }
+
+        @Synchronized private fun draw() {
+            val (cols, rows) = size
+            val channel = channel ?: return
+            val lines = ArrayList<String>()
+            lines += List(prompt?.above ?: 4) { "> work on it $it" }
+            prompt?.let { p ->
+                val items = p.labels.mapIndexed { i, label ->
+                    listOf((if (i == 0) " ❯ " else "   ") + "${i + 1}. $label") + p.description.takeIf { i < p.labels.lastIndex }.orEmpty()
+                }
+                lines += p.header
+                val whole = lines.size + items.sumOf { it.size } + 2
+                if (whole <= rows) items.forEach { lines += it } else {
+                    var shown = 0
+                    while (shown < items.size && lines.size + items[shown].size + 3 <= rows) lines += items[shown++]
+                    lines += "   ↓ ${items.size - shown} more"
+                }
+                lines += p.footer
+            }
+            drawn = lines.take(rows)
+            val screen = buildString {
+                append("\u001b[?25l\u001b[0m\u001b[2J")
+                drawn.forEachIndexed { i, line -> append("\u001b[${i + 1};1H").append(line.take(cols)) }
+            }
+            channel.send(buildJsonObject {
+                put("type", "terminal.frame"); put("width", cols); put("height", rows); put("full", true)
+                put("bytes", Base64.getEncoder().encodeToString(screen.toByteArray()))
+            }.toString())
+        }
+    }
+}

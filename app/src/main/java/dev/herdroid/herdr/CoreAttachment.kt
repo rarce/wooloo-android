@@ -60,7 +60,8 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         return sizes.trySend(Frame(stream, 3, bytes)).isSuccess
     }
 
-    private suspend fun write(frame: Frame) = writes.withLock {
+    private suspend fun write(frame: Frame, first: suspend () -> Unit = {}) = writes.withLock {
+        first()
         wire.channelIo {
             output.writeInt(Integer.reverseBytes(frame.channel))
             output.writeByte(frame.kind)
@@ -94,9 +95,14 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         return reply.getValue("result").jsonObject
     }
 
+    /**
+     * [onResize] gets each size of [resize] right before it is written, so nothing drawn for it can come
+     * earlier. Not one that a newer size replaced while the writer was busy: the server never sees it.
+     */
     internal suspend fun run(
         terminal: String, cols: Int, rows: Int,
         onSize: suspend (Int, Int) -> Unit, onData: suspend (ByteArray) -> Unit, onReady: suspend () -> Unit,
+        onResize: suspend (Int, Int) -> Unit = { _, _ -> },
     ) = coroutineScope {
         withTimeoutOrNull(10_000) {
             val hello = wire.channelIo {
@@ -143,7 +149,7 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
                     first.onReceiveCatching { it.getOrNull() }
                     second.onReceiveCatching { it.getOrNull() }
                 } ?: break
-                write(frame)
+                if (frame.kind == 3) write(frame) { sizeOf(frame.bytes).let { (c, r) -> onResize(c, r) } } else write(frame)
                 preferSize = frame.kind != 3
             }
         }
@@ -160,8 +166,7 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
                     2 -> break
                     3 -> {
                         require(frame.bytes.size == 4)
-                        val size = ByteBuffer.wrap(frame.bytes).order(ByteOrder.LITTLE_ENDIAN)
-                        onSize(size.short.toInt() and 65535, size.short.toInt() and 65535)
+                        sizeOf(frame.bytes).let { (c, r) -> onSize(c, r) }
                     }
                 }
             }
@@ -175,6 +180,11 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
                 }
             }
         }
+    }
+
+    private fun sizeOf(bytes: ByteArray): Pair<Int, Int> {
+        val size = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        return (size.short.toInt() and 65535) to (size.short.toInt() and 65535)
     }
 
     private fun little(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)

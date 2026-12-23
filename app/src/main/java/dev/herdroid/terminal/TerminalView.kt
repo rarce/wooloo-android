@@ -85,6 +85,10 @@ interface TerminalViewListener {
  *   locked to the horizontal axis, with a position bar and a fade on the hidden edge, and a screen
  *   taller than the view keeps the cursor row (or, with the cursor hidden, the bottom) in view,
  *   unless [fitScreen] asks to scale it all into the view.
+ * - A bar drawn over the bottom of the view ([coveredBottom], the quick answers) leaves the grid as
+ *   it is. A screen that doesn't fit above the bar shows the start of the prompt being answered (what
+ *   it asks; the bar repeats its options), or its last rows when that start isn't known. A vertical
+ *   drag moves it over the rest; only one that can't move it further scrolls as usual.
  */
 @SuppressLint("ViewConstructor")
 class TerminalView(
@@ -108,8 +112,30 @@ class TerminalView(
     /** How far a wide screen is panned to the left, in (scaled) pixels. */
     private var panX = 0f
 
-    /** How far a tall screen is moved up to keep the cursor in view, in (scaled) pixels. */
+    /** How far the screen is moved up, in (scaled) pixels: see [updatePanY]. */
     private var panY = 0f
+
+    /**
+     * Pixels at the bottom of the view under something drawn over it. They still count for the grid:
+     * what covers them comes and goes with what the pane shows, so resizing the pane for it would
+     * change what it shows, and so on forever.
+     */
+    var coveredBottom = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value == 0) { dragged = 0f; draggedPrompt = null }
+            invalidate()
+        }
+
+    /** Whether [TerminalModel.prompt] is the one being answered: not while the pane shows its history. */
+    var promptOnScreen = true
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    /** How far up the user dragged the screen over [coveredBottom] from where its prompt puts it. */
+    private var dragged = 0f
+    /** What the prompt [dragged] is for asks: another one starts at its own place. */
+    private var draggedPrompt: Any? = null
 
     var inputEnabled = true
         set(value) {
@@ -299,14 +325,12 @@ class TerminalView(
             val scale = contentScale(emu)
             val shown = emu.cols * cellWidth * scale
             panX = WideContent.clamp(panX, shown, available)
-            val availableH = availableHeight()
-            val shownH = emu.rows * cellHeight * scale
             updatePanY(emu, scale)
             canvas.save()
             if (panX > 0f || shown > available) {
                 canvas.clipRect(paddingLeft.toFloat(), 0f, paddingLeft + available, height.toFloat())
             }
-            if (panY > 0f) canvas.clipRect(0f, paddingTop.toFloat(), width.toFloat(), paddingTop + availableH)
+            if (panY > 0f) canvas.clipRect(0f, paddingTop.toFloat(), width.toFloat(), paddingTop + availableHeight())
             canvas.translate(paddingLeft - panX, paddingTop - panY)
             if (scale != 1f) canvas.scale(scale, scale)
             if (emu.graphics.generation != bitmapsGeneration) {
@@ -317,12 +341,15 @@ class TerminalView(
             drawCursor(canvas, emu)
             canvas.restore()
             drawWideIndicators(canvas, shown, available)
-            drawTallIndicators(canvas, shownH, availableH)
+            drawTallIndicators(canvas, maxPanY(emu, scale), uncoveredHeight())
         }
     }
 
     private fun availableWidth() = (width - paddingLeft - paddingRight).toFloat()
     private fun availableHeight() = (height - paddingTop - paddingBottom).toFloat()
+
+    /** The height not under [coveredBottom], which only applies in control (a watched pane has no such bar). */
+    private fun uncoveredHeight() = if (panWide) availableHeight() else (availableHeight() - coveredBottom).coerceAtLeast(0f)
 
     /**
      * A screen wider than the view shrinks to fit its width, unless it is being panned. Fitting a
@@ -339,19 +366,46 @@ class TerminalView(
         return minOf(1f, byWidth, byHeight).takeIf { it > 0f } ?: 1f
     }
 
-    /** While watching, a screen taller than the view follows the cursor, or shows its bottom. */
-    private fun updatePanY(emu: TerminalEmulator, scale: Float) {
-        val rowH = cellHeight * scale
-        val cursorTop = if (emu.cursorVisible) emu.cursorY * rowH else null
-        panY = if (!panWide) 0f
-        else WideContent.follow(panY, emu.rows * rowH, availableHeight(), cursorTop, rowH, margin = edgeWidth)
+    /**
+     * How far the screen can move up. In control only [coveredBottom] moves it, as far as its last
+     * used row needs: blank rows below that may stay under the bar, or a short prompt at the top of
+     * the screen would be pushed out to show them.
+     */
+    private fun maxPanY(emu: TerminalEmulator, scale: Float): Float {
+        val rows = when {
+            panWide -> emu.rows
+            coveredBottom > 0 -> emu.usedRows()
+            else -> return 0f
+        }
+        return WideContent.maxOffset(rows * cellHeight * scale, uncoveredHeight())
     }
 
-    /** Fades over the top or bottom edge while rows are hidden there. */
-    private fun drawTallIndicators(canvas: Canvas, shownH: Float, availableH: Float) {
-        // Only a watched screen is offset; in control a briefly taller frame (keyboard) gets none.
-        if (!panWide) return
-        val max = WideContent.maxOffset(shownH, availableH)
+    /**
+     * While watching, a screen taller than the view follows the cursor, or shows its bottom. In
+     * control, one partly under [coveredBottom] starts at its prompt, or shows its last rows when that
+     * start isn't known, plus what the user [dragged].
+     */
+    private fun updatePanY(emu: TerminalEmulator, scale: Float) {
+        if (!panWide) {
+            val max = maxPanY(emu, scale)
+            // A frame without a prompt may be half a redraw: the drag stays for when it is back.
+            val asks = model.prompt?.asks
+            if (asks != null && asks != draggedPrompt) { dragged = 0f; draggedPrompt = asks }
+            panY = (promptTop(max, scale) + dragged).coerceIn(0f, max)
+            return
+        }
+        val rowH = cellHeight * scale
+        val cursorTop = if (emu.cursorVisible) emu.cursorY * rowH else null
+        panY = WideContent.follow(panY, emu.rows * rowH, availableHeight(), cursorTop, rowH, margin = edgeWidth)
+    }
+
+    /** Where the screen goes over [coveredBottom] by itself, at most [max]. */
+    private fun promptTop(max: Float, scale: Float): Float =
+        model.prompt?.start?.takeIf { promptOnScreen }?.let { minOf(it * cellHeight * scale, max) } ?: max
+
+    /** Fades over the top or bottom edge of the [availableH] pixels in view while rows are hidden there. */
+    private fun drawTallIndicators(canvas: Canvas, max: Float, availableH: Float) {
+        // Without an offset (in control, a briefly taller frame while the keyboard opens) there are none.
         if (max == 0f) return
         if (edgeShaderColorV != theme.background || topEdge == null) {
             edgeShaderColorV = theme.background
@@ -556,6 +610,11 @@ class TerminalView(
 
     private var scrollAccumulator = 0f
     private var dragAxis: WideContent.Axis? = null
+    /**
+     * This gesture moved the screen over [coveredBottom], so the rest of it must not run on into the
+     * pane: scrolled, an agent can take the prompt being read, and its answers, off the screen.
+     */
+    private var dragRevealed = false
     private val scroller = OverScroller(context)
     private var lastFlingY = 0
     private var scaling = false
@@ -582,6 +641,7 @@ class TerminalView(
             scroller.forceFinished(true)
             scrollAccumulator = 0f
             dragAxis = null
+            dragRevealed = false
             return true
         }
 
@@ -605,7 +665,7 @@ class TerminalView(
             val axis = dragAxis ?: WideContent.axis(
                 (e1?.x ?: e2.x) - e2.x, (e1?.y ?: e2.y) - e2.y, slop = 0f, canPan = canPan(),
             ).also { dragAxis = it }
-            if (axis == WideContent.Axis.Horizontal) panBy(dx) else scrollBy(dy, e2.x, e2.y)
+            if (axis == WideContent.Axis.Horizontal) panBy(dx) else if (!revealBy(dy)) scrollBy(dy, e2.x, e2.y)
             return true
         }
 
@@ -622,7 +682,8 @@ class TerminalView(
         override fun run() {
             if (scroller.computeScrollOffset()) {
                 val y = scroller.currY
-                scrollBy((y - lastFlingY).toFloat(), width / 2f, height / 2f)
+                val dy = (y - lastFlingY).toFloat()
+                if (!revealBy(dy)) scrollBy(dy, width / 2f, uncoveredHeight() / 2f)
                 lastFlingY = y
                 postOnAnimation(this)
             }
@@ -638,6 +699,23 @@ class TerminalView(
         val shown = synchronized(model.lock) { model.emulator.let { it.cols * cellWidth * contentScale(it) } }
         val next = WideContent.clamp(panX + dx, shown, availableWidth())
         if (next != panX) { panX = next; invalidate() }
+    }
+
+    /** Moves the screen over [coveredBottom] by [dy], as far as it goes. Whether this gesture is doing that. */
+    private fun revealBy(dy: Float): Boolean = synchronized(model.lock) {
+        val emu = model.emulator
+        val scale = contentScale(emu)
+        val max = maxPanY(emu, scale)
+        if (panWide || max == 0f) return dragRevealed
+        updatePanY(emu, scale)
+        val next = (panY + dy).coerceIn(0f, max)
+        if (next != panY) {
+            dragged = next - promptTop(max, scale)
+            panY = next
+            dragRevealed = true
+            invalidate()
+        }
+        dragRevealed
     }
 
     private fun scrollBy(dy: Float, x: Float, y: Float) {

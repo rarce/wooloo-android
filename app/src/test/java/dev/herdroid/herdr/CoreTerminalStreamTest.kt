@@ -9,6 +9,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -296,6 +297,130 @@ class CoreTerminalStreamTest {
             assertFalse(closed.interrupted)
             assertEquals(null, closed.reason)
         } finally {
+            scope.cancel()
+        }
+    }
+
+    /** A server past the handshake; [stall] holds every later write to it until [release]. */
+    private inner class StallingServer(cols: Int, rows: Int) : CommandChannel {
+        private val toClient = PipedOutputStream()
+        private val out = DataOutputStream(toClient)
+        private val gate = java.util.concurrent.Semaphore(1)
+        private val written = ByteArrayOutputStream()
+        val stalled = java.util.concurrent.CountDownLatch(1)
+        @Volatile private var stalling = false
+        @Volatile private var closed = false
+        override val stdout = PipedInputStream(toClient, 65536)
+        override val stderr: InputStream = ByteArray(0).inputStream()
+        override val stdin = object : OutputStream() {
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (stalling) stalled.countDown()
+                gate.acquire()
+                gate.release()
+                synchronized(written) { written.write(b, off, len) }
+            }
+        }
+        override val isOpen get() = !closed
+        override fun close() { closed = true; gate.release(); runCatching { toClient.close() } }
+
+        init {
+            out.writeBytes("""{"id":1,"result":{"generation":1,"framed":true}}""" + "\n")
+            out.writeFrame(0, 0, """{"id":2,"result":{"channel":5,"terminal":{"cols":$cols,"rows":$rows}}}""".toByteArray())
+        }
+
+        fun stall() { gate.acquire(); stalling = true }
+        fun release() = gate.release()
+        fun data(text: String) { out.writeFrame(5, 0, text.toByteArray()); out.flush() }
+        fun end() { out.writeFrame(5, 2, byteArrayOf()); out.flush() }
+
+        /** What arrived after the attach: "20x8" for a size, the text of input. */
+        fun received(): List<String> {
+            val input = DataInputStream(synchronized(written) { written.toByteArray() }.inputStream())
+            while (input.readUnsignedByte() != 10) { }
+            val frames = ArrayList<String>()
+            while (input.available() >= 9) {
+                input.readInt()
+                val kind = input.readUnsignedByte()
+                val length = Integer.reverseBytes(input.readInt())
+                if (input.available() < length) break
+                val bytes = ByteArray(length).also(input::readFully)
+                when (kind) {
+                    3 -> ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).let { frames += "${it.short}x${it.short}" }
+                    0 -> frames += bytes.decodeToString()
+                }
+            }
+            return frames.drop(1) // The attach request.
+        }
+    }
+
+    private suspend fun until(what: String, condition: () -> Boolean) =
+        checkNotNull(kotlinx.coroutines.withTimeoutOrNull(3_000) { while (!condition()) delay(5); true }) { what }
+
+    @Test(timeout = 10_000)
+    fun aSizeTheServerNeverGetsIsNotAppliedLocally(): Unit = runBlocking {
+        val server = StallingServer(20, 8)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val stream = CoreTerminalStream.fromChannel(server, scope, "t1", 20, 8)
+            val model = dev.herdroid.terminal.TerminalModel()
+            val sizes = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val events = scope.launch {
+                stream.events.collect { if (it is TerminalEvent.Frame) {
+                    if (it.width > 0) sizes += "${it.width}x${it.height}"
+                    model.applyFrame(it.width, it.height, it.full, it.bytes)
+                } }
+            }
+            until("ready") { stream.tryInput("a") }
+            val screen = (1..8).joinToString("\r\n") { "r$it" }
+            server.data(screen)
+            until("drawn") { "r8" in model.screenText() }
+            until("sent") { server.received() == listOf("a") }
+            server.stall()
+            stream.tryInput("b")
+            assertTrue(server.stalled.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            stream.resize(20, 4)
+            stream.resize(20, 8)
+            delay(100)
+            assertEquals("nothing before it is sent", listOf("20x8"), sizes.toList())
+            server.release()
+            until("the size") { server.received().size == 3 }
+            assertEquals(listOf("a", "b", "20x8"), server.received())
+            until("applied") { sizes.size == 2 }
+            assertEquals(screen.replace("\r", ""), model.screenText())
+            // One that is sent is applied, too.
+            stream.resize(20, 4)
+            until("shrunk") { sizes.last() == "20x4" }
+            until("sent") { server.received().last() == "20x4" }
+            server.end()
+            events.join()
+        } finally {
+            server.close()
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun aSlowConsumerDelaysResizesAndInputButLosesNeither(): Unit = runBlocking {
+        val server = StallingServer(20, 8)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val stream = CoreTerminalStream.fromChannel(server, scope, "t1", 20, 8)
+            until("ready") { stream.tryInput("a") }
+            // More than its queue holds, with nobody reading it yet.
+            repeat(40) { server.data("x") }
+            delay(100)
+            stream.resize(20, 4)
+            delay(50)
+            stream.tryInput("b")
+            stream.resize(20, 6)
+            val frames = java.util.concurrent.CopyOnWriteArrayList<TerminalEvent.Frame>()
+            scope.launch { stream.events.collect { if (it is TerminalEvent.Frame) frames += it } }
+            until("everything sent") { server.received().toSet() == setOf("a", "b", "20x4", "20x6") }
+            until("everything shown") { frames.count { it.bytes.isNotEmpty() } == 40 && frames.last { it.width > 0 }.height == 6 }
+            assertEquals(listOf(8, 4, 6), frames.filter { it.width > 0 }.map { it.height })
+        } finally {
+            server.close()
             scope.cancel()
         }
     }

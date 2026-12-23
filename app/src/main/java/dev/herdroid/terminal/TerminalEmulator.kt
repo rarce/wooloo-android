@@ -44,6 +44,9 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private var scrollBottom = this.rows - 1
     private var savedX = 0
     private var savedY = 0
+    /** The alternate screen's saved cursor while the primary one is up; [Screen] has the primary's meanwhile. */
+    private var alternateSavedX = 0
+    private var alternateSavedY = 0
 
     // Parser state.
     private var state = State.GROUND
@@ -66,6 +69,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private class Screen(
         val cols: Int, val rows: Int, val text: Array<String>, val fgs: IntArray, val bgs: IntArray,
         val attrs: IntArray, val links: IntArray, val cursorX: Int, val cursorY: Int, val rendition: Rendition?,
+        val savedX: Int, val savedY: Int,
     )
     private var primary: Screen? = null
     val alternateScreen: Boolean get() = primary != null
@@ -83,7 +87,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private fun alternate(on: Boolean, saveRendition: Boolean) {
         if (on && primary == null) {
             primary = Screen(cols, rows, text, fgs, bgs, attrs, linkIds, cursorX, cursorY,
-                if (saveRendition) Rendition(penFg, penBg, penAttrs) else null)
+                if (saveRendition) Rendition(penFg, penBg, penAttrs) else null, savedX, savedY)
+            savedX = alternateSavedX; savedY = alternateSavedY
             text = Array(cols * rows) { " " }
             fgs = IntArray(text.size)
             bgs = IntArray(text.size)
@@ -97,14 +102,28 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             val height = rows
             cols = saved.cols; rows = saved.rows
             text = saved.text; fgs = saved.fgs; bgs = saved.bgs; attrs = saved.attrs; linkIds = saved.links
+            // Before the resize, which moves both cursors along with their rows.
+            cursorX = saved.cursorX; cursorY = saved.cursorY
+            alternateSavedX = savedX; alternateSavedY = savedY
+            savedX = saved.savedX; savedY = saved.savedY
             resize(width, height)
             saved.rendition?.let { penFg = it.fg; penBg = it.bg; penAttrs = it.attrs }
-            moveTo(saved.cursorX, saved.cursorY)
+            moveTo(cursorX, cursorY)
         }
         scrollTop = 0
         scrollBottom = rows - 1
     }
 
+    /**
+     * Fewer rows drop the blank ones below the cursor first and then rows from the top, like the
+     * terminal the server keeps (Ghostty): the program may not redraw after it. Claude Code doesn't
+     * when the old size is back before it looks, and its prompt is in the last rows.
+     *
+     * That is where the two agree on the alternate screen, which Claude Code uses. On the primary one,
+     * growing back only adds blank rows here, while Ghostty brings rows back from its scrollback.
+     * And a row of written spaces is blank here but not to Ghostty, which only drops erased ones; Claude
+     * Code's prompts leave none, and end on the last row.
+     */
     fun resize(newCols: Int, newRows: Int) {
         val c = newCols.coerceAtLeast(1)
         val r = newRows.coerceAtLeast(1)
@@ -114,9 +133,12 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         val newBg = IntArray(c * r)
         val newAttrs = IntArray(c * r)
         val newLinks = IntArray(c * r)
+        var kept = rows
+        while (kept > r && kept - 1 > cursorY && (0 until cols).all { text[(kept - 1) * cols + it].isBlank() }) kept--
+        val dropped = (kept - r).coerceAtLeast(0)
         for (y in 0 until minOf(rows, r)) {
             for (x in 0 until minOf(cols, c)) {
-                val from = y * cols + x
+                val from = (y + dropped) * cols + x
                 val to = y * c + x
                 newText[to] = text[from]
                 newFg[to] = fgs[from]
@@ -128,7 +150,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         cols = c; rows = r
         text = newText; fgs = newFg; bgs = newBg; attrs = newAttrs; linkIds = newLinks
         cursorX = cursorX.coerceIn(0, cols - 1)
-        cursorY = cursorY.coerceIn(0, rows - 1)
+        cursorY = (cursorY - dropped).coerceIn(0, rows - 1)
+        savedY = (savedY - dropped).coerceAtLeast(0)
         scrollTop = 0
         scrollBottom = rows - 1
         pendingWrap = false
@@ -150,6 +173,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         scrollBottom = rows - 1
         savedX = 0
         savedY = 0
+        alternateSavedX = 0
+        alternateSavedY = 0
         clearRegion(0, cols * rows)
         links.clear(); linkIndex.clear()
         cursorX = 0; cursorY = 0
@@ -177,6 +202,16 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             if (KittyGraphics.isPlaceholder(cell)) append(' ') else if (cell.isNotEmpty()) append(cell)
         }
     }.trimEnd()
+
+    /** The rows down to the last one with something on it: text, a background, an image or the visible cursor. */
+    fun usedRows(): Int {
+        var last = if (cursorVisible) cursorY else -1
+        for (i in text.indices.reversed()) {
+            if (i / cols <= last) break
+            if (text[i].isNotBlank() || bgs[i] != Color.DEFAULT || attrs[i] and Attr.INVERSE != 0) last = i / cols
+        }
+        return last + 1
+    }
 
     /** Answers to queries the program made (the kitty graphics query), oldest first; clears them. */
     fun takeReplies(): List<ByteArray> {

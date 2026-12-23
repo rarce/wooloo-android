@@ -1,12 +1,21 @@
 package dev.herdroid.terminal
 
 /**
+ * Where the prompt a program waits on is: the row [start] that opens it, or null when it can't be told,
+ * and what it [asks], which tells it from the next one.
+ */
+data class PromptPlace(val start: Int?, val asks: Any)
+
+/**
  * Thread-safe owner of a [TerminalEmulator]: frames are applied on an IO thread while the
  * view reads the grid on the UI thread.
  */
 class TerminalModel {
     val lock = Any()
     val emulator = TerminalEmulator()
+
+    /** The prompt on the screen as it is now. Set with every frame, holding [lock]. */
+    var prompt: PromptPlace? = null
 
     @Volatile
     var listener: (() -> Unit)? = null
