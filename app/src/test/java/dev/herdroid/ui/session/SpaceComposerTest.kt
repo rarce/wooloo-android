@@ -28,6 +28,7 @@ import dev.herdroid.data.SshKeyManager
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.ComposerDrafts
+import dev.herdroid.ui.terminal.capturedScreens
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -181,6 +182,54 @@ class SpaceComposerTest {
         compose.runOnIdle { assertEquals(0, reads) }
     }
 
+    @Test fun aKeyThatWouldAnswerAnUnreportedQuestionShowsItAndKeepsTheDraft() {
+        show(agent.copy(agentStatus = AgentStatus.IDLE)) { Result.success(asking("npm run migrate")) }
+        waitForText("Keys")
+        compose.onNode(hasSetTextAction()).performTextInput("a draft")
+        compose.onNodeWithText("⏎ Enter").performClick()
+        waitForText("Not sent: the agent is asking something. Answer it here or in its terminal.")
+        waitForText("npm run migrate")
+        compose.onNodeWithText("a draft").assertExists()
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+        compose.onNodeWithText("1 Yes").performClick()
+        waitForText("Sent 1 Yes to reviewer")
+        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+        compose.onNodeWithText("Reading the agent's question…").assertDoesNotExist()
+        compose.onNodeWithText("a draft").assertExists()
+    }
+
+    @Test fun oneItCannotShowLeadsToTheTerminalUntilItIsGone() {
+        var screen = capturedScreens("claude-scrolled").getValue("bash-56x11").joinToString("\n")
+        show(agent.copy(agentStatus = AgentStatus.IDLE)) { Result.success(screen) }
+        waitForText("Keys")
+        compose.onNodeWithText("⏎ Enter").performClick()
+        waitForText("Not sent: the pane may be showing a question. Open its terminal to check.")
+        waitForText("Open terminal to answer")
+        assertNoNumberedAnswers()
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+        // The keys stay on: the next one looks again.
+        assertAnsweringKeys(enabled = true)
+        screen = "$ "
+        compose.onNodeWithText("⏎ Enter").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("\r") } }
+        compose.onNodeWithText("Open terminal to answer").assertDoesNotExist()
+    }
+
+    @Test fun aSlowCheckTurnsTheKeysOffAndEndsWithTheSheet() {
+        val pane = CompletableDeferred<Result<String>>()
+        show(agent.copy(agentStatus = AgentStatus.IDLE)) { pane.await() }
+        waitForText("Keys")
+        compose.onNodeWithText("⏎ Enter").performClick()
+        waitForText("Checking the pane…")
+        listOf("⏎ Enter", "y", "n", "⇧Tab").forEach { compose.onNodeWithText(it).assertIsNotEnabled() }
+        listOf("Esc", "Ctrl‑C").forEach { compose.onNodeWithText(it).assertIsEnabled() }
+        compose.runOnIdle { ui.composeFor = null }
+        compose.waitForIdle()
+        compose.runOnIdle { pane.complete(Result.success("$ ")) }
+        waitForText("Not sent:")
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+    }
+
     @Test fun anAgentThatStartsAskingWithTheSheetOpenTurnsTheKeysOff() {
         val answer = CompletableDeferred<Result<String>>()
         show(agent.copy(agentStatus = AgentStatus.IDLE)) { answer.await() }
@@ -242,6 +291,7 @@ class SpaceComposerTest {
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
         compose.onNodeWithText("1 Yes").performClick()
-        waitForText("Sent 1 Yes to reviewer")
+        // Not its notice, which waits for the one before.
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1") } }
     }
 }

@@ -174,6 +174,10 @@ internal fun ComposerSheet(
     /** From the terminal's own composer only, instead of [question]: it can be shortened. */
     terminalExcerpt: List<String> = emptyList(),
     readingPrompt: Boolean = false,
+    /** Whether a key that could answer waits until the pane tells if it would: until then, no other. */
+    checkingPane: Boolean = false,
+    /** With [onOpenTerminal]: it isn't sure that there is a question, so the keys stay on and look again. */
+    maybeAsking: Boolean = false,
     onOpenTerminal: (() -> Unit)? = null,
     drafts: ComposerDrafts = remember { ComposerDrafts() },
     draftKey: DraftKey = DraftKey("", null, ""),
@@ -318,11 +322,11 @@ internal fun ComposerSheet(
                                 Text("Reading the agent's question…", style = MaterialTheme.typography.bodyMedium)
                             }
                         } else if (onOpenTerminal != null) {
-                            Text("The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
+                            Text(if (maybeAsking) "The pane may be showing a question." else "The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
                             OutlinedButton(onClick = onOpenTerminal, enabled = !sending && !draft.paneClosed) { Text("Open terminal to answer") }
                         }
                     }
-                    val unseenPrompt = readingPrompt || onOpenTerminal != null
+                    val unseenPrompt = readingPrompt || (onOpenTerminal != null && !maybeAsking)
                     Column(Modifier.semantics { isTraversalGroup = true }) {
                         Text(
                             "Keys",
@@ -330,11 +334,16 @@ internal fun ComposerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.semantics { heading() },
                         )
-                        replies(agentKeyReplies(answers)) { !unseenPrompt || it.input in CancelInputs }
+                        replies(agentKeyReplies(answers)) { !(unseenPrompt || checkingPane) || it.input in CancelInputs }
                         if (unseenPrompt) Text(
                             "Enter, y, n and ⇧Tab are off: they could answer a question you can't see here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) else if (checkingPane) Text(
+                            "Checking the pane…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 } else {

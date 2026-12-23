@@ -178,4 +178,28 @@ class ScreenPromptTest {
         assertTrue(form("Drops its tables first").question.contains("Drops its tables first"))
         assertNotEquals(form("Drops its tables first"), form("Keeps its tables"))
     }
+
+    /**
+     * Claude Code 2.1.357's own prompts at 13 widths: every permission is offered, whole. A question is when no
+     * label wraps: read without colors, more of a label can't be told from the description under it.
+     */
+    @Test fun claudesPromptsAreOfferedWithTheirWholeLabels() {
+        val offered = capturedScreens("claude-labels").mapNotNull { (name, rows) ->
+            parseScreenPrompt(rows.joinToString("\n"), rows.size)?.let { name to it }
+        }
+        for ((name, screen) in offered) {
+            // On a narrow screen Claude cuts paths inside a word, which reads as a space.
+            val narrow = name.substringAfterLast('-').toInt() < 44
+            fun text(label: String) = if (narrow) label.replace(" ", "") else label
+            assertEquals(name, expectedLabels.getValue(name.substringBefore('-')).map(::text), screen.prompt.options.map { text(it.label) })
+        }
+        assertEquals(mapOf("chain" to 13, "touch" to 13, "npm" to 13, "ask" to 4, "multi" to 3),
+            offered.groupingBy { it.first.substringBefore('-') }.eachCount())
+    }
+
+    @Test fun noneIsOfferedWhileOptionsAreHidden() {
+        for ((name, rows) in capturedScreens("claude-scrolled")) {
+            assertNull(name, parseScreenPrompt(rows.joinToString("\n"), rows.size))
+        }
+    }
 }

@@ -180,6 +180,31 @@ internal class PromptAppearance {
     fun renumber(prompt: PromptOptions) = if (prompt.options.isEmpty()) prompt else prompt.copy(appearance = appearance)
 }
 
+/**
+ * Whether [rows] end in Claude's input box, whose draft can read as a prompt's options ("❯ 1. Fix this"): its
+ * marker at the edge, where no prompt of Claude's has it, between two rules across the screen with only a
+ * footer under them. Claude isn't asking anything then, whatever is above it. False when in doubt, as with a
+ * question right above the box, or a prompt's key hints or nothing under it.
+ */
+internal fun endsInInputBox(rows: List<String>): Boolean {
+    val rules = rows.indices.filter { isScreenRule(rows[it].trimEnd()) }
+    if (rules.size < 2) return false
+    val (top, bottom) = rules.takeLast(2)
+    val width = rows[bottom].trimEnd().length
+    if (rules.any { rows[it].trimEnd().length > width } || rows[top].trimEnd().length != width) return false
+    val draft = rows.subList(top + 1, bottom)
+    val footer = rows.drop(bottom + 1).filter { it.isNotBlank() }
+    return draft.firstOrNull()?.startsWith("❯") == true && draft.drop(1).all { it.isBlank() || indentOf(it) >= 2 && it.trimStart()[0] != '❯' } &&
+        footer.size in 1..MAX_FOOTER_ROWS &&
+        footer.none { listedOption.containsMatchIn(it) || promptHint.containsMatchIn(it) || it.trimStart()[0] in "❯↑↓" } &&
+        rows.getOrNull(top - 1)?.trimEnd()?.endsWith("?") != true
+}
+
+private val promptHint = Regex("""\bto (?:cancel|select|submit|navigate|toggle|amend|confirm|continue|choose)\b""")
+
+/** The most rows of Claude's footer, wrapped on a phone. */
+private const val MAX_FOOTER_ROWS = 4
+
 /** Whether the screen shows Claude's input line, under a rule across the screen: it isn't on a prompt then. */
 private fun hasInputBox(rows: List<String>): Boolean = (1 until rows.size).any {
     isScreenRule(rows[it - 1].trimEnd()) && rows[it].startsWith("❯") && !focusedItem.matches(rows[it])
@@ -586,6 +611,8 @@ private val permissionTitles = setOf(
 private val permissionQuestion = Regex("""Do you want to [^?]+\?""")
 /** The tabs over Claude Code's question forms: "←  ☒ Fruits  ☐ Color  ✔ Submit  →". */
 private val formTabs = Regex("""←\s+[☐☒✔] \S.*\s→""")
+/** What titles a form with a single question: "  Ask · Database". */
+private val formTitle = Regex("""  Ask · \S.*""")
 /** The marks in them that change as the questions are answered. */
 private const val FORM_TICKS = "☐☒✔"
 /** What may stand for content that isn't shown, wherever it is: "…", "+20 lines hidden", "ctrl+o to expand". */
@@ -596,8 +623,9 @@ private val hiddenContent = Regex(
 private val focusedItem = Regex("""\s*[❯›]\s*[1-9][.)]\s.*""")
 /** What an agent's output, or an input line, starts with at the screen's edge. */
 private const val OUTPUT_MARKS = "●⏺⎿✻>❯›$"
+/** Older versions of Claude Code write the keys' names with a capital. */
 private val keyHint = Regex(
-    """(?:Enter|Esc|Tab|Space|Tab/Arrow keys|Arrow keys|↑/↓|shift\+tab|ctrl\+[a-z]) to """ +
+    """(?:[Ee]nter|[Ee]sc|[Tt]ab|[Ss]pace|[Tt]ab/[Aa]rrow keys|[Aa]rrow keys|↑/↓|shift\+tab|ctrl\+[a-z]) to """ +
         """(?:select|navigate|cancel|amend|explain|toggle|edit in \S+(?: \S+)?)""")
 
 /**
@@ -620,6 +648,8 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
 
     val body = rows.subList(top + 1, located.firstRow)
     if (!isPermission(body) && !isQuestionForm(body)) return null
+    // Without colors, a question's wrapped label and the description under it look alike.
+    if (located.joined.isNotEmpty() && isQuestionForm(body)) return null
     if (body.any(focusedItem::matches)) return null
     if ((top + 1..located.lastRow).any { hiddenContent.containsMatchIn(rows[it]) || hasFormatCharacter(raw[it]) }) return null
     val described = describesOptions(rows, located) ?: return null
@@ -634,10 +664,11 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
 
 /**
  * Whether [text], read as for [parseScreenPrompt], may end in a prompt: also one that isn't known well enough to
- * show it, for a key that would answer it unseen.
+ * show it, for a key that would answer it unseen. Only [claude]'s input box is known.
  */
-internal fun mayShowPrompt(text: String): Boolean {
+internal fun mayShowPrompt(text: String, claude: Boolean): Boolean {
     val rows = text.removeSuffix("\n").lines().map { it.trimEnd().replace('\u00a0', ' ') }
+    if (claude && endsInInputBox(rows)) return false
     return locatePrompt(rows.asSequence(), unwrapped = true).prompt.options.isNotEmpty() || foldedOptions(rows) != null
 }
 
@@ -664,7 +695,7 @@ private fun isPermission(body: List<String>): Boolean {
     // The question can wrap at phone width.
     for (row in end downTo maxOf(1, end - 3)) {
         if (body[row].isBlank() || isInnerRule(body[row])) return false
-        if (!body[row].trimStart().startsWith("Do you want to ")) continue
+        if (!"${body[row].trim()} ".startsWith("Do you want to ")) continue
         val question = body.subList(row, end + 1).joinToString(" ") { it.trim() }
         return permissionQuestion.matches(question) && body.subList(1, row).any { it.isNotBlank() && !isInnerRule(it) }
     }
@@ -672,7 +703,7 @@ private fun isPermission(body: List<String>): Boolean {
 }
 
 private fun isQuestionForm(body: List<String>): Boolean =
-    body.isNotEmpty() && formTabs.matches(body[0]) && body.drop(1).any { it.isNotBlank() } &&
+    body.isNotEmpty() && (formTabs.matches(body[0]) || formTitle.matches(body[0])) && body.drop(1).any { it.isNotBlank() } &&
         body.drop(1).none { it.isNotEmpty() && it[0] in OUTPUT_MARKS }
 
 /**
@@ -702,6 +733,8 @@ private fun describesOptions(rows: List<String>, located: LocatedPrompt): Boolea
 /** Whether nothing but the dialog's closing rule or key hints follows its options. */
 private fun endsAt(rows: List<String>, located: LocatedPrompt): Boolean {
     var rest = rows.drop(located.lastRow + 1).filter { it.isNotBlank() }
+    // "Submit" under the last checkbox, as the options were read.
+    if (located.prompt.advance != null && rest.firstOrNull()?.trim()?.let(advanceItem::matches) == true) rest = rest.drop(1)
     val ruled = rest.firstOrNull()?.let(::isScreenRule) == true
     if (ruled) rest = rest.drop(1)
     if (rest.isEmpty()) return ruled || isSubmitMenu(located.prompt.options)

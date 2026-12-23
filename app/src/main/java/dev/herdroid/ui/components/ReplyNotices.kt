@@ -7,8 +7,18 @@ import androidx.compose.material3.SnackbarVisuals
 /** Nothing was sent: the answer was for a prompt that is no longer the one on screen. */
 internal class PromptChangedException : IllegalStateException("The prompt changed, so nothing was sent.")
 
-/** A key that could answer an agent's question wasn't sent, as the question isn't shown. */
-internal class UnseenPromptException : Exception("Not sent: the agent is waiting on a question you can't see here.")
+/** A key that could answer an agent's question wasn't sent, as the question wasn't shown. */
+internal sealed class UnseenPromptException(message: String) : Exception(message) {
+    /** The agent says it waits. */
+    class Waiting : UnseenPromptException("Not sent: the agent is waiting on a question you can't see here.")
+    /** It didn't yet, but the question is known, and shown now. */
+    class Found : UnseenPromptException("Not sent: the agent is asking something. Answer it here or in its terminal.")
+    /** It didn't, and it could be something else that reads like one. */
+    class Possible : UnseenPromptException("Not sent: the pane may be showing a question. Open its terminal to check.")
+}
+
+/** A key wasn't sent: whether it would answer a question couldn't be told, or no longer matters. */
+internal class UncheckedReplyException(why: String) : Exception("Not sent: $why")
 
 /** A message that failed once its composer was closed, so the sheet couldn't say it. */
 internal fun failedMessageNotice(recipient: String, reason: String, paneClosed: Boolean) =
