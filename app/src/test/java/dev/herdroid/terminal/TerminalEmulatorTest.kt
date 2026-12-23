@@ -233,4 +233,23 @@ class TerminalEmulatorTest {
         assertEquals(listOf("3", "4", "$"), (0 until 3).map(emu::rowText))
         assertEquals(2 to 2, emu.cursorX to emu.cursorY)
     }
+
+    @Test fun aSavedCursorMovesWithItsRow() {
+        for ((save, restore) in listOf("\u001b7" to "\u001b8", "\u001b[s" to "\u001b[u")) {
+            val emu = TerminalEmulator(10, 8)
+            emu.feed("\u001b[?1049h" + (1..8).joinToString("\r\n") { "r$it" } + "\u001b[6;1H$save\u001b[8;3H")
+            emu.resize(10, 4)
+            emu.feed("${restore}X")
+            assertEquals(listOf("r5", "X6", "r7", "r8"), (0 until 4).map(emu::rowText))
+        }
+    }
+
+    @Test fun eachScreenKeepsItsOwnSavedCursor() {
+        val emu = TerminalEmulator(10, 5)
+        // Saved on row 4 of the primary screen; the alternate one is resized and saves its own.
+        emu.feed("1\r\n2\r\n3\r\n4\u001b7\r\n$ \u001b[?1049h" + "a\r\n".repeat(4) + "b\u001b[1;1H\u001b7")
+        emu.resize(10, 3)
+        emu.feed("\u001b[?1049l\u001b8X")
+        assertEquals(listOf("3", "4X", "$"), (0 until 3).map(emu::rowText))
+    }
 }

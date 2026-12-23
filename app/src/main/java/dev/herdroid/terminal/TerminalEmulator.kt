@@ -66,6 +66,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private class Screen(
         val cols: Int, val rows: Int, val text: Array<String>, val fgs: IntArray, val bgs: IntArray,
         val attrs: IntArray, val links: IntArray, val cursorX: Int, val cursorY: Int, val rendition: Rendition?,
+        val savedX: Int, val savedY: Int,
     )
     private var primary: Screen? = null
     val alternateScreen: Boolean get() = primary != null
@@ -83,7 +84,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private fun alternate(on: Boolean, saveRendition: Boolean) {
         if (on && primary == null) {
             primary = Screen(cols, rows, text, fgs, bgs, attrs, linkIds, cursorX, cursorY,
-                if (saveRendition) Rendition(penFg, penBg, penAttrs) else null)
+                if (saveRendition) Rendition(penFg, penBg, penAttrs) else null, savedX, savedY)
             text = Array(cols * rows) { " " }
             fgs = IntArray(text.size)
             bgs = IntArray(text.size)
@@ -97,8 +98,9 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             val height = rows
             cols = saved.cols; rows = saved.rows
             text = saved.text; fgs = saved.fgs; bgs = saved.bgs; attrs = saved.attrs; linkIds = saved.links
-            // Before the resize, which moves it along with its row.
+            // Before the resize, which moves both cursors along with their rows.
             cursorX = saved.cursorX; cursorY = saved.cursorY
+            savedX = saved.savedX; savedY = saved.savedY
             resize(width, height)
             saved.rendition?.let { penFg = it.fg; penBg = it.bg; penAttrs = it.attrs }
             moveTo(cursorX, cursorY)
@@ -111,6 +113,9 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
      * Fewer rows drop the blank ones below the cursor first and then rows from the top, like the
      * terminal the server keeps (Ghostty): the program may not redraw after it. Claude Code doesn't
      * when the old size is back before it looks, and its prompt is in the last rows.
+     *
+     * That is where the two agree on the alternate screen, which Claude Code uses. On the primary one,
+     * growing back only adds blank rows here, while Ghostty brings rows back from its scrollback.
      */
     fun resize(newCols: Int, newRows: Int) {
         val c = newCols.coerceAtLeast(1)
@@ -139,6 +144,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         text = newText; fgs = newFg; bgs = newBg; attrs = newAttrs; linkIds = newLinks
         cursorX = cursorX.coerceIn(0, cols - 1)
         cursorY = (cursorY - dropped).coerceIn(0, rows - 1)
+        savedY = (savedY - dropped).coerceAtLeast(0)
         scrollTop = 0
         scrollBottom = rows - 1
         pendingWrap = false
