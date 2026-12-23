@@ -3,6 +3,7 @@ package dev.herdroid.ui.terminal
 import androidx.compose.runtime.Immutable
 import dev.herdroid.terminal.CharWidth
 import dev.herdroid.terminal.KeyEncoder
+import dev.herdroid.terminal.PromptPlace
 import dev.herdroid.terminal.SpecialKey
 
 /**
@@ -143,10 +144,42 @@ internal fun parsePromptOptions(rows: Sequence<String>): List<PromptOption> = pa
  * [parsePromptOptions] plus a multi-select question's [AdvanceRow]: the "Next"/"Submit" row right
  * after a checkbox item, which can hold the run's one focus marker instead of an item.
  */
-internal fun parsePrompt(rows: Sequence<String>): PromptOptions {
-    val raw = rows.toList()
-    val located = locatePrompt(raw.asSequence())
-    return located.prompt.copy(excerpt = excerptAbove(raw, located.firstRow))
+internal fun parsePrompt(rows: Sequence<String>): PromptOptions = readPrompt(rows.toList()).first
+
+/** [parsePrompt] of the screen's [rows], and where that prompt is on it; null without one. */
+internal fun readPrompt(rows: List<String>): Pair<PromptOptions, PromptPlace?> {
+    val located = locatePrompt(rows.asSequence())
+    val prompt = located.prompt.copy(excerpt = excerptAbove(rows, located.firstRow))
+    if (prompt.options.isEmpty()) return prompt to null
+    val start = if (prompt.options.first().number == 1) promptStart(rows, located.firstRow) else null
+    // What it asks tells it from the next prompt, whose answers are often the same ("Yes", "No"). Not
+    // how it is wrapped, nor what changes while it is answered: a form's ticks, the options' text.
+    val asks: Any = start?.let { top ->
+        rows.subList(top, located.firstRow).joinToString("").filterNot { it.isWhitespace() || it in RULE_CHARS || it in FORM_TICKS }
+    } ?: prompt.question
+    return prompt to PromptPlace(start, asks)
+}
+
+/**
+ * The row of the edge that opens the prompt whose first item is at row [first]: the box's top for a
+ * boxed one, otherwise the nearest solid rule across the screen. Claude's dashed rules are inside its
+ * prompt, around the command. Null when it can't be told, as with no such edge on screen or with rows
+ * under it that belong to an agent's output: nothing is guessed.
+ */
+private fun promptStart(rows: List<String>, first: Int): Int? {
+    fun boxed(row: String) = row.trim().let { it.length > 1 && it.startsWith("│") && it.endsWith("│") }
+    if (boxed(rows[first])) {
+        val top = (first - 1 downTo 0).firstOrNull { !boxed(rows[it]) } ?: return null
+        val edge = rows[top].trim()
+        return top.takeIf { edge.length > 1 && edge.first() in "╭┌" && edge.last() in "╮┐" && edge.all { it in RULE_CHARS } }
+    }
+    val top = (first - 1 downTo 0).firstOrNull { isScreenRule(rows[it].trimEnd()) } ?: return null
+    val width = rows[top].trimEnd().length
+    if (rows.any { row -> row.trimEnd().let { isScreenRule(it) && it.length > width } }) return null
+    val body = rows.subList(top + 1, first)
+    // Claude indents what its prompts say; only its question forms start at the edge, under their tabs.
+    val inside = body.all { it.isBlank() || indentOf(it) > 0 || isInnerRule(it) } || isQuestionForm(body)
+    return top.takeIf { inside && body.any { it.isNotBlank() } }
 }
 
 /**
@@ -344,6 +377,8 @@ private val permissionTitles = setOf(
 private val permissionQuestion = Regex("""Do you want to [^?]+\?""")
 /** The tabs over Claude Code's question forms: "←  ☒ Fruits  ☐ Color  ✔ Submit  →". */
 private val formTabs = Regex("""←\s+[☐☒✔] \S.*\s→""")
+/** The marks in them that change as the questions are answered. */
+private const val FORM_TICKS = "☐☒✔"
 /** What may stand for content that isn't shown, wherever it is: "…", "+20 lines hidden", "ctrl+o to expand". */
 private val hiddenContent = Regex(
     """…|⋮|\.\.\.|\b(?:truncated|hidden|omitted|not[\s\p{Z}]+shown)\b|\+\d[\d,]*[\s\p{Z}]+(?:more[\s\p{Z}]+)?lines?\b|\bctrl\+\S+?[\s\p{Z}]+to\b""",

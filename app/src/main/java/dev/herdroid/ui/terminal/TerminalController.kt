@@ -352,6 +352,7 @@ class TerminalController internal constructor(
         synchronized(model.lock) {
             generation++
             promptOptions = PromptOptions()
+            model.prompt = null
         }
         stableJob?.cancel()
         streamJob?.cancel()
@@ -372,7 +373,8 @@ class TerminalController internal constructor(
     private fun refreshPromptOptions() {
         val grid = model.emulator
         // Parsed on every frame, so the screen can show them as soon as it wants them.
-        val options = parsePrompt((0 until grid.rows).asSequence().map(grid::rowText))
+        val (options, place) = readPrompt((0 until grid.rows).map(grid::rowText))
+        model.prompt = place
         // Only publish a change, so Compose doesn't recompose on every frame.
         if (options != promptOptions) promptOptions = options
     }

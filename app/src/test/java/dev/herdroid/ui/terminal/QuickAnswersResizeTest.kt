@@ -254,36 +254,89 @@ class QuickAnswersResizeTest {
 
     private fun sent(type: String) = shell.records.map { herdrJson.parseToJsonElement(it).jsonObject }.filter { it.string("type") == type }
 
-    @Test fun theLastRowsSitAboveTheAnswersAndTapsLandOnTheRowDrawnThere() {
-        show(LongQuestion)
-        assertTrue(covered > 0)
-        val view = terminal()
-        val lastVisible = view.height - covered - view.paddingBottom - 2f
-        val last = shell.drawn.lastIndex
-        assertEquals("esc to cancel", last, rowAt(lastVisible))
-        touch(lastVisible)
-        val click = sent("terminal.mouse").first()
-        assertEquals(last, click.getValue("row").jsonPrimitive.int)
+    private fun drawnRow(text: String) = shell.drawn.indexOfFirst { text in it }
+
+    /** The row drawn last above the answers. */
+    private fun lastVisibleRow() = terminal().let { rowAt(it.height - covered - it.paddingBottom - 2f) }
+
+    private fun assertVisible(text: String) {
+        val row = drawnRow(text)
+        assertTrue("'$text' on row $row, showing ${rowAt(6f)}..${lastVisibleRow()}", row >= 0 && row in rowAt(6f)..lastVisibleRow())
     }
 
-    @Test fun draggingShowsTheHiddenRowsBeforeItScrollsThePane() {
+    @Test fun aPromptThatDoesNotFitShowsWhatItAsksAndTapsLandOnTheRowDrawnThere() {
+        show(BashPrompt)
+        height = 440.dp
+        settle()
+        assertEquals("starts at its rule", drawnRow("────"), rowAt(6f))
+        assertVisible("Bash command")
+        assertVisible("touch made-by-agent")
+        assertTrue("rows are hidden below", lastVisibleRow() < shell.drawn.lastIndex)
+        val view = terminal()
+        val y = (0 until view.height).first { rowAt(it.toFloat()) == drawnRow("touch made-by-agent") } + 3f
+        touch(y)
+        assertEquals(drawnRow("touch made-by-agent"), sent("terminal.mouse").first().getValue("row").jsonPrimitive.int)
+    }
+
+    @Test fun aLongQuestionShowsWhatItAsks() {
         show(LongQuestion)
-        val hidden = rowAt(6f)
-        assertTrue("rows are hidden at the top", hidden > 0)
-        touch(100f, 130f)
-        assertTrue(rowAt(6f) < hidden)
-        assertEquals(0, sent("terminal.scroll").size)
-        touch(50f, 50f + covered)
-        assertEquals("the first row is back", 0, rowAt(6f))
+        height = 700.dp
+        settle()
+        assertEquals(LongQuestion.labels.size, texts().size)
+        assertVisible("How do you want me to split the work?")
+        assertTrue(lastVisibleRow() < shell.drawn.lastIndex)
+    }
+
+    @Test fun aPromptWithoutAKnownStartShowsItsLastRows() {
+        show(Prompt(BashPrompt.header.drop(1), BashPrompt.labels))
+        height = 440.dp
+        settle()
+        assertEquals("esc to cancel", shell.drawn.lastIndex, lastVisibleRow())
+    }
+
+    @Test fun dragsReachBothEndsAndNeverScrollThePaneMeanwhile() {
+        show(BashPrompt)
+        height = 440.dp
+        settle()
+        val before = sizes.size
+        val start = rowAt(6f)
+        assertTrue(start > 0)
+        touch(100f, 40f)
+        assertTrue(rowAt(6f) > start)
+        touch(200f, 0f)
+        assertEquals("the last rows", shell.drawn.lastIndex, lastVisibleRow())
+        touch(10f, 400f)
+        assertEquals("the first row", 0, rowAt(6f))
         assertEquals(0, sent("terminal.scroll").size)
         touch(50f, 150f)
         assertTrue("the next drag scrolls the pane", sent("terminal.scroll").isNotEmpty())
-        assertEquals("$sizes", 1, sizes.size)
-        // A new bar starts from the bottom again.
-        status(AgentStatus.WORKING)
-        assertEquals(0, rowAt(6f))
-        status(AgentStatus.BLOCKED)
-        assertEquals(hidden, rowAt(6f))
+        assertEquals("$sizes", before, sizes.size)
+    }
+
+    @Test fun aRedrawKeepsThePositionAndAnotherPromptStartsAtItsOwn() {
+        show(BashPrompt)
+        height = 440.dp
+        settle()
+        val start = rowAt(6f)
+        shell.prompt = BashPrompt
+        settle(200)
+        assertEquals(start, rowAt(6f))
+        touch(100f, 40f)
+        val dragged = rowAt(6f)
+        assertTrue(dragged > start)
+        // Redrawn, also with a frame that caught it half done.
+        shell.prompt = BashPrompt
+        settle(200)
+        assertEquals(dragged, rowAt(6f))
+        shell.prompt = null
+        settle(100)
+        shell.prompt = BashPrompt
+        settle(200)
+        assertEquals(dragged, rowAt(6f))
+        // The same answers to another command.
+        shell.prompt = Prompt(BashPrompt.header.map { it.replace("touch", "rm") }, BashPrompt.labels)
+        settle(200)
+        assertEquals(start, rowAt(6f))
     }
 
     @Test fun atLargeTextTheAnswersLeavePartOfTheTerminalAndScroll() {
@@ -294,6 +347,7 @@ class QuickAnswersResizeTest {
         val view = terminal()
         val share = covered / view.height.toFloat()
         assertTrue("the answers are capped at two thirds: $share", share in 0.6f..0.67f)
+        assertVisible("touch made-by-agent")
         assertSteady(BashPrompt)
         compose.onNodeWithText("No").performScrollTo().performClick()
         settle(200)
@@ -304,7 +358,8 @@ class QuickAnswersResizeTest {
 
     private companion object {
         val BashPrompt = Prompt(
-            listOf("─".repeat(40), " Bash command", "   touch made-by-agent && ls -la", " Create a marker file", "", " Do you want to proceed?"),
+            listOf("─".repeat(40), " Bash command", " Create a marker file", "╌".repeat(40), " touch made-by-agent && ls -la",
+                "╌".repeat(40), " Do you want to proceed?"),
             listOf("Yes", "Yes, and always allow access", "Yes, and switch to auto mode", "No"),
         )
         val LongQuestion = Prompt(
@@ -366,7 +421,7 @@ class QuickAnswersResizeTest {
             val (cols, rows) = size
             val channel = channel ?: return
             val lines = ArrayList<String>()
-            lines += "> work on it"
+            lines += List(4) { "> work on it $it" }
             prompt?.let { p ->
                 val items = p.labels.mapIndexed { i, label ->
                     listOf((if (i == 0) " ❯ " else "   ") + "${i + 1}. $label") + p.description.takeIf { i < p.labels.lastIndex }.orEmpty()

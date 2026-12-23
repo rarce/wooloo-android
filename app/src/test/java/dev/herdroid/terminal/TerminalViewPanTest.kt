@@ -157,6 +157,39 @@ class TerminalViewPanTest {
         assertTrue(view.cellAt(5f, 1f).second > 0)
     }
 
+    @Test fun aHalfDrawnScreenDoesNotLoseThePosition() {
+        view.panWide = false
+        val (cols, rows) = view.currentGrid()
+        val screen = rows(rows).toByteArray()
+        fun frame(bytes: ByteArray, prompt: PromptPlace?) {
+            view.model.applyFrame(cols, rows, false, "\u001b[2J\u001b[H".toByteArray() + bytes)
+            view.model.prompt = prompt
+            view.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(400, 400, android.graphics.Bitmap.Config.ARGB_8888)))
+        }
+        fun top() = view.cellAt(5f, 5f).second
+        val place = PromptPlace(3, "touch")
+        frame(screen, place)
+        view.coveredBottom = 200
+        assertEquals("the prompt's start", 3, top())
+        // Cleared, drawn, then repainted.
+        frame(byteArrayOf(), null)
+        frame(screen, place)
+        assertEquals(3, top())
+        drag(200f, 20f, 200f, 220f)
+        assertEquals(0, top())
+        frame(byteArrayOf(), null)
+        frame(screen, place)
+        assertEquals("where the user left it", 0, top())
+        // It moved on the screen, and so does what is shown; another one starts at its own place.
+        frame(screen, PromptPlace(4, "touch"))
+        assertEquals(1, top())
+        frame(screen, PromptPlace(4, "rm"))
+        assertEquals(4, top())
+        // One whose start isn't known shows the last rows.
+        frame(screen, PromptPlace(null, "other"))
+        assertEquals(rows - 1, view.cellAt(5f, 400f - 4f - 200f).second)
+    }
+
     @Test fun aWatchedScreenIgnoresTheCoveredBottom() {
         view.model.applyFrame(20, 200, true, ("\r\n".repeat(199) + "end").toByteArray())
         view.coveredBottom = 150

@@ -446,6 +446,7 @@ private fun TerminalScreenContent(
                         view.panWide = controller.readOnly
                         view.fitScreen = fitScreen
                         view.coveredBottom = if (answering) answersHeight else 0
+                        view.promptOnScreen = detectOptions
                         view.inputMode = inputMode
                         view.inputEnabled = retainInputFocus
                         view.retainInputFocus = retainInputFocus
