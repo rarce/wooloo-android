@@ -13,6 +13,53 @@ import dev.herdroid.herdr.CoreSession
 import dev.herdroid.terminal.*
 import kotlinx.coroutines.CancellationException
 
+/**
+ * The sizes of a live Core terminal. The local screen follows what the server is told, right before each size is
+ * written, and what the server reports: never a size it doesn't get. While the writer is busy only the latest size is
+ * kept, so the keyboard opening and closing then sends nothing, and a screen shrunk and grown back meanwhile would have
+ * lost the rows it dropped, with nothing to redraw them.
+ */
+internal class CoreLiveSizes(
+    private val model: TerminalModel,
+    private val observe: Boolean,
+    private val unsupported: (String) -> Unit,
+) {
+    @Volatile var attachment: CoreAttachment? = null
+        private set
+
+    /** Applies a size to the local screen, from the server or for it. */
+    fun apply(cols: Int, rows: Int) {
+        if (cols !in 1..2048 || rows !in 1..2048 || cols.toLong() * rows > 262144) {
+            unsupported("Unsupported terminal size ($cols × $rows)")
+            return
+        }
+        model.applyFrame(cols, rows, false, byteArrayOf())
+    }
+
+    /** The view's grid is now [cols] × [rows]: asks the server for it, when this viewer controls the terminal. */
+    fun gridChanged(cols: Int, rows: Int) {
+        if (!observe) attachment?.resize(cols, rows)
+    }
+
+    /** Attaches at [cols] × [rows]; [grid] is the view's grid by the time the server is ready. */
+    suspend fun attach(
+        session: CoreSession, terminal: String, cols: Int, rows: Int, grid: () -> Pair<Int, Int>,
+        onReady: (CoreAttachment) -> Unit,
+    ) {
+        model.applyFrame(cols, rows, true, byteArrayOf())
+        try {
+            session.attach(terminal, cols, rows, observe, ::apply, { bytes -> model.applyFrame(0, 0, false, bytes) }, { ready ->
+                attachment = ready
+                onReady(ready)
+                val (c, r) = grid()
+                if (c != cols || r != rows) gridChanged(c, r)
+            }, onResize = ::apply)
+        } finally {
+            attachment = null
+        }
+    }
+}
+
 @Composable
 internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: Boolean, remoteSize: CoreSession.Terminal?, modifier: Modifier) {
     val model = remember(session, terminal, observe) { TerminalModel() }
@@ -21,6 +68,7 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
     var active by remember(model) { mutableStateOf<CoreAttachment?>(null) }
     var message by remember(model) { mutableStateOf<String?>(null) }
     var inputError by remember(model) { mutableStateOf<String?>(null) }
+    val sizes = remember(model) { CoreLiveSizes(model, observe) { message = it } }
     fun send(data: String) {
         val attachment = active ?: return
         inputError = if (attachment.type(data)) null else "Input was not sent. Try again with a smaller amount."
@@ -28,16 +76,9 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
     var retry by remember { mutableIntStateOf(0) }
     val measured = grid.first > 0 && grid.second > 0
 
-    fun size(cols: Int, rows: Int) {
-        if (cols !in 1..2048 || rows !in 1..2048 || cols.toLong() * rows > 262144) {
-            message = "Unsupported terminal size ($cols × $rows)"
-            return
-        }
-        model.applyFrame(cols, rows, false, byteArrayOf())
-    }
     LaunchedEffect(active, remoteSize) {
         if (observe && active?.reportsResize == false && remoteSize?.cols != null && remoteSize.rows != null) {
-            size(remoteSize.cols, remoteSize.rows)
+            sizes.apply(remoteSize.cols, remoteSize.rows)
         }
     }
     LaunchedEffect(model, measured, retry, owner) {
@@ -46,16 +87,7 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
             message = null
             try {
                 val initial = grid
-                model.applyFrame(initial.first, initial.second, true, byteArrayOf())
-                session.attach(terminal, initial.first, initial.second, observe, ::size, { bytes ->
-                    model.applyFrame(0, 0, false, bytes)
-                }, { attachment ->
-                    active = attachment
-                    if (!observe && grid != initial) {
-                        size(grid.first, grid.second)
-                        attachment.resize(grid.first, grid.second)
-                    }
-                })
+                sizes.attach(session, terminal, initial.first, initial.second, { grid }) { active = it }
                 message = "Terminal stream closed"
             } catch (e: CancellationException) {
                 throw e
@@ -81,10 +113,7 @@ internal fun CoreLiveTerminal(session: CoreSession, terminal: String, observe: B
                             override fun onInput(data: String) { send(data) }
                             override fun onGridSizeChanged(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
                                 grid = cols to rows
-                                if (!observe && active != null) {
-                                    size(cols, rows)
-                                    active?.resize(cols, rows)
-                                }
+                                sizes.gridChanged(cols, rows)
                             }
                             override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) {
                                 synchronized(model.lock) { ScrollInput.encode(model.emulator, up, lines, column, row, watching = observe) }
