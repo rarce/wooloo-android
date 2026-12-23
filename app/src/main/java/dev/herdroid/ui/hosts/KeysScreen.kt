@@ -99,7 +99,8 @@ fun KeysScreen(onBack: () -> Unit, startWithImport: Boolean = false) {
                     onClick = { if (!edits.busy) generating = true },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    icon = { Icon(Icons.Outlined.Add, null) },
+                    // Material clears the text's semantics: the icon carries the button's name.
+                    icon = { Icon(Icons.Outlined.Add, "Generate key") },
                     text = { Text("Generate key") },
                 )
             }

@@ -175,9 +175,8 @@ private fun PasswordDialog(prompt: UserPrompt.Password, onResult: (PasswordAnswe
         title = "Password for ${prompt.target}",
         onDismissRequest = { onResult(null) },
         content = {
-            Column {
-                // In the dialog, which is composed apart from the screen: out there it can run before the field exists.
-                FocusOnceWindowFocused(focus)
+            // In the dialog, which is composed apart from the screen: out there the window is the screen's.
+            Column(rememberFocusOnceWindowFocused(focus)) {
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },

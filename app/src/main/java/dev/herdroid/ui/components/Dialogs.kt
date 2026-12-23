@@ -37,9 +37,8 @@ fun FormDialog(
         title = title,
         onDismissRequest = onDismiss,
         content = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // In the dialog, which is composed apart from the screen: out there it can run before the field exists.
-                FocusOnceWindowFocused(focus)
+            // In the dialog, which is composed apart from the screen: out there the window is the screen's.
+            Column(rememberFocusOnceWindowFocused(focus), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 fields.forEachIndexed { i, field ->
                     var value by values[i]
                     OutlinedTextField(

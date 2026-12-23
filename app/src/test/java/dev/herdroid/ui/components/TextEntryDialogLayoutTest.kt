@@ -1,31 +1,27 @@
 package dev.herdroid.ui.components
 
 import android.os.Looper
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.herdroid.WoolooMobileApp
+import dev.herdroid.ui.hosts.ImportKeyForm
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,21 +91,56 @@ class TextEntryDialogLayoutTest {
         assertTrue(compose.onNodeWithText("Line 0").fetchSemanticsNode().scrolls())
     }
 
-    @Test fun crossingTheLimitKeepsTheButtonsAndTheirFocus() {
-        val focus = FocusRequester()
-        show(confirm = { Box(Modifier.size(48.dp).testTag("confirm").focusRequester(focus).focusable()) })
-        keyboard(330)
-        compose.runOnIdle { focus.requestFocus() }
-        val pinnedId = compose.onNodeWithTag("confirm").assertIsFocused().fetchSemanticsNode().id
-        assertFalse(compose.onNodeWithTag("confirm").fetchSemanticsNode().scrolls())
-        // A keyboard this tall leaves no room for a field beside pinned buttons: everything scrolls together.
-        keyboard(700)
-        val scrolled = compose.onNodeWithTag("confirm").fetchSemanticsNode()
-        assertTrue("the buttons should scroll along now", scrolled.scrolls())
-        assertEquals("the button was rebuilt", pinnedId, scrolled.id)
-        compose.onNodeWithTag("confirm").assertIsFocused()
-        keyboard(330)
-        assertEquals(pinnedId, compose.onNodeWithTag("confirm").assertIsFocused().fetchSemanticsNode().id)
+    /** Import key on a screen of [width]×[height] dp, its Passphrase focused before the keyboard opens. */
+    private fun passphrase(width: Int, height: Int, font: Float) {
+        RuntimeEnvironment.setQualifiers("w${width}dp-h${height}dp-" + if (width > height) "land" else "port")
+        RuntimeEnvironment.setFontScale(font)
+        compose.setContent { WoolooMobileTheme { ImportKeyForm(onDismiss = {}) { _, _, _ -> } } }
+        compose.waitForIdle()
+        keyboard(0)
+        compose.onNode(hasSetTextAction() and hasText("Passphrase (if any)")).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    /** The focused field lies whole between the status bar and a keyboard [keyboardDp] tall, on a screen [height] dp tall. */
+    private fun assertFocusedFieldShown(height: Int, keyboardDp: Int, what: String) {
+        val node = compose.onNode(hasSetTextAction() and isFocused()).fetchSemanticsNode()
+        val top = node.positionOnScreen.y / density
+        val bottom = top + node.size.height / density
+        assertTrue("$what: $top..$bottom isn't between $statusBar and ${height - keyboardDp}",
+            top >= statusBar - 1 && bottom <= height - keyboardDp + 1)
+        assertEquals("$what: cut", node.size.height.toFloat(), node.boundsInRoot.height, 1.5f)
+    }
+
+    private fun typeAndCheck(height: Int, keyboardDp: Int, what: String) {
+        assertFocusedFieldShown(height, keyboardDp, "$what, keyboard open")
+        compose.onNode(hasSetTextAction() and isFocused()).performTextInput("ab")
+        compose.waitForIdle()
+        assertFocusedFieldShown(height, keyboardDp, "$what, after typing")
+    }
+
+    // The keyboard crosses the limit for pinning the buttons: the field being typed in stays in view.
+    private fun opensStepByStep(font: Float) {
+        passphrase(851, 393, font)
+        for (dp in 20..200 step 20) keyboard(dp)
+        typeAndCheck(393, 200, "landscape, text $font, animated")
+    }
+
+    private fun opensAtOnce(font: Float) {
+        passphrase(851, 393, font)
+        keyboard(200)
+        typeAndCheck(393, 200, "landscape, text $font, one step")
+    }
+
+    @Test fun theFocusedFieldStaysInViewAsTheKeyboardOpensStepByStep() = opensStepByStep(1f)
+    @Test fun theFocusedFieldStaysInViewAsTheKeyboardOpensStepByStepWithLargerText() = opensStepByStep(1.3f)
+    @Test fun theFocusedFieldStaysInViewAsTheKeyboardOpensAtOnce() = opensAtOnce(1f)
+    @Test fun theFocusedFieldStaysInViewAsTheKeyboardOpensAtOnceWithLargerText() = opensAtOnce(1.3f)
+
+    @Test fun theFocusedFieldStaysInViewWithLargeTextAndATallKeyboard() {
+        passphrase(393, 851, 2f)
+        keyboard(600)
+        typeAndCheck(851, 600, "portrait, text 2.0")
     }
 
     @Test fun emptyButtonSlotsAreLaidOut() {

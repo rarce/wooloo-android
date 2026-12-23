@@ -22,11 +22,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -80,13 +84,13 @@ fun TextEntryDialog(
                     val pinned = maxHeight >= 168.dp + with(LocalDensity.current) { 64.sp.toDp() }
                     // Scrolled along when room is that short, so that it isn't spent on margins.
                     val margins = Modifier.padding(vertical = 24.dp)
-                    val allScroll = rememberScrollState()
-                    val contentScroll = rememberScrollState()
-                    // Crossing that limit changes only modifiers: the buttons stay the same nodes under the same
-                    // parent, so a press or key focus on one isn't lost when the keyboard comes or goes.
-                    Column(if (pinned) margins else Modifier.verticalScroll(allScroll).then(margins)) {
+                    // Crossing that limit moves the buttons to another parent: a press or key focus on one is lost
+                    // then. Keeping them the same nodes meant changing which column scrolls, which left the field being
+                    // typed in out of view.
+                    Column(if (pinned) margins else Modifier) {
                         Column(
-                            if (pinned) Modifier.weight(1f, fill = false).verticalScroll(contentScroll) else Modifier,
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                                .then(if (pinned) Modifier else margins),
                         ) {
                             CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
                                 Text(title, Modifier.padding(bottom = 16.dp), style = MaterialTheme.typography.headlineSmall)
@@ -94,8 +98,9 @@ fun TextEntryDialog(
                             CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
                                 ProvideTextStyle(MaterialTheme.typography.bodyMedium) { content() }
                             }
+                            if (!pinned) DialogButtons(confirmButton, dismissButton)
                         }
-                        DialogButtons(confirmButton, dismissButton)
+                        if (pinned) DialogButtons(confirmButton, dismissButton)
                     }
                 }
             }
@@ -104,19 +109,22 @@ fun TextEntryDialog(
 }
 
 /**
- * Focuses a dialog's field once the dialog's window has focus, so that its keyboard opens by itself.
+ * For the column of a dialog's fields: focuses [focus] once the dialog's window has focus, so that its keyboard opens
+ * by itself, unless a field in the column was chosen before then.
  *
  * Focused before (as soon as the dialog was composed), the field's request for the keyboard was sometimes dropped:
  * it kept focus with no keyboard until tapped. Likely, though not proven, because Android was still serving the window
  * under the dialog when the request came.
  */
 @Composable
-internal fun FocusOnceWindowFocused(focus: FocusRequester) {
+internal fun rememberFocusOnceWindowFocused(focus: FocusRequester): Modifier {
     val window = LocalWindowInfo.current
+    var chosen by remember { mutableStateOf(false) }
     LaunchedEffect(focus, window) {
         snapshotFlow { window.isWindowFocused }.first { it }
-        focus.requestFocus()
+        if (!chosen) focus.requestFocus()
     }
+    return remember { Modifier.onFocusChanged { chosen = chosen || it.hasFocus } }
 }
 
 /** Side by side at the end, or one above the other when they don't fit, the confirming one first: as in an AlertDialog. */

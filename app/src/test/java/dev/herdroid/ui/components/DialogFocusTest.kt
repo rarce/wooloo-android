@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performClick
 import dev.herdroid.ui.session.NewSpaceDialog
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Rule
@@ -29,21 +30,48 @@ class DialogFocusTest {
     @get:Rule val temporary = TemporaryFolder()
     @get:Rule val compose = createComposeRule()
 
+    private fun frames() {
+        repeat(5) { compose.mainClock.advanceTimeByFrame() }
+        compose.waitForIdle()
+    }
+
+    private fun field(label: String) = compose.onNode(hasSetTextAction() and hasText(label))
+
     private fun assertFocusedOnceTheWindowIs(label: String, dialog: @Composable () -> Unit) {
         compose.mainClock.autoAdvance = false
         compose.setContent { WoolooMobileTheme { dialog() } }
-        repeat(5) { compose.mainClock.advanceTimeByFrame() }
-        compose.waitForIdle()
-        val field = compose.onNode(hasSetTextAction() and hasText(label))
-        field.assertIsNotFocused()
+        frames()
+        field(label).assertIsNotFocused()
         compose.runOnUiThread { ShadowDialog.getLatestDialog().windowFocus(true) }
-        repeat(5) { compose.mainClock.advanceTimeByFrame() }
-        compose.waitForIdle()
-        field.assertIsFocused()
+        frames()
+        field(label).assertIsFocused()
+    }
+
+    /** A field the user chose before the window had focus keeps it: the first one doesn't take it then. */
+    private fun assertChoiceKept(first: String, chosen: String, dialog: @Composable () -> Unit) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { WoolooMobileTheme { dialog() } }
+        frames()
+        field(chosen).performClick()
+        frames()
+        field(chosen).assertIsFocused()
+        compose.runOnUiThread { ShadowDialog.getLatestDialog().windowFocus(true) }
+        frames()
+        field(chosen).assertIsFocused()
+        field(first).assertIsNotFocused()
     }
 
     @Test fun aFormFocusesItsFirstField() = assertFocusedOnceTheWindowIs("Label") {
         FormDialog("Rename", listOf(FieldSpec("Label"), FieldSpec("Directory")), "Save", onDismiss = {}) {}
+    }
+
+    @Test fun aFieldChosenInAFormKeepsTheFocus() = assertChoiceKept("Label", "Directory") {
+        FormDialog("Rename", listOf(FieldSpec("Label"), FieldSpec("Directory")), "Save", onDismiss = {}) {}
+    }
+
+    @Test fun aFieldChosenInANewSpaceKeepsTheFocus() {
+        val connection = unstartedConnection(temporary.newFolder())
+        assertChoiceKept("Directory", "Name (optional)") { NewSpaceDialog(connection, onDismiss = {}) { _, _ -> } }
     }
 
     @Test fun aNewSpaceFocusesItsDirectory() {
