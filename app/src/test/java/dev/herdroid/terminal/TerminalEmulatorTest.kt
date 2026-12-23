@@ -244,13 +244,25 @@ class TerminalEmulatorTest {
         }
     }
 
+    /** As in Ghostty (libghostty-vt): 47 and 1047 leave the primary screen's slot alone, 1049 saves its cursor there. */
     @Test fun eachScreenKeepsItsOwnSavedCursor() {
+        for ((mode, expected) in listOf("1047" to listOf("3", "4X", "$"), "1049" to listOf("3", "4", "$ X"))) {
+            val emu = TerminalEmulator(10, 5)
+            // Saved on row 4 of the primary screen; the alternate one is resized and saves its own.
+            emu.feed("1\r\n2\r\n3\r\n4\u001b7\r\n$ \u001b[?${mode}h" + "a\r\n".repeat(4) + "b\u001b[1;1H\u001b7")
+            emu.resize(10, 3)
+            emu.feed("\u001b[?${mode}l\u001b8X")
+            assertEquals(mode, expected, (0 until 3).map(emu::rowText))
+        }
+    }
+
+    @Test fun enteringWith1049ReplacesTheSavedCursor() {
         val emu = TerminalEmulator(10, 5)
-        // Saved on row 4 of the primary screen; the alternate one is resized and saves its own.
-        emu.feed("1\r\n2\r\n3\r\n4\u001b7\r\n$ \u001b[?1049h" + "a\r\n".repeat(4) + "b\u001b[1;1H\u001b7")
-        emu.resize(10, 3)
-        emu.feed("\u001b[?1049l\u001b8X")
-        assertEquals(listOf("3", "4X", "$"), (0 until 3).map(emu::rowText))
+        emu.feed((1..5).joinToString("\r\n") { "r$it" })
+        // Saved on row 2, entered from row 4: back on the primary screen, ESC 8 goes to row 4.
+        emu.feed("\u001b[2;1H\u001b7\u001b[4;1H\u001b[?1049h\u001b[?1049l\u001b8X")
+        assertEquals(listOf("r1", "r2", "r3", "X4", "r5"), (0 until 5).map(emu::rowText))
+        assertEquals(1 to 3, emu.cursorX to emu.cursorY)
     }
 
     @Test fun theAlternateScreenKeepsItsSavedCursorWhileAway() {

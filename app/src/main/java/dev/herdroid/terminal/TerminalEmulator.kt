@@ -84,10 +84,13 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     var alternateScroll: Boolean = false
         private set
 
-    private fun alternate(on: Boolean, saveRendition: Boolean) {
+    /** [saveCursor] is 1049's: entering also saves the cursor in the primary screen's ESC 7 slot, and the pen. */
+    private fun alternate(on: Boolean, saveCursor: Boolean) {
         if (on && primary == null) {
+            // 1049 replaces what an earlier ESC 7 saved there, as Ghostty does; 47 and 1047 leave it.
             primary = Screen(cols, rows, text, fgs, bgs, attrs, linkIds, cursorX, cursorY,
-                if (saveRendition) Rendition(penFg, penBg, penAttrs) else null, savedX, savedY)
+                if (saveCursor) Rendition(penFg, penBg, penAttrs) else null,
+                if (saveCursor) cursorX else savedX, if (saveCursor) cursorY else savedY)
             savedX = alternateSavedX; savedY = alternateSavedY
             text = Array(cols * rows) { " " }
             fgs = IntArray(text.size)
