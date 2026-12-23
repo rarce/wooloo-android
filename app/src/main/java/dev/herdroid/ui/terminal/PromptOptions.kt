@@ -10,7 +10,8 @@ import dev.herdroid.terminal.SpecialKey
 /**
  * One numbered choice of the agent's active prompt; [number] is the key that selects it. [checked]
  * is the state of a multi-select checkbox item ("[ ]", "[✔]"), and null for an ordinary item. [partial]
- * when the row under the label may be more of it and there is no telling.
+ * when there may be more of the label than was read: the next row can't be told from it, or the screen
+ * ends there.
  */
 @Immutable
 data class PromptOption(
@@ -57,13 +58,15 @@ data class AdvanceRow(val label: String, val focused: Boolean = false)
  * [excerpt] is what it asks, as drawn above its first item ("Bash command", the command indented
  * under it, "Do you want to proceed?"), and empty when that couldn't be read. It can be shortened, so
  * it is only for the terminal's own composer, which has the prompt right behind it: anywhere else an
- * answer needs the whole question, [ScreenPrompt.question].
+ * answer needs the whole question, [ScreenPrompt.question]. [asks] tells it from another prompt with the
+ * same answers, for one read from the terminal's screen; null when that isn't known.
  */
 @Immutable
 data class PromptOptions(
     val options: List<PromptOption> = emptyList(),
     val advance: AdvanceRow? = null,
     val excerpt: List<String> = emptyList(),
+    val asks: PromptAsks? = null,
 ) {
     /**
      * What activates [advance] from the current focus: Enter when it has the focus, otherwise the
@@ -97,16 +100,30 @@ data class PromptOptions(
      */
     val question: Any get() = options.map { it.label } to advance?.label
 
-    /** Whether [other] has the same answers in the same state. The [excerpt] only illustrates them. */
-    fun sameAnswers(other: PromptOptions): Boolean = advance == other.advance && options.size == other.options.size &&
-        options.zip(other.options).all { (a, b) -> a.focused == b.focused && a.checked == b.checked && a.sameLabel(b) }
+    /** Whether [other] can have the same answers in the same state, one of them half drawn. The [excerpt] only illustrates them. */
+    fun sameAnswers(other: PromptOptions): Boolean = sameQuestion(other) &&
+        (advance == null || other.advance == null || advance == other.advance) &&
+        shared(other).all { (a, b) -> a.focused == b.focused && a.checked == b.checked }
 
-    /** Whether [other] can be the same [question], also when one was read while a wrapped label was half drawn. */
-    fun sameQuestion(other: PromptOptions): Boolean = advance?.label == other.advance?.label && options.size == other.options.size &&
-        options.zip(other.options).all { (a, b) -> a.sameLabel(b) }
+    /** Whether [other] can be the same [question], one of them half drawn: short of a label's end, the last options or the advance row. */
+    fun sameQuestion(other: PromptOptions): Boolean = options.isEmpty() == other.options.isEmpty() &&
+        (advance == null || other.advance == null || advance.label == other.advance.label) &&
+        shared(other).all { (a, b) -> a.number == b.number && (a.label.startsWith(b.label) || b.label.startsWith(a.label)) }
 
-    private fun PromptOption.sameLabel(other: PromptOption) = number == other.number &&
-        (label.startsWith(other.label) || other.label.startsWith(label))
+    private fun shared(other: PromptOptions) = options.zip(other.options)
+
+    /**
+     * Whether option [number] is, on the screen's [current] prompt, still what this one showed when it was
+     * tapped: in the same prompt, whole, and as checked. The focus can have moved. False when in doubt.
+     */
+    fun stillOffers(number: Int, current: PromptOptions): Boolean {
+        val shown = options.firstOrNull { it.number == number } ?: return false
+        return asks == current.asks && current.options.any { it.copy(focused = shown.focused) == shown }
+    }
+
+    /** The same for the [advance] row, which takes every answer as it is checked. */
+    fun stillAdvances(current: PromptOptions): Boolean = asks == current.asks && advance != null &&
+        advance.label == current.advance?.label && options.map { it.copy(focused = false) } == current.options.map { it.copy(focused = false) }
 }
 
 // "❯ 1. Yes", "  2) No": an optional focus marker, a single-key number and a label.
@@ -271,6 +288,8 @@ private fun locatePrompt(
     var labelColumn = 0
     // Whether the run answers Claude's "Do you want to …?", whose options have no descriptions.
     var permission = false
+    // Whether the rows since the run's last item can still be its label's, in a permission.
+    var tail = false
     var runEnd = -1
     var runStart = -1
     var runFromTop = false
@@ -317,6 +336,10 @@ private fun locatePrompt(
                 continue
             }
             if (wrap == null) run[run.lastIndex] = item.copy(partial = true)
+            if (indent < labelColumn) tail = false
+        } else if (tail && trimmed.isNotEmpty()) {
+            // Past a blank row or a rule there is no telling whether it is still the label.
+            if (body.length - trimmed.length >= labelColumn) run[run.lastIndex] = run.last().copy(partial = true) else tail = false
         }
         wrapFrom = -1
         if (match == null) {
@@ -359,9 +382,14 @@ private fun locatePrompt(
             labelColumn = body.length - trimmed.length + match.groups[3]!!.range.first
             textColumn = labelColumn + (box?.range?.last?.plus(1) ?: 0)
             if (run.size == 1) permission = asksPermission(lines, row)
+            tail = permission
             wrapFrom = row
         }
         seenItem = true
+    }
+    // The screen ends with a label: the rest of it may be further down. Claude's review menu ends there whole.
+    if (screenColumns != null && run.isNotEmpty() && wrapFrom == lines.lastIndex && !isSubmitMenu(run)) {
+        run[run.lastIndex] = run.last().copy(partial = true)
     }
     close()
     if (last.options.isEmpty()) return LocatedPrompt(last)
@@ -491,7 +519,7 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
     val rows = raw.map { it.replace('\u00a0', ' ') }
     val located = locatePrompt(rows.asSequence(), unwrapped = true)
     val options = located.prompt.options
-    if (options.firstOrNull()?.number != 1 || options.any { it.partial }) return null
+    if (options.firstOrNull()?.number != 1) return null
     val top = (located.firstRow - 1 downTo 0).firstOrNull { isScreenRule(rows[it]) } ?: return null
     val width = rows[top].length
     if (rows.any { isScreenRule(it) && it.length > width }) return null

@@ -10,7 +10,6 @@ import dev.herdroid.herdr.TerminalEvent
 import dev.herdroid.herdr.TerminalStream
 import dev.herdroid.terminal.Attr
 import dev.herdroid.terminal.ModifierState
-import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.terminal.ScrollInput
 import dev.herdroid.terminal.TerminalModel
 import kotlin.math.max
@@ -101,10 +100,6 @@ class TerminalController internal constructor(
 
     /** The active prompt's numbered options, read from every frame (the screen decides when to show them). */
     var promptOptions by mutableStateOf(PromptOptions())
-        private set
-
-    /** What that prompt asks, which tells it from another with the same options; null without one. */
-    var promptAsks by mutableStateOf<PromptAsks?>(null)
         private set
 
     private var recovering = false
@@ -358,7 +353,6 @@ class TerminalController internal constructor(
         synchronized(model.lock) {
             generation++
             promptOptions = PromptOptions()
-            promptAsks = null
             model.prompt = null
         }
         stableJob?.cancel()
@@ -380,14 +374,14 @@ class TerminalController internal constructor(
     private fun refreshPromptOptions() {
         val grid = model.emulator
         // Parsed on every frame, so the screen can show them as soon as it wants them.
-        val (options, place) = readPrompt((0 until grid.rows).map(grid::rowText), grid.cols) { row, column ->
+        val (prompt, place) = readPrompt((0 until grid.rows).map(grid::rowText), grid.cols) { row, column ->
             val x = column.coerceIn(0, grid.cols - 1)
             grid.fgAt(x, row) to (grid.attrsAt(x, row) and Attr.DIM)
         }
         model.prompt = place
         // Only publish a change, so Compose doesn't recompose on every frame.
+        val options = prompt.copy(asks = place?.asks)
         if (options != promptOptions) promptOptions = options
-        if (place?.asks != promptAsks) promptAsks = place?.asks
     }
 
     private companion object {

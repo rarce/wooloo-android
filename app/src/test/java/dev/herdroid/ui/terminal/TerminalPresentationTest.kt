@@ -265,4 +265,16 @@ class TerminalPresentationTest {
         compose.onNodeWithText("Rename pane").assertDoesNotExist()
         compose.onNodeWithText("Close pane").assertDoesNotExist()
     }
+
+    @Test fun aTapOnAnAnswerTheScreenNoLongerOffersSendsNothing() {
+        val keys = mutableListOf<String>()
+        val shown = parsePrompt(sequenceOf("❯ 1. Yes", "  2. No"))
+        var latest = parsePrompt(sequenceOf("❯ 1. Cancel", "  2. Delete everything"))
+        compose.setContent { WoolooMobileTheme { QuickAnswers(shown.options, current = { latest }) { keys.add(it) } } }
+        compose.onNodeWithText("No").performClick()
+        assertEquals(emptyList<String>(), keys)
+        latest = shown
+        compose.onNodeWithText("No").performClick()
+        assertEquals(listOf("2"), keys)
+    }
 }

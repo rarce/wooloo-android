@@ -26,8 +26,7 @@ class ClaudeLabelsTest {
         "multi" to listOf("Unit tests for every module of the app", "Screenshot tests on two screen sizes", "Lint", "Type something else"),
     )
 
-    private fun read(name: String, colors: Boolean = true): PromptOptions {
-        val rows = screens.getValue(name)
+    private fun read(name: String, colors: Boolean = true, rows: List<String> = screens.getValue(name)): PromptOptions {
         val emulator = TerminalEmulator(name.substringAfterLast('-').toInt(), rows.size)
         emulator.feed(rows.joinToString("\r\n"))
         val text = (0 until emulator.rows).map(emulator::rowText)
@@ -80,5 +79,32 @@ class ClaudeLabelsTest {
         assertTrue(whole.sameQuestion(half) && half.sameQuestion(whole) && whole.sameAnswers(half))
         assertFalse(whole.sameQuestion(read("npm-56")))
         assertFalse(whole.sameAnswers(whole.copy(options = whole.options.map { it.copy(focused = it.number == 2) })))
+    }
+
+    @Test fun aLabelCutByTheBottomOfTheScreenIsMarked() {
+        for (name in listOf("chain-56", "chain-80", "chain-125")) {
+            val rows = screens.getValue(name)
+            val second = rows.indexOfFirst { "2. " in it.replace(Regex("\u001b\\[[0-9;]*m"), "") }
+            val third = rows.indexOfFirst { "3. " in it.replace(Regex("\u001b\\[[0-9;]*m"), "") }
+            for (end in second + 1 until third) {
+                val option = read(name, rows = rows.take(end)).options.last()
+                assertEquals(2, option.number)
+                assertTrue("$name, $end rows: ${option.shownLabel}", option.shownLabel.endsWith(" …"))
+            }
+            assertFalse(name, read(name).options.any { it.partial })
+        }
+        // Whole there: Claude's review menu has nothing under it.
+        assertFalse(readPrompt(listOf("❯ 1. Submit answers", "  2. Cancel"), 40).first.options.any { it.partial })
+    }
+
+    @Test fun textPastABlankRowOrARuleUnderAPermissionMarksItsLabel() {
+        fun marked(vararg under: String) = readPrompt(listOf(" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and allow touch a") + under +
+            listOf("   3. No", "", " esc to cancel"), 60).first.options.map { it.partial }
+        val second = listOf(false, true, false)
+        assertEquals(second, marked("", "      and cp b"))
+        assertEquals(second, marked("      ────", "      and cp b"))
+        assertEquals(second, marked("", "      2. and cp b"))
+        assertEquals(listOf(false, false, false), marked(""))
+        assertEquals(listOf(false, false, false), marked("      and cp b"))
     }
 }

@@ -497,9 +497,9 @@ private fun TerminalScreenContent(
                 // it resized the pane, an agent that folds its list to fit would loop forever.
                 if (answering) {
                     QuickAnswersBar(
-                        rowHeight, onHeight = { answersHeight = it }, asks = controller.promptAsks,
+                        rowHeight, onHeight = { answersHeight = it }, asks = prompt.asks,
                     ) { oneRow ->
-                        QuickAnswers(options, prompt.advance, claude = claudeAgent, lock = answerLock,
+                        QuickAnswers(options, prompt.advance, prompt.asks, claude = claudeAgent, lock = answerLock,
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
                             oneRow = oneRow,
                             onAnswer = { terminalView?.sendRaw(it) == true })
@@ -578,6 +578,7 @@ private fun TerminalScreenContent(
             onDispose { if (composerSnackbar === replies) composerSnackbar = null }
         }
         val recipient = composedAgent?.displayName ?: pane?.displayTitle ?: paneId
+        val offered = if (detectOptions) controller.promptOptions else PromptOptions()
         ComposerSheet(
             title = if (isAgent) "Message $recipient" else "Send to $recipient",
             agentStatus = composedAgent?.agentStatus,
@@ -586,8 +587,8 @@ private fun TerminalScreenContent(
             onFailedAfterClose = { reason, closed ->
                 scope.launch { (composerSnackbar ?: snackbar).showMessageFailed(recipient, reason, closed) }
             },
-            answers = if (detectOptions) composerAnswers(controller.promptOptions, claudeAgent) else emptyList(),
-            terminalExcerpt = if (detectOptions) controller.promptOptions.excerpt else emptyList(),
+            answers = composerAnswers(offered, claudeAgent),
+            terminalExcerpt = offered.excerpt,
             watchOnly = controller.readOnly,
             canTakeControl = controller.state == PaneState.Live,
             onTakeControl = { controller.takeControl() },
@@ -596,7 +597,7 @@ private fun TerminalScreenContent(
             draftKey = draftKey,
             terminalId = terminalId,
             onQuickReply = { reply ->
-                val result = controller.sendReply(reply, claudeAgent, answerLock)
+                val result = controller.sendReply(reply, claudeAgent, answerLock, offered)
                 scope.launch {
                     result.onSuccess { replies.showReplySent("Sent ${reply.label}") }
                         .onFailure { replies.showReplyFailed(it.message.orEmpty()) }
@@ -1031,21 +1032,24 @@ internal fun composerAnswers(prompt: PromptOptions, claude: Boolean): List<Quick
         listOfNotNull(prompt.advance?.let { row -> prompt.advanceInput?.let { QuickReply(row.label, it) } })
 
 /**
- * Sends the composer's [reply] to the pane, unless it is an answer to a prompt no longer on screen,
+ * Sends the composer's [reply] to the pane, unless it is an answer to [shown] and that isn't on screen as it was,
  * [lock] holds the answers (a second tap would answer the next prompt), or the pane takes no input
  * now: then nothing was sent, and the failure says so.
  */
-internal fun TerminalController.sendReply(reply: QuickReply, claude: Boolean, lock: AnswerLock): Result<Unit> {
+internal fun TerminalController.sendReply(
+    reply: QuickReply, claude: Boolean, lock: AnswerLock, shown: PromptOptions = promptOptions,
+): Result<Unit> {
     val current = promptOptions
     val key = reply in AgentKeyReplies || reply in ShellQuickReplies
-    val answer = composerAnswers(current, claude).indexOf(reply)
-    if (!key && answer < 0) return Result.failure(PromptChangedException())
+    val answer = composerAnswers(shown, claude).indexOf(reply)
+    val option = shown.options.getOrNull(answer)
+    val stands = answer >= 0 && if (option != null) shown.stillOffers(option.number, current) else shown.stillAdvances(current)
+    if (!key && !stands) return Result.failure(PromptChangedException())
     if (!key && lock.held) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
-    val option = current.options.getOrNull(answer)
     val sent = state == PaneState.Live && !readOnly && when {
         key -> tryInput(reply.input)
-        option != null -> lock.digit(current, option.number, claude, ::tryInput)
-        else -> lock.advance(current, ::tryInput)
+        option != null -> lock.digit(current, option.number, claude, shown, ::tryInput)
+        else -> lock.advance(current, shown, ::tryInput)
     }
     if (!sent) return Result.failure(IllegalStateException("Not sent: this pane isn't taking input."))
     // Also for the answers of agents and prompts that [AnswerLock.digit] doesn't hold.
@@ -1232,6 +1236,7 @@ private const val ShortTerminalRows = 18
 internal fun QuickAnswers(
     options: List<PromptOption>,
     advance: AdvanceRow? = null,
+    asks: PromptAsks? = null,
     // A Claude agent's multi-select free-text field takes digits as text (see [PromptOptions.digitInput]).
     claude: Boolean = false,
     // Owned by the caller so a frame without the prompt doesn't drop it.
@@ -1244,7 +1249,7 @@ internal fun QuickAnswers(
     val blocked = LocalStatusColors.current.blocked
     val shape = RoundedCornerShape(12.dp)
     val spacing = 6.dp
-    val prompt = PromptOptions(options, advance)
+    val prompt = PromptOptions(options, advance, asks = asks)
     val advanceInput = prompt.advanceInput
     val composed by rememberUpdatedState(prompt)
     val latest = current ?: { composed }
@@ -1362,7 +1367,7 @@ internal fun QuickAnswers(
                     semantics = if (checked == null) highlight else highlight.semantics { toggleableState = ToggleableState(checked) },
                     role = if (checked == null) Role.Button else Role.Checkbox,
                     clickLabel = if (checked == null) "Answer ${option.number}" else "Toggle ${option.number}",
-                    onClick = { lock.digit(latest(), option.number, claude, onAnswer) },
+                    onClick = { lock.digit(latest(), option.number, claude, prompt, onAnswer) },
                 ) {
                     if (checked != null) {
                         Icon(
@@ -1410,7 +1415,7 @@ internal fun QuickAnswers(
                     },
                     role = Role.Button,
                     clickLabel = clickLabel,
-                    onClick = { lock.advance(latest(), onAnswer) },
+                    onClick = { lock.advance(latest(), prompt, onAnswer) },
                 ) {
                     Text(
                         advance.label,
@@ -1497,18 +1502,20 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
         hold(AdvancePendingMillis) { it.options.isNotEmpty() && !it.sameQuestion(current) }
     }
 
-    /** A Next on [current], unless held. Whether it went out. */
-    fun advance(current: PromptOptions, send: (String) -> Boolean): Boolean {
+    /** A Next tapped on [shown], unless held or [current], now on the screen, is another. Whether it went out. */
+    fun advance(current: PromptOptions, shown: PromptOptions, send: (String) -> Boolean): Boolean {
         val input = current.advanceInput ?: return false
-        if (held || !sent(input, send)) return false
+        if (held || !shown.stillAdvances(current) || !sent(input, send)) return false
         untilAnotherQuestion(current)
         return true
     }
 
-    /** Digit [number] on [current], unless held. Whether it went out. */
-    fun digit(current: PromptOptions, number: Int, claude: Boolean, send: (String) -> Boolean): Boolean {
-        // The prompt may be gone, or half redrawn, while its answers still show.
-        if (held || current.options.none { it.number == number }) return false
+    /** Digit [number] tapped on [shown], unless held or not the same on [current], now on the screen. Whether it went out. */
+    fun digit(
+        current: PromptOptions, number: Int, claude: Boolean, shown: PromptOptions, send: (String) -> Boolean,
+    ): Boolean {
+        // The prompt may be gone, half redrawn or another one while its answers still show.
+        if (held || !shown.stillOffers(number, current)) return false
         val input = current.digitInput(number, claude)
         if (!sent(input, send)) return false
         when {
@@ -1520,6 +1527,9 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
         }
         return true
     }
+
+    fun advance(current: PromptOptions, send: (String) -> Boolean) = advance(current, current, send)
+    fun digit(current: PromptOptions, number: Int, claude: Boolean, send: (String) -> Boolean) = digit(current, number, claude, current, send)
 
     /** Other input went to the pane while it showed [current]. */
     fun inputSent(current: PromptOptions) {
