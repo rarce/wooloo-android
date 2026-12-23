@@ -48,7 +48,7 @@ class HostEditStateRestorationTest {
                 HostEditScreen(original.id, onDone = { _, _ -> navigations++ }, onImportKey = {})
             }
         }
-        compose.waitForIdle()
+        awaitSavedSecrets()
         field("Tunnel hostname").performTextReplacement("new.example")
         field("User").performTextReplacement("bob")
         field("Name (optional)").performTextReplacement("Edited machine")
@@ -59,7 +59,7 @@ class HostEditStateRestorationTest {
         compose.onNodeWithText("Trust changed connection?").assertExists()
 
         restoration.emulateSavedInstanceStateRestore()
-        compose.waitForIdle()
+        awaitSavedSecrets()
         compose.onNodeWithText("Trust changed connection?").assertDoesNotExist()
         field("Password (saved — leave empty to keep)").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         field("Client secret (saved — leave empty to keep)").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
@@ -82,6 +82,13 @@ class HostEditStateRestorationTest {
             assertEquals(encryptedBefore, prefs.all)
             assertEquals("saved password", vault.get(SecretStore.passwordKey(original.id)))
             assertEquals("saved token", vault.get(SecretStore.accessSecretKey(original.id)))
+        }
+    }
+
+    /** The form reads on IO, which Compose doesn't wait for, whether it has saved secrets, and only then labels them so. */
+    private fun awaitSavedSecrets() = compose.waitUntilMain {
+        listOf("Password (saved — leave empty to keep)", "Client secret (saved — leave empty to keep)").all {
+            compose.onAllNodes(hasSetTextAction() and hasText(it)).fetchSemanticsNodes().size == 1
         }
     }
 
