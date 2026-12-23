@@ -37,7 +37,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,6 +76,7 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import dev.herdroid.data.HostLink
+import dev.herdroid.ui.components.TextEntryDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -235,10 +235,10 @@ fun ScanQrScreen(onBack: () -> Unit, onScanned: (String) -> Unit) {
         }
     }
 
-    if (paste) AlertDialog(
+    if (paste) TextEntryDialog(
+        title = "wooloo machine link",
         onDismissRequest = { paste = false },
-        title = { Text("wooloo machine link") },
-        text = {
+        content = {
             OutlinedTextField(
                 value = pastedLink,
                 onValueChange = { pastedLink = it; pastedError = false },

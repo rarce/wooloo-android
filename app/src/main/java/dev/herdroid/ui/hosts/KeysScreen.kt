@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import dev.herdroid.herdr.readAtMostBytes
+import dev.herdroid.ui.components.TextEntryDialog
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -27,9 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -182,14 +181,11 @@ internal fun GenerateKeyForm(suggestedName: String, onDismiss: () -> Unit, gener
     val edits = remember { BackgroundEdit() }
     BusyBackHandler(edits)
     fun dismiss() { if (edits.busy) edits.holdBack() else onDismiss() }
-    AlertDialog(
+    TextEntryDialog(
+        title = "Generate a key",
         onDismissRequest = ::dismiss,
-        title = { Text("Generate a key") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Creates an Ed25519 key on this phone. Its name is also added to the public key you give to a machine, " +
                     "so you can tell which phone it belongs to.")
                 OutlinedTextField(name, { name = it }, enabled = !edits.busy, label = { Text("Name") }, singleLine = true,
@@ -275,14 +271,11 @@ internal fun ImportKeyForm(onDismiss: () -> Unit, importKey: (String, String, St
         })
     }
     val editable = !edits.busy && !reading.busy
-    AlertDialog(
+    TextEntryDialog(
+        title = "Import private key",
         onDismissRequest = ::dismiss,
-        title = { Text("Import private key") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, enabled = !edits.busy, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 // Any type: key files rarely have one of their own.
                 OutlinedButton(enabled = editable, onClick = {
