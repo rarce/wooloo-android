@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** The first three as Claude Code 2.1.357 draws them, blank rows and rules included. */
+/** The prompts are as Claude Code 2.1.357 draws them; "ordinary text" isn't. */
 class FoldedOptionsTest {
     private fun rows(text: String) = text.trimIndent().lines()
 
@@ -23,7 +23,7 @@ class FoldedOptionsTest {
               +2 more options
               ↑/↓ to navigate · enter to select · esc to cancel
         """)
-        assertEquals(6..10, foldedOptions(rows))
+        assertEquals(6..9, foldedOptions(rows))
     }
 
     @Test fun furtherDownTheList() {
@@ -35,21 +35,58 @@ class FoldedOptionsTest {
               +2 more options
               ↑/↓ to navigate · enter to submit · esc to cancel
         """)
-        assertEquals(1..4, foldedOptions(rows))
+        assertEquals(1..3, foldedOptions(rows))
     }
 
-    @Test fun notAPermissionPromptThatDroppedItsTop() {
-        assertNull(foldedOptions(rows("""
+    @Test fun aPermissionPromptOnlyWhenItsOptionsDoNotFit() {
+        assertNull("only its top is missing", foldedOptions(rows("""
              Create a marker file
             ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
              touch /home/tester/made && ls -la /home/tester
             ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
              Do you want to proceed?
              ❯ 1. Yes
-             ↓ 2. Yes, and allow access to /home/tester and touch
+               2. Yes, and allow access to /home/tester and touch
                   /home/tester/made commands
+               3. Yes, and switch to auto mode · auto mode handles
+                  these prompts for you
+               4. No
              ↑ 2 more lines
              tab to amend · esc to cancel
+        """)))
+        assertEquals(5..9, foldedOptions(rows("""
+            ❯ GOBASH x
+            ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+             touch /home/tester/made && ls -la /home/tester
+            ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+             Do you want to proceed?
+             ❯ 1. Yes
+               2. Yes, and allow access to /home/tester and touch
+                  /home/tester/made commands
+             ↓ 3. Yes, and switch to auto mode · auto mode handles
+                  these prompts for you
+             ↑ 3 more Waiting for your answer (ctrl+end) ↓
+        """)))
+    }
+
+    @Test fun withClaudesNoticeOverTheCount() {
+        assertEquals(1..4, foldedOptions(rows("""
+              How should this be done?
+              ❯ 1. Three
+                   a
+              ↓ 2. One
+                   b
+              +2 more Waiting for your answer (ctrl+end) ↓
+        """)))
+        assertEquals(1..6, foldedOptions(rows("""
+              How should this be done?
+              ❯ 1. Three
+                   a
+                2. One
+                   b
+              ↓ 3. Flag
+                   c
+              Waiting for your answer (ctrl+end) ↓
         """)))
     }
 

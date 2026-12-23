@@ -265,10 +265,21 @@ class QuickAnswersResizeTest {
             emptyList(), above = 0, footer = emptyList())
         show(folded)
         fun yOf(text: String) = (0 until terminal().height).first { rowAt(it.toFloat()) == drawnRow(text) } + 3f
-        touch(yOf("1. Three"), yOf("+2 more"))
-        touch(yOf("+2 more"), yOf("1. Three"))
+        touch(yOf("1. Three"), yOf("     b"))
+        touch(yOf("     b"), yOf("1. Three"))
         assertEquals(0, sent("terminal.scroll").size)
         touch(yOf("Ask · Split"), yOf("which one?"))
+        await { sent("terminal.scroll").isNotEmpty() }
+        assertTrue(sent("terminal.scroll").isNotEmpty())
+    }
+
+    @Test fun aDragOnAFoldedPermissionDoesNotReachIt() {
+        show(Prompt(listOf(" touch made", "╌".repeat(40), " Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and allow access",
+            "      to /home/tester", " ↓ 3. Yes, and switch to auto mode", "      from now on", " ↑ 3 more lines"), emptyList(), above = 0, footer = emptyList()))
+        fun yOf(text: String) = (0 until terminal().height).first { rowAt(it.toFloat()) == drawnRow(text) } + 3f
+        touch(yOf("from now on"), yOf("1. Yes"))
+        assertEquals(0, sent("terminal.scroll").size)
+        touch(yOf("Do you want"), yOf("touch made"))
         await { sent("terminal.scroll").isNotEmpty() }
         assertTrue(sent("terminal.scroll").isNotEmpty())
     }
