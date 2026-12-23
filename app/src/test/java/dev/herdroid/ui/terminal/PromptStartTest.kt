@@ -28,6 +28,37 @@ class PromptStartTest {
         assertEquals(listOf("Do you want to proceed?"), parsePrompt(bash().asSequence()).excerpt)
     }
 
+    /** A frame can miss the options; what a command draws like Claude's input box isn't the agent past its prompt. */
+    @Test fun aRuleOverAMarkerInTheCommandIsNotTheInputBox() {
+        val appearance = PromptAppearance()
+        fun read(rows: List<String>) = readPrompt(rows).let { (prompt, place) -> appearance.read(prompt, place, rows) }.second?.asks
+        val whole = around(" cat > notes <<EOF", rule.drop(20), "❯ text", " EOF")
+        val turn = read(whole)!!.turn
+        read(whole.take(whole.indexOf(" Do you want to proceed?")))
+        assertEquals("the same prompt", turn, read(whole)!!.turn)
+        read(listOf("● Done", "", rule, "❯ ", rule, "  ? for shortcuts"))
+        assertEquals("the next one", turn + 1, read(whole)!!.turn)
+    }
+
+    /** Every kind that Claude Code 2.1.357 could be made to show, at three sizes. */
+    @Test fun everyKindOfPermissionStartsAtItsRuleOrWhereClaudeCutIt() {
+        val titles = mapOf("create" to "Create file", "edit" to "Edit file", "overwrite" to "Overwrite file", "readout" to "Read file",
+            "fetch" to "Fetch", "search" to "Tool use", "mcp" to "Tool use", "notebook" to "Edit notebook", "rulecmd" to "Bash command")
+        val screens = capturedScreens("claude-permissions")
+        assertEquals(titles.size * 3, screens.size)
+        val cut = setOf("edit-56x16", "overwrite-56x16", "mcp-56x16", "rulecmd-56x16")
+        for ((name, rows) in screens) {
+            val top = start(rows)
+            if (name in cut) assertEquals(name, 0, top) else {
+                assertTrue(name, top != null && rows[top].startsWith("───"))
+                assertEquals(name, titles.getValue(name.substringBefore('-')), rows[top!! + 1].trim())
+            }
+            // From a space, all but those that aren't whole.
+            assertEquals(name, name !in cut, parseScreenPrompt(rows.joinToString("\n"), rows.size) != null)
+            assertTrue(name, mayShowPrompt(rows.joinToString("\n"), claude = true))
+        }
+    }
+
     @Test fun aQuestionStartsAtItsRule() {
         val question = listOf("❯ go", rule, "  Ask · Split", "", " │ How do you want me to", " │ split the work?",
             " ❯ 1. Three pull requests", "      Smaller reviews", "   2. One", "", " enter to select")

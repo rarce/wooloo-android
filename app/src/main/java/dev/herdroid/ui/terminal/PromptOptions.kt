@@ -153,7 +153,7 @@ internal class PromptAppearance {
     fun read(prompt: PromptOptions, place: PromptPlace?, rows: List<String>): Pair<PromptOptions, PromptPlace?> {
         if (prompt.options.isEmpty()) {
             gone = true
-            past = past || hasInputBox(rows)
+            past = past || endsInInputBox(rows)
             return prompt to place
         }
         if (past) turn++
@@ -204,11 +204,6 @@ private val promptHint = Regex("""\bto (?:cancel|select|submit|navigate|toggle|a
 
 /** The most rows of Claude's footer, wrapped on a phone. */
 private const val MAX_FOOTER_ROWS = 4
-
-/** Whether the screen shows Claude's input line, under a rule across the screen: it isn't on a prompt then. */
-private fun hasInputBox(rows: List<String>): Boolean = (1 until rows.size).any {
-    isScreenRule(rows[it - 1].trimEnd()) && rows[it].startsWith("❯") && !focusedItem.matches(rows[it])
-}
 
 /**
  * Where on the [screen]'s rows Claude lists options without room for all: an arrow stands before an option
@@ -606,7 +601,7 @@ private const val INNER_RULE_CHARS = "╌┄"
 
 /** What Claude Code titles its permission dialogs. Any other title is unrecognized. */
 private val permissionTitles = setOf(
-    "Bash command", "Edit file", "Create file", "Overwrite file", "Read file", "Fetch", "Tool use",
+    "Bash command", "Edit file", "Create file", "Overwrite file", "Read file", "Fetch", "Tool use", "Edit notebook",
 )
 private val permissionQuestion = Regex("""Do you want to [^?]+\?""")
 /** The tabs over Claude Code's question forms: "←  ☒ Fruits  ☐ Color  ✔ Submit  →". */
@@ -626,7 +621,7 @@ private const val OUTPUT_MARKS = "●⏺⎿✻>❯›$"
 /** Older versions of Claude Code write the keys' names with a capital. */
 private val keyHint = Regex(
     """(?:[Ee]nter|[Ee]sc|[Tt]ab|[Ss]pace|[Tt]ab/[Aa]rrow keys|[Aa]rrow keys|↑/↓|shift\+tab|ctrl\+[a-z]) to """ +
-        """(?:select|navigate|cancel|amend|explain|toggle|edit in \S+(?: \S+)?)""")
+        """(?:select|confirm|navigate|cancel|amend|explain|toggle|edit in \S+(?: \S+)?)""")
 
 /**
  * The prompt an agent is waiting on, from its pane's recent [text] (`pane.read`: history, then the
