@@ -107,18 +107,22 @@ class CoreTerminalStream private constructor(
                             pendingResize.also { pendingResize = null }
                         }
                         if (pending != null && pending != negotiatedSize && !readOnly && !isClosed) {
-                            if (attachment.resize(pending.first, pending.second)) {
-                                _events.send(
-                                    TerminalEvent.Frame(
-                                        seq = seq.incrementAndGet(),
-                                        width = pending.first,
-                                        height = pending.second,
-                                        full = false,
-                                        bytes = byteArrayOf(),
-                                    ),
-                                )
-                            }
+                            attachment.resize(pending.first, pending.second)
                         }
+                    },
+                    // The local screen follows what the server is told, not what was asked for: a size
+                    // replaced before it was sent changes nothing there, so nothing would redraw here.
+                    // A full queue only makes the writer wait: what empties it never waits for the writer.
+                    onResize = { c, r ->
+                        _events.send(
+                            TerminalEvent.Frame(
+                                seq = seq.incrementAndGet(),
+                                width = c,
+                                height = r,
+                                full = false,
+                                bytes = byteArrayOf(),
+                            ),
+                        )
                     },
                 )
                 explicitClose = true
@@ -160,24 +164,8 @@ class CoreTerminalStream private constructor(
 
     override fun resize(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
         if (readOnly || isClosed || !validSize(cols, rows)) return
-        val emit = synchronized(resizeLock) {
-            if (!ready) {
-                pendingResize = cols to rows
-                return
-            }
-            attachment.resize(cols, rows)
-        }
-        if (emit) {
-            val frame = TerminalEvent.Frame(
-                seq = seq.incrementAndGet(),
-                width = cols,
-                height = rows,
-                full = false,
-                bytes = byteArrayOf(),
-            )
-            if (_events.trySend(frame).isFailure && !isClosed) {
-                scope.launch(Dispatchers.IO) { runCatching { _events.send(frame) } }
-            }
+        synchronized(resizeLock) {
+            if (ready) attachment.resize(cols, rows) else pendingResize = cols to rows
         }
     }
 
