@@ -1,5 +1,6 @@
 package dev.herdroid.ui.terminal
 
+import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.terminal.PromptAsks
@@ -422,7 +423,32 @@ class TerminalRecoveryTest {
         assertTrue(send("⏎ Enter", before).exceptionOrNull() is PromptChangedException)
         assertTrue(send("Esc", before).isSuccess)
         assertTrue(send("⏎ Enter", now).isSuccess)
-        assertTrue(send("⏎ Enter", PromptOptions()).isSuccess)
+    }
+
+    @Test(timeout = 10_000) fun aFrameWithClaudesNoticeOverAnOptionDoesNotStopTheNextOnes(): Unit = runBlocking {
+        startLive()
+        val rows = " Do you want to proceed?\r\n   1. Yes\r\n   2. Yes, always\r\n ❯ 3. No   Waiting for your answer (ctrl+end) ↓"
+        val bytes = java.util.Base64.getEncoder().encodeToString(rows.toByteArray())
+        connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":4,"full":true,"bytes":"$bytes"}""")
+        await { controller.promptOptions.options.size == 3 }
+        assertEquals("No", controller.promptOptions.options.last().label)
+        drawPrompt()
+        await { controller.promptOptions.options.size == 2 }
+        assertEquals(PaneState.Live, controller.state)
+    }
+
+    @Test(timeout = 10_000) fun aComposerKeyPressedWithoutAPromptDoesNotAnswerOneThatCameUp(): Unit = runBlocking {
+        startLive()
+        val before = controller.promptOptions
+        assertTrue(before.options.isEmpty())
+        fun send(reply: QuickReply) = controller.sendReply(reply, claude = true, AnswerLock { 0L }, before)
+        for (key in AgentKeyReplies) assertTrue(key.label, send(key).isSuccess)
+        drawPrompt()
+        for (key in AgentKeyReplies) {
+            val result = send(key)
+            if (key.input in CancelInputs) assertTrue(key.label, result.isSuccess)
+            else assertTrue(key.label, result.exceptionOrNull() is PromptChangedException)
+        }
     }
 
     @Test(timeout = 10_000) fun aComposerAnswerDoesNotGoToAPromptThatReadsTheSame(): Unit = runBlocking {

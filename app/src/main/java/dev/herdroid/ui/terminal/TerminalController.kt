@@ -106,6 +106,9 @@ class TerminalController internal constructor(
     /** Used holding the [model]'s lock. */
     private val appearance = PromptAppearance()
 
+    /** Where the last frame has a folded list of options. Used holding the [model]'s lock. */
+    private var foldedOptions: IntRange? = null
+
     private var recovering = false
     private var retries = 0
     private var stableJob: Job? = null
@@ -320,6 +323,8 @@ class TerminalController internal constructor(
 
     fun scroll(up: Boolean, lines: Int, column: Int, row: Int) {
         val active = stream ?: return
+        // A drag is for reading: on the options of a list it would pick another one.
+        if (synchronized(model.lock) { foldedOptions?.contains(row) } == true) return
         if (active.supportsServerScroll) {
             active.scroll(up, lines, column, row)
         } else {
@@ -358,6 +363,7 @@ class TerminalController internal constructor(
             generation++
             promptOptions = PromptOptions()
             model.prompt = null
+            foldedOptions = null
             appearance.lost()
         }
         stableJob?.cancel()
@@ -386,6 +392,7 @@ class TerminalController internal constructor(
         }
         val (options, place) = appearance.read(read.first, read.second, rows)
         model.prompt = place
+        foldedOptions = foldedOptions(rows)
         // Only publish a change, so Compose doesn't recompose on every frame.
         if (options != promptOptions) promptOptions = options
     }

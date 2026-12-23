@@ -11,6 +11,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -20,35 +21,53 @@ import androidx.compose.ui.input.pointer.pointerInput
  * A click that does what its button did when it was pressed, not when it is let go: an agent's prompt can
  * change under a finger, and the button would answer the new one. Put [modifier] before the `clickable`, or
  * on the component that has one, and call this as its `onClick`.
+ *
+ * TalkBack can click while a finger or a key is down. That does what the button does now, and the release
+ * then does nothing: it would be a second action, on whatever the first one brought up.
  */
 @Stable
 internal class PressedClick(internal var latest: () -> Unit) : () -> Unit {
-    private var pressed: (() -> Unit)? = null
+    /** [done]: it has had its action. */
+    private class Press(val action: () -> Unit) { var releasing = false; var done = false }
+
+    private var finger: Press? = null
+    private var key: Press? = null
 
     val modifier: Modifier = Modifier
-        .onFocusChanged { if (!it.hasFocus) pressed = null }
+        .onFocusChanged { if (!it.hasFocus) key = null }
         .onPreviewKeyEvent {
-            if (it.type == KeyEventType.KeyDown && it.key in ClickKeys && it.nativeKeyEvent.repeatCount == 0) pressed = latest
+            if (it.key in ClickKeys) when {
+                it.type == KeyEventType.KeyUp -> key?.releasing = true
+                it.nativeKeyEvent.repeatCount == 0 -> key = Press(latest)
+            }
             false
         }
+        // A release that clicked doesn't get here.
+        .onKeyEvent { if (it.key in ClickKeys && it.type == KeyEventType.KeyUp) key = null; false }
         .pointerInput(this) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                pressed = latest
+                val press = Press(latest)
+                finger = press
                 try {
-                    // The click comes with the finger's release, before this pass of it.
-                    while (awaitPointerEvent(PointerEventPass.Final).changes.any { it.pressed }) Unit
+                    // The click comes with the finger's release, between these two passes of it.
+                    while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) Unit
+                    press.releasing = true
+                    awaitPointerEvent(PointerEventPass.Final)
                 } finally {
-                    pressed = null
+                    finger = null
                 }
             }
         }
 
     override fun invoke() {
-        // Without a press, as from TalkBack, it is what the button does now.
-        val action = pressed ?: latest
-        pressed = null
-        action()
+        val released = finger?.takeIf { it.releasing } ?: key?.takeIf { it.releasing }
+        // Without a release, as from TalkBack, it is what the button does now.
+        val press = released ?: finger ?: key
+        if (key?.releasing == true) key = null
+        if (press?.done == true) return
+        press?.done = true
+        (released?.action ?: latest)()
     }
 }
 

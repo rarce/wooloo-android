@@ -1,5 +1,8 @@
 package dev.herdroid.ui.session
 
+import dev.herdroid.ui.terminal.capturedScreens
+import dev.herdroid.ui.terminal.claudeMultiSelectScreen
+import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
@@ -25,7 +28,7 @@ class PanePromptTest {
     private var reads = 0
     private val sent = mutableListOf<String>()
     private var rows = 50
-    private val prompt = PanePrompt({ rows }) { lines -> assertEquals(rows, lines); reads++; screen }
+    private val prompt = PanePrompt({ rows }) { lines -> assertTrue("$lines", if (rows > 0) lines == rows else lines > 0); reads++; screen }
     private val yes = QuickReply("1 Yes", "1")
 
     private val state get() = prompt.state as? PanePrompt.State.Shown
@@ -96,10 +99,49 @@ class PanePromptTest {
             val cancels = key.input in CancelInputs
             assertEquals(key.label, cancels, send(key, seen = null).isSuccess)
             assertEquals(key.label, if (cancels) listOf(key.input) else emptyList<String>(), sent)
-            // Nothing is asked: every key goes.
-            assertTrue(key.label, send(key, seen = null, blocked = false).isSuccess)
         }
         assertEquals("nothing was read for it", 0, reads)
+    }
+
+    /** Claude's empty input box, one with a draft, an answer with a numbered list, and a shell. */
+    @Test fun withNothingAskedEveryKeyGoes() = runTest {
+        val screens = capturedScreens("no-prompt")
+        assertEquals(12, screens.size)
+        for (height in listOf(rows, 0)) for ((name, drawn) in screens) {
+            rows = height
+            sent.clear()
+            screen = Result.success(drawn.joinToString("\n"))
+            for (key in AgentKeyReplies) assertTrue("$name ${key.label}", send(key, seen = null, blocked = false).isSuccess)
+            assertEquals(name, AgentKeyReplies.map { it.input }, sent)
+        }
+    }
+
+    /** Claude's prompts at every width, folded and scrolled ones too, most of which can't be shown. */
+    @Test fun aPromptTheStatusDoesNotTellOfYetGetsNoAnswer() = runTest {
+        val screens = capturedScreens("claude-labels") + capturedScreens("claude-scrolled") +
+            listOf("01-initial", "08-focus-next", "12-review", "20-single-initial", "40-focus-chat", "50-focus-type").associateWith(::claudeMultiSelectScreen)
+        assertEquals(65 + 14 + 6, screens.size)
+        for (height in listOf(rows, 0)) for ((name, drawn) in screens) for (key in AgentKeyReplies) {
+            rows = height
+            sent.clear()
+            screen = Result.success(drawn.joinToString("\n"))
+            val cancels = key.input in CancelInputs
+            val result = send(key, seen = null, blocked = false)
+            assertEquals("$name ${key.label}", if (cancels) listOf(key.input) else emptyList<String>(), sent)
+            if (!cancels) assertTrue("$name ${key.label}", result.exceptionOrNull() is UnseenPromptException)
+        }
+    }
+
+    @Test fun aPaneThatCannotBeReadGetsNoAnswer() = runTest {
+        screen = Result.failure(IOException("offline"))
+        for (height in listOf(rows, 0)) for (key in AgentKeyReplies) {
+            rows = height
+            sent.clear()
+            val cancels = key.input in CancelInputs
+            assertEquals(key.label, if (cancels) null else "offline",
+                send(key, seen = null, blocked = false).exceptionOrNull()?.message)
+            assertEquals(key.label, if (cancels) listOf(key.input) else emptyList<String>(), sent)
+        }
     }
 
     @Test fun anUnrecognizedPromptIsReadAgainBeforeGivingUp() = runTest {

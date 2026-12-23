@@ -185,6 +185,40 @@ private fun hasInputBox(rows: List<String>): Boolean = (1 until rows.size).any {
     isScreenRule(rows[it - 1].trimEnd()) && rows[it].startsWith("❯") && !focusedItem.matches(rows[it])
 }
 
+/**
+ * Where on the [screen]'s rows Claude lists options without room for all: an arrow stands before an option
+ * where the list goes on ("↓ 3. No"), or their count follows it ("+2 more options"). There, unlike anywhere
+ * else on its prompts, the mouse wheel moves the selection. Null unless that is at the bottom of the screen.
+ */
+internal fun foldedOptions(screen: List<String>): IntRange? {
+    val rows = aboveScrolledNotice(screen)
+    val anchor = rows.indexOfLast(markedOption::containsMatchIn)
+    if (anchor < 0) return null
+    val column = rows[anchor].indexOfFirst(Char::isDigit)
+    fun listed(row: String) = row.isNotBlank() && (indentOf(row) > column || row.indexOfFirst(Char::isDigit) == column &&
+        listedOption.containsMatchIn(row))
+    val first = (anchor downTo 0).takeWhile { listed(rows[it]) }.last { listedOption.containsMatchIn(rows[it]) }
+    val last = (anchor..rows.lastIndex).takeWhile { listed(rows[it]) }.last()
+    val folded = (first..last).any { foldedOption.containsMatchIn(rows[it]) } || rows.getOrNull(last + 1)?.let(moreOptions::containsMatchIn) == true
+    return (first..last).takeIf { folded && rows.drop(last + 1).count { it.isNotBlank() } <= MAX_ROWS_BELOW_PROMPT }
+}
+
+private val listedOption = Regex("""^\s*[❯↑↓]?\s*\d+\.\s""")
+private val markedOption = Regex("""^\s*[❯↑↓]\s*\d+\.\s""")
+private val foldedOption = Regex("""^\s*[↑↓]\s*\d+\.\s""")
+private val moreOptions = Regex("""^\s*\+\d+ more\b""")
+
+/** Drawn by Claude over the end of the last row while its screen is scrolled up. */
+private const val SCROLLED_NOTICE = "Waiting for your answer (ctrl+end) ↓"
+
+/** [rows] as far as [SCROLLED_NOTICE], which isn't part of the prompt and hides what is under it. */
+private fun aboveScrolledNotice(rows: List<String>): List<String> {
+    val last = rows.indexOfLast { it.isNotBlank() }
+    if (last < 0 || SCROLLED_NOTICE !in rows[last]) return rows
+    val left = rows[last].substringBefore(SCROLLED_NOTICE)
+    return rows.take(last) + listOfNotNull(left.takeIf { it.isNotBlank() })
+}
+
 // "❯ 1. Yes", "  2) No": an optional focus marker, a single-key number and a label.
 private val promptItem = Regex("""(?:([❯›>])\s*)?([1-9])[.)]\s+(\S.*?)""")
 // Claude Code's multi-select items: "[ ] Option", "[✔] Option".
@@ -318,7 +352,7 @@ private class LocatedPrompt(
 private fun locatePrompt(
     rows: Sequence<String>, unwrapped: Boolean = false, screenColumns: Int? = null, color: ((Int, Int) -> Any)? = null,
 ): LocatedPrompt {
-    val raw = rows.toList()
+    val raw = aboveScrolledNotice(rows.toList())
     val lines = raw.map(::unboxed)
     // What the program wraps to: the rules Claude draws across the screen (and the demo too), or else
     // the screen's width. A row inside a box ends at its border.
@@ -596,6 +630,15 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
     val question = raw.subList(top + 1, end + 1).map { if (isInnerRule(it) || isScreenRule(it)) " " + it.trim().take(4) else it }
     return ScreenPrompt(located.prompt, question.joinToString("\n").trimIndent(),
         raw.subList(top + 1, located.lastRow + 1).joinToString("\n"))
+}
+
+/**
+ * Whether [text], read as for [parseScreenPrompt], may end in a prompt: also one that isn't known well enough to
+ * show it, for a key that would answer it unseen.
+ */
+internal fun mayShowPrompt(text: String): Boolean {
+    val rows = text.removeSuffix("\n").lines().map { it.trimEnd().replace('\u00a0', ' ') }
+    return locatePrompt(rows.asSequence(), unwrapped = true).prompt.options.isNotEmpty() || foldedOptions(rows) != null
 }
 
 private fun isScreenRule(row: String) = row.length >= MIN_RULE_WIDTH && row.all { it == '─' }

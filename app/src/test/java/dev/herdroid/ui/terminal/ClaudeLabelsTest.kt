@@ -8,6 +8,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
+ * The rows of every screen in the resource prompts/[file].json, by name, which ends in its columns, or columns
+ * "x" rows.
+ */
+internal fun capturedScreens(file: String): Map<String, List<String>> {
+    val screens: Map<String, List<String>> = Json.decodeFromString(ClaudeLabelsTest::class.java.getResource("/prompts/$file.json")!!.readText())
+    return screens.mapValues { (name, rows) ->
+        val emulator = TerminalEmulator(name.substringAfterLast('-').substringBefore('x').toInt(), rows.size)
+        emulator.feed(rows.joinToString("\r\n"))
+        (0 until emulator.rows).map(emulator::rowText)
+    }
+}
+
+/**
  * Labels read from Claude Code 2.1.357's own prompts, captured with their colors at many widths
  * ("chain-56" is 56 columns wide): whole at every one, and never with a description in them.
  */
@@ -52,6 +65,30 @@ class ClaudeLabelsTest {
     @Test fun aPermissionsLabelsAreWholeAtEveryWidth() = check(setOf("chain", "touch", "npm"), colors = true)
     @Test fun andWithoutColors() = check(setOf("chain", "touch", "npm"), colors = false)
     @Test fun aQuestionsLabelsAreWholeAndWithoutTheirDescriptions() = check(setOf("ask", "multi"), colors = true)
+
+    /** Scrolled up one row, Claude draws "Waiting for your answer (ctrl+end) ↓" over the end of its last one. */
+    @Test fun theNoticeOfAScrolledScreenIsNotPartOfTheLastLabel() {
+        val scrolled: Map<String, List<String>> = Json.decodeFromString(javaClass.getResource("/prompts/claude-scrolled.json")!!.readText())
+        val made = "Yes, and allow access to /home/tester and touch /home/tester/made commands"
+        val bash = listOf("Yes", made, auto, "No")
+        val whole = mapOf("bash-56x16" to bash, "bash-56x13" to bash, "bash-40x20" to bash, "bash-40x14" to bash, "bash-110x12" to bash,
+            "ask-56x16" to listOf("Three", "One", "Flag", "Type something else"),
+            "ask-40x20" to listOf("Three", "One", "Flag", "Type something else"))
+        assertEquals(14, scrolled.size)
+        for ((name, rows) in scrolled) for (colors in listOf(true, false)) {
+            val (columns, _) = name.substringAfter('-').split('x').map(String::toInt)
+            val emulator = TerminalEmulator(columns, rows.size)
+            emulator.feed(rows.joinToString("\r\n"))
+            val text = (0 until emulator.rows).map(emulator::rowText)
+            assertTrue(name, "Waiting for your answer (ctrl+end) ↓" in text.last { it.isNotBlank() })
+            val options = if (colors) readPrompt(text, columns) { row, column -> emulator.fgAt(column, row) }.first.options
+                else parsePrompt(text.asSequence()).options
+            assertTrue("$name: $options", options.none { "Waiting" in it.label })
+            whole[name]?.let { assertEquals(name, it, options.map(PromptOption::label)) }
+            // What the notice hides could be more of it.
+            if (colors && name in whole && "more" !in text.last { it.isNotBlank() }) assertTrue(name, options.last().partial)
+        }
+    }
 
     @Test fun aRowThatLooksLikeAnItemIsPartOfThePermissionAboveIt() {
         val rows = listOf(" Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and don't ask again for make -j",
