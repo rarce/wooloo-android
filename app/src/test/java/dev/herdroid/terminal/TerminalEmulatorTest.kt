@@ -195,4 +195,42 @@ class TerminalEmulatorTest {
         )
         assertEquals("https://example.com/\uFFFD", emu.linkAt(0, 1))
     }
+
+    // What Claude Code had drawn when herdr-core got 10 and 21 rows in the same instant and it never redrew.
+    private val promptRows = listOf(
+        "❯ GOBASH 9", "", "─".repeat(56), " Bash command", " Create a marker file", "╌".repeat(56),
+        " touch made-by-agent && ls -la", "  /home/tester", "╌".repeat(56), " Do you want to proceed?", " ❯ 1. Yes",
+        "   2. Yes, and allow access to /home/tester and touch", "      /home/tester/made-by-agent commands",
+        "   3. Yes, and switch to auto mode", "   4. No", "", " tab to amend · esc to cancel",
+    )
+
+    @Test fun shrinkingAndGrowingBackKeepsTheLastRowsWithoutARedraw() {
+        val emu = TerminalEmulator(56, 17)
+        emu.feed("\u001b[?1049h\u001b[?25l" + promptRows.joinToString("\r\n"))
+        emu.resize(56, 10)
+        assertEquals(promptRows.takeLast(10), (0 until 10).map(emu::rowText))
+        emu.resize(56, 17)
+        assertEquals(promptRows.takeLast(10) + List(7) { "" }, (0 until 17).map(emu::rowText))
+        assertEquals(9, emu.cursorY)
+    }
+
+    @Test fun shrinkingDropsBlankRowsBelowTheCursorFirst() {
+        val emu = TerminalEmulator(10, 6)
+        emu.feed("one\r\ntwo\r\n$ ")
+        emu.resize(10, 4)
+        assertEquals(listOf("one", "two", "$", ""), (0 until 4).map(emu::rowText))
+        assertEquals(2, emu.cursorY)
+        emu.resize(10, 2)
+        assertEquals(listOf("two", "$"), (0 until 2).map(emu::rowText))
+        assertEquals(1, emu.cursorY)
+    }
+
+    @Test fun leavingTheAlternateScreenAfterAShrinkKeepsThePromptAndItsCursor() {
+        val emu = TerminalEmulator(10, 5)
+        emu.feed("1\r\n2\r\n3\r\n4\r\n$ \u001b[?1049hvim")
+        emu.resize(10, 3)
+        emu.feed("\u001b[?1049l")
+        assertEquals(listOf("3", "4", "$"), (0 until 3).map(emu::rowText))
+        assertEquals(2 to 2, emu.cursorX to emu.cursorY)
+    }
 }
