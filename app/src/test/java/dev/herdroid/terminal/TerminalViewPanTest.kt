@@ -114,6 +114,55 @@ class TerminalViewPanTest {
         assertEquals(0, view.cellAt(5f, 1f).second)
     }
 
+    private fun rows(count: Int) = (1..count).joinToString("\r\n") { "row $it" } + "\u001b[?25l"
+
+    @Test fun aCoveredBottomMovesTheScreenUpWithoutChangingTheGrid() {
+        view.panWide = false
+        val grid = view.currentGrid()
+        val (cols, rows) = grid
+        view.model.applyFrame(cols, rows, true, rows(rows).toByteArray())
+        val bottom = 400f - 4f
+        assertEquals(rows - 1, view.cellAt(5f, bottom).second)
+        view.coveredBottom = 150
+        assertEquals("the last row is above the bar", rows - 1, view.cellAt(5f, bottom - 150f).second)
+        assertTrue(view.cellAt(5f, 1f).second > 0)
+        assertEquals(grid, view.currentGrid())
+        view.coveredBottom = 0
+        assertEquals(0, view.cellAt(5f, 1f).second)
+    }
+
+    @Test fun aShortScreenStaysAboveTheBarWhereItWas() {
+        view.panWide = false
+        val (cols, rows) = view.currentGrid()
+        view.model.applyFrame(cols, rows, true, rows(4).toByteArray())
+        view.coveredBottom = 150
+        assertEquals("nothing used is covered", 0, view.cellAt(5f, 1f).second)
+    }
+
+    @Test fun aDragShowsTheRowsAboveBeforeItScrolls() {
+        view.panWide = false
+        val (cols, rows) = view.currentGrid()
+        view.model.applyFrame(cols, rows, true, rows(rows).toByteArray())
+        view.coveredBottom = 150
+        drag(200f, 20f, 200f, 120f)
+        assertEquals(emptyList<Boolean>(), scrolls)
+        drag(200f, 20f, 200f, 220f)
+        assertEquals(0, view.cellAt(5f, 1f).second)
+        assertEquals("not even past the first row", emptyList<Boolean>(), scrolls)
+        drag(200f, 20f, 200f, 120f)
+        assertTrue("the next drag scrolls", scrolls.isNotEmpty() && scrolls.all { it })
+        scrolls.clear()
+        drag(200f, 220f, 200f, 120f)
+        assertEquals("and back down first too", emptyList<Boolean>(), scrolls)
+        assertTrue(view.cellAt(5f, 1f).second > 0)
+    }
+
+    @Test fun aWatchedScreenIgnoresTheCoveredBottom() {
+        view.model.applyFrame(20, 200, true, ("\r\n".repeat(199) + "end").toByteArray())
+        view.coveredBottom = 150
+        assertEquals(199, view.cellAt(5f, 399f).second)
+    }
+
     private fun cellWidthOf(v: TerminalView): Float {
         // Column 1 starts one cell in: find it by probing.
         var x = 0f

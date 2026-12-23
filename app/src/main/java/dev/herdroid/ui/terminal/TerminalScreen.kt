@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -120,6 +122,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -172,6 +176,7 @@ import dev.herdroid.ui.components.FormDialog
 import dev.herdroid.ui.components.ImageAttachments
 import dev.herdroid.ui.components.StatusPill
 import dev.herdroid.ui.components.fadingEdges
+import dev.herdroid.ui.components.verticalFadingEdges
 import dev.herdroid.ui.session.SheetItem
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import dev.herdroid.ui.theme.LocalStatusColors
@@ -420,6 +425,11 @@ private fun TerminalScreenContent(
             snapshot?.let { snap ->
                 pane?.let { PaneSwitcher(snap, it) { id -> paneId = id } }
             }
+            val prompt = if (detectOptions) controller.promptOptions else PromptOptions()
+            val options = prompt.options
+            val claudeReview = claudeAgent && isSubmitMenu(options)
+            val answering = controller.state == PaneState.Live && !controller.readOnly && (claudeReview || blocked)
+            var answersHeight by remember { mutableStateOf(0) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 key(controller) {
                 AndroidView(
@@ -435,6 +445,7 @@ private fun TerminalScreenContent(
                         terminalView = view
                         view.panWide = controller.readOnly
                         view.fitScreen = fitScreen
+                        view.coveredBottom = if (answering) answersHeight else 0
                         view.inputMode = inputMode
                         view.inputEnabled = retainInputFocus
                         view.retainInputFocus = retainInputFocus
@@ -475,20 +486,24 @@ private fun TerminalScreenContent(
                     onWatch = { controller.open(observeOnly = true) },
                     onRetry = { controller.open() },
                     onBack = onBack)
+                // Over the terminal, never beside it: their height follows what the pane shows, so if
+                // it resized the pane, an agent that folds its list to fit would loop forever.
+                if (answering) {
+                    QuickAnswersBar(
+                        Modifier.align(Alignment.BottomCenter).onSizeChanged { answersHeight = it.height },
+                        question = prompt.question,
+                    ) {
+                        QuickAnswers(options.ifEmpty { FallbackAnswers }, prompt.advance.takeIf { options.isNotEmpty() },
+                            fromScreen = options.isNotEmpty(), claude = claudeAgent, lock = answerLock,
+                            current = { if (detectOptions) controller.promptOptions else PromptOptions() },
+                            onAnswer = { terminalView?.sendRaw(it) == true })
+                    }
+                }
                 // Over the top rows of the terminal: the switcher, quick answers, extra keys and the
                 // prompt at the bottom of the pane stay visible and usable.
                 SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) { data ->
                     TerminalSnackbar(data)
                 }
-            }
-            val prompt = if (detectOptions) controller.promptOptions else PromptOptions()
-            val options = prompt.options
-            val claudeReview = claudeAgent && isSubmitMenu(options)
-            if (controller.state == PaneState.Live && !controller.readOnly && (claudeReview || blocked)) {
-                QuickAnswers(options.ifEmpty { FallbackAnswers }, prompt.advance.takeIf { options.isNotEmpty() },
-                    fromScreen = options.isNotEmpty(), claude = claudeAgent, lock = answerLock,
-                    current = { if (detectOptions) controller.promptOptions else PromptOptions() },
-                    onAnswer = { terminalView?.sendRaw(it) == true })
             }
             if (controller.state == PaneState.Live && controller.readOnly) {
                 WatchingBar(controller.controlMoved, onTakeControl = { controller.takeControl() })
@@ -1141,6 +1156,30 @@ internal suspend fun presentAlerts(
         }
     }
 }
+
+/**
+ * Holds the quick answers over the bottom of the terminal, opaque. It takes at most
+ * [QuickAnswersMaxShare] of the terminal's height, so some of the prompt stays in view; taller
+ * answers scroll inside it, with a fade over the edge that has more. Another [question] starts at its
+ * first answer.
+ */
+@Composable
+internal fun QuickAnswersBar(modifier: Modifier = Modifier, question: Any? = null, content: @Composable () -> Unit) {
+    val scroll = remember(question) { ScrollState(0) }
+    // A Surface also keeps taps between the answers from reaching the terminal under it.
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.fillMaxWidth().layout { measurable, constraints ->
+            val max = (constraints.maxHeight * QuickAnswersMaxShare).toInt()
+            val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = max))
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        },
+    ) {
+        Box(Modifier.verticalFadingEdges(scroll).verticalScroll(scroll)) { content() }
+    }
+}
+
+private const val QuickAnswersMaxShare = 2f / 3
 
 /**
  * One-tap answers for a blocked agent's numbered prompt, above the extra keys (which have esc).

@@ -1,5 +1,6 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -28,6 +29,26 @@ fun Modifier.fadingEdges(state: LazyListState, width: Dp = 32.dp): Modifier = th
             drawRect(
                 Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - fade, endX = size.width),
                 topLeft = Offset.Zero,
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }
+
+/** Like [fadingEdges], for the top and bottom of a column scrolled with [state]. Goes before its `verticalScroll`. */
+fun Modifier.verticalFadingEdges(state: ScrollState, height: Dp = 24.dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val fade = height.toPx()
+        if (state.canScrollBackward) {
+            drawRect(
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = 0f, endY = fade),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        if (state.canScrollForward) {
+            drawRect(
+                Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height),
                 blendMode = BlendMode.DstIn,
             )
         }

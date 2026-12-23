@@ -178,6 +178,16 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         }
     }.trimEnd()
 
+    /** The rows down to the last one with something on it: text, a background, an image or the visible cursor. */
+    fun usedRows(): Int {
+        var last = if (cursorVisible) cursorY else -1
+        for (i in text.indices.reversed()) {
+            if (i / cols <= last) break
+            if (text[i].isNotBlank() || bgs[i] != Color.DEFAULT || attrs[i] and Attr.INVERSE != 0) last = i / cols
+        }
+        return last + 1
+    }
+
     /** Answers to queries the program made (the kitty graphics query), oldest first; clears them. */
     fun takeReplies(): List<ByteArray> {
         if (replies.isEmpty()) return emptyList()
