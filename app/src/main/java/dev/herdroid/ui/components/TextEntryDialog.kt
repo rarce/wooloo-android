@@ -1,5 +1,6 @@
 package dev.herdroid.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,6 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.onFocusedBoundsChanged
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
@@ -27,19 +31,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.flow.first
@@ -80,17 +86,25 @@ fun TextEntryDialog(
                 tonalElevation = AlertDialogDefaults.TonalElevation,
             ) {
                 BoxWithConstraints(Modifier.padding(horizontal = 24.dp)) {
-                    // The margins, the buttons and one field with its label.
-                    val pinned = maxHeight >= 168.dp + with(LocalDensity.current) { 64.sp.toDp() }
+                    // The margins, the buttons and one field with its label. Scaled in proportion to the text, not as sp:
+                    // Android scales large text less than that, but large text also stacks the buttons, and a smaller
+                    // limit left less room than a field between them and the title.
+                    val pinned = maxHeight >= 168.dp + 64.dp * LocalDensity.current.fontScale
                     // Scrolled along when room is that short, so that it isn't spent on margins.
                     val margins = Modifier.padding(vertical = 24.dp)
+                    // Whenever the room changes, once: scrolling away afterwards is left alone.
+                    val field = remember { FocusedField() }
+                    LaunchedEffect(maxWidth, maxHeight) {
+                        withFrameNanos {} // once laid out in it
+                        field.show()
+                    }
                     // Crossing that limit moves the buttons to another parent: a press or key focus on one is lost
                     // then. Keeping them the same nodes meant changing which column scrolls, which left the field being
                     // typed in out of view.
                     Column(if (pinned) margins else Modifier) {
                         Column(
                             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                                .then(if (pinned) Modifier else margins),
+                                .then(if (pinned) Modifier else margins).then(field.modifier),
                         ) {
                             CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
                                 Text(title, Modifier.padding(bottom = 16.dp), style = MaterialTheme.typography.headlineSmall)
@@ -125,6 +139,27 @@ internal fun rememberFocusOnceWindowFocused(focus: FocusRequester): Modifier {
         if (!chosen) focus.requestFocus()
     }
     return remember { Modifier.onFocusChanged { chosen = chosen || it.hasFocus } }
+}
+
+/**
+ * The field focused in a dialog's content, to bring back into view when the room changes: the keyboard opening, a
+ * rotation. Scrolling alone left it under the keyboard when the room shrank on a small screen; likely because it keeps
+ * a focused child in view only when that was wholly in view before, and a smaller room had already cut this one.
+ */
+private class FocusedField {
+    private var content: LayoutCoordinates? = null
+    private var focused: LayoutCoordinates? = null
+    private val requester = BringIntoViewRequester()
+
+    @OptIn(ExperimentalFoundationApi::class)
+    val modifier = Modifier.onPlaced { content = it }.onFocusedBoundsChanged { focused = it }
+        .bringIntoViewRequester(requester)
+
+    suspend fun show() {
+        val content = content?.takeIf { it.isAttached } ?: return
+        val focused = focused?.takeIf { it.isAttached } ?: return
+        requester.bringIntoView(content.localBoundingBoxOf(focused))
+    }
 }
 
 /** Side by side at the end, or one above the other when they don't fit, the confirming one first: as in an AlertDialog. */

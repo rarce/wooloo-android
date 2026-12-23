@@ -21,7 +21,10 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import dev.herdroid.WoolooMobileApp
+import dev.herdroid.connection.UserPrompt
 import dev.herdroid.ui.hosts.ImportKeyForm
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.rules.TemporaryFolder
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +44,7 @@ import org.robolectric.shadows.ShadowDialog
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = WoolooMobileApp::class, qualifiers = "w393dp-h851dp-port")
 class TextEntryDialogLayoutTest {
+    @get:Rule val temporary = TemporaryFolder()
     @get:Rule val compose = createComposeRule()
 
     private val density get() = RuntimeEnvironment.getApplication().resources.displayMetrics.density
@@ -91,15 +95,25 @@ class TextEntryDialogLayoutTest {
         assertTrue(compose.onNodeWithText("Line 0").fetchSemanticsNode().scrolls())
     }
 
-    /** Import key on a screen of [width]×[height] dp, its Passphrase focused before the keyboard opens. */
-    private fun passphrase(width: Int, height: Int, font: Float) {
+    /** [dialog] on a screen of [width]×[height] dp, its field [label] focused before the keyboard opens. */
+    private fun focusIn(width: Int, height: Int, font: Float, label: String, dialog: @Composable () -> Unit) {
         RuntimeEnvironment.setQualifiers("w${width}dp-h${height}dp-" + if (width > height) "land" else "port")
         RuntimeEnvironment.setFontScale(font)
-        compose.setContent { WoolooMobileTheme { ImportKeyForm(onDismiss = {}) { _, _, _ -> } } }
+        compose.setContent { WoolooMobileTheme { dialog() } }
         compose.waitForIdle()
         keyboard(0)
-        compose.onNode(hasSetTextAction() and hasText("Passphrase (if any)")).performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText(label)).performScrollTo().performClick()
         compose.waitForIdle()
+    }
+
+    /** Import key, its Passphrase focused. */
+    private fun passphrase(width: Int, height: Int, font: Float) =
+        focusIn(width, height, font, "Passphrase (if any)") { ImportKeyForm(onDismiss = {}) { _, _, _ -> } }
+
+    private fun password(width: Int, height: Int, font: Float) {
+        val connection = unstartedConnection(temporary.newFolder())
+        val prompt = UserPrompt.Password("test@dev.example.test", CompletableDeferred())
+        focusIn(width, height, font, "Password") { ConnectionPrompts(connection, prompt) }
     }
 
     /** The focused field lies whole between the status bar and a keyboard [keyboardDp] tall, on a screen [height] dp tall. */
@@ -141,6 +155,50 @@ class TextEntryDialogLayoutTest {
         passphrase(393, 851, 2f)
         keyboard(600)
         typeAndCheck(851, 600, "portrait, text 2.0")
+    }
+
+    // A small phone with large text: the room shrinks a long way without crossing the limit for pinning the buttons.
+    @Test fun onASmallScreenThePassphraseStaysInViewStepByStep() {
+        passphrase(320, 568, 2f)
+        for (dp in 20..300 step 20) keyboard(dp)
+        typeAndCheck(568, 300, "Import key, small screen, animated")
+    }
+
+    @Test fun onASmallScreenThePassphraseStaysInViewAtOnce() {
+        passphrase(320, 568, 2f)
+        keyboard(300)
+        typeAndCheck(568, 300, "Import key, small screen, one step")
+    }
+
+    @Test fun onASmallScreenThePasswordStaysInViewStepByStep() {
+        password(320, 568, 2f)
+        for (dp in 20..300 step 20) keyboard(dp)
+        typeAndCheck(568, 300, "Password, small screen, animated")
+    }
+
+    @Test fun onASmallScreenThePasswordStaysInViewAtOnce() {
+        password(320, 568, 2f)
+        keyboard(300)
+        typeAndCheck(568, 300, "Password, small screen, one step")
+    }
+
+    @Test fun scrollingAwayFromTheFocusedFieldIsLeftAlone() {
+        passphrase(320, 568, 2f)
+        keyboard(300)
+        assertFocusedFieldShown(568, 300, "before scrolling away")
+        val field = compose.onNode(hasSetTextAction() and isFocused())
+        val scroller = generateSequence(field.fetchSemanticsNode().parent) { it.parent }
+            .first { it.config.getOrNull(SemanticsActions.ScrollBy) != null }
+        // Back up to the title, by hand.
+        compose.runOnIdle { scroller.config[SemanticsActions.ScrollBy].action!!(0f, -10_000f) }
+        compose.waitForIdle()
+        val top = { compose.onNodeWithText("Import private key").fetchSemanticsNode().positionOnScreen.y }
+        val scrolledTo = top()
+        repeat(10) { compose.mainClock.advanceTimeByFrame() }
+        compose.waitForIdle()
+        assertEquals("the dialog scrolled back to the field", scrolledTo, top(), 0.5f)
+        assertEquals("the field should stay out of view", 0f,
+            field.fetchSemanticsNode().boundsInRoot.height, 0.5f)
     }
 
     @Test fun emptyButtonSlotsAreLaidOut() {
