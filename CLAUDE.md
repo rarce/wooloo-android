@@ -88,7 +88,8 @@ lint/format tooling configured beyond `kotlin.code.style=official`. Dependencies
 - `TerminalView` is a Canvas renderer plus the IME bridge (turns keyboard composition into keystrokes) and
   gestures (scroll → herdr scrollback, pinch → resize remote pane, tap → mouse click).
 - `KeyEncoder` maps keys/modifiers to terminal byte sequences. `TerminalController` ties a `TerminalStream`
-  to the emulator and exposes `PaneState` (busy/closed/takeover) to `TerminalScreen`.
+  to the emulator and exposes `PaneState` (`WaitingForLayout`, `Opening`, `Live`, `Busy` when another client
+  controls the pane, `Offline`, `Closed`) to `TerminalScreen`.
 
 ### Updates (`update/`)
 
