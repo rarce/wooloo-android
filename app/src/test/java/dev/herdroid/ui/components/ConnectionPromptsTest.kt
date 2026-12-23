@@ -35,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 /** A connection that is never started: it has no snapshot, and only takes answers. */
@@ -61,11 +62,13 @@ class ConnectionPromptsTest {
         val second = UserPrompt.Password("test@dev.example.test", CompletableDeferred())
         var prompt by mutableStateOf(first)
         compose.setContent { WoolooMobileTheme { ConnectionPrompts(connection, prompt) } }
+        compose.runOnIdle { ShadowDialog.getLatestDialog().windowFocus(true) }
         // Before typing, which would focus the field itself.
         compose.onNode(hasSetTextAction()).assertIsFocused().performTextInput("one")
         compose.onNodeWithText("Connect").assertIsEnabled()
 
         compose.runOnIdle { prompt = second }
+        compose.runOnIdle { ShadowDialog.getLatestDialog().windowFocus(true) }
         // Only a typed password can be sent.
         compose.onNodeWithText("Connect").assertIsNotEnabled()
         compose.onNode(hasSetTextAction()).assertIsFocused().performTextInput("two")
