@@ -38,8 +38,8 @@ class PanePromptTest {
 
     private val state get() = prompt.state as? PanePrompt.State.Shown
     private val shown: ScreenPrompt? get() = state?.screen
-    private suspend fun send(reply: QuickReply, seen: PanePrompt.State.Shown? = state, blocked: Boolean = true) =
-        prompt.send(reply, seen, blocked) { sent += it; Result.success(Unit) }
+    private suspend fun send(reply: QuickReply, seen: PanePrompt.State.Shown? = state, blocked: Boolean = true, claude: Boolean = true) =
+        prompt.send(reply, seen, { blocked }, claude) { sent += it; Result.success(Unit) }
 
     @Test fun anAnswerGoesOutWhileItsPromptIsStillThere() = runTest {
         prompt.refresh()
@@ -150,7 +150,7 @@ class PanePromptTest {
     @Test fun aSlowPaneIsSaidToBeCheckedAndGivenUpInFiveSeconds() = runTest {
         val pane = CompletableDeferred<Result<String>>()
         val prompt = PanePrompt({ 50 }) { pane.await() }
-        suspend fun press(key: QuickReply) = prompt.send(key, null, blocked = false) { sent += it; Result.success(Unit) }
+        suspend fun press(key: QuickReply) = prompt.send(key, null, { false }) { sent += it; Result.success(Unit) }
         val first = async { press(enter) }
         testScheduler.advanceTimeBy(400)
         assertFalse(prompt.checking)
@@ -169,10 +169,10 @@ class PanePromptTest {
 
     @Test fun aKeyBeingCheckedDoesNotOutliveACancelOrTheSheet() = runTest {
         for (abandon in listOf<suspend (PanePrompt) -> Unit>(
-            { it.abandonCheck() }, { it.send(QuickReply("Esc", "\u001b"), null, blocked = false) { Result.success(Unit) } })) {
+            { it.abandonCheck() }, { it.send(QuickReply("Esc", "\u001b"), null, { false }) { Result.success(Unit) } })) {
             val pane = CompletableDeferred<Result<String>>()
             val prompt = PanePrompt({ 50 }) { pane.await() }
-            val first = async { prompt.send(enter, null, blocked = false) { sent += it; Result.success(Unit) } }
+            val first = async { prompt.send(enter, null, { false }) { sent += it; Result.success(Unit) } }
             testScheduler.advanceTimeBy(1_000)
             abandon(prompt)
             assertFalse(prompt.checking)
@@ -180,6 +180,66 @@ class PanePromptTest {
             assertTrue(first.await().exceptionOrNull() is UncheckedReplyException)
             assertEquals(emptyList<String>(), sent)
         }
+    }
+
+    /** The pane read for a key is from before the question; the agent's status, or the sheet, knows better by its end. */
+    @Test fun aQuestionThatComesWhileTheKeyIsCheckedGetsNoAnswer() = runTest {
+        for (refreshed in listOf(true, false)) {
+            val reads = mutableListOf<CompletableDeferred<Result<String>>>()
+            val prompt = PanePrompt({ 50 }) { CompletableDeferred<Result<String>>().also(reads::add).await() }
+            var blocked = false
+            val tap = async { prompt.send(enter, null, { blocked }) { sent += it; Result.success(Unit) } }
+            testScheduler.runCurrent()
+            if (refreshed) {
+                val refresh = launch { prompt.refresh() }
+                testScheduler.runCurrent()
+                reads[1].complete(Result.success(asking("npm test")))
+                refresh.join()
+                assertTrue(prompt.state is PanePrompt.State.Shown)
+            } else blocked = true
+            reads[0].complete(Result.success("$ "))
+            assertTrue("refreshed $refreshed", tap.await().isFailure)
+            assertEquals(emptyList<String>(), sent)
+        }
+    }
+
+    @Test fun anAnswerBeingConfirmedDoesNotGoToAPromptAskedMeanwhileInTheSameWords() = runTest {
+        val reads = mutableListOf<CompletableDeferred<Result<String>>>()
+        val prompt = PanePrompt({ 50 }) { CompletableDeferred<Result<String>>().also(reads::add).await() }
+        val first = launch { prompt.refresh() }
+        testScheduler.runCurrent()
+        reads[0].complete(Result.success(asking("npm test")))
+        first.join()
+        val shown = prompt.state as PanePrompt.State.Shown
+        val tap = async { prompt.send(yes, shown, { true }) { sent += it; Result.success(Unit) } }
+        testScheduler.runCurrent()
+        // The status tells of the next one, which waits for its turn to read.
+        val second = launch { prompt.refresh() }
+        testScheduler.runCurrent()
+        reads[1].complete(Result.success(asking("npm test")))
+        assertTrue(tap.await().exceptionOrNull() is PromptChangedException)
+        assertEquals(emptyList<String>(), sent)
+        testScheduler.runCurrent()
+        reads[2].complete(Result.success(asking("npm test")))
+        second.join()
+        assertTrue(prompt.state is PanePrompt.State.Shown)
+    }
+
+    @Test fun aPossibleQuestionIsLookedForAgainByTheNextKey() = runTest {
+        screen = Result.success("Pick one\n❯ 1. Fix a\n  2. Fix b")
+        assertTrue(send(enter, seen = null, blocked = false).exceptionOrNull() is UnseenPromptException.Possible)
+        assertTrue(prompt.found)
+        screen = Result.success("$ ")
+        assertTrue(send(enter, seen = null, blocked = false).isSuccess)
+        assertFalse(prompt.found)
+        assertEquals(listOf("\r"), sent)
+    }
+
+    /** Only Claude's is known: another program can draw a menu like that. */
+    @Test fun anotherAgentsMenuIsNotTakenForAnInputBox() = runTest {
+        screen = Result.success(capturedScreens("no-prompt").getValue("claude-draftlist-56x30").joinToString("\n"))
+        assertTrue(send(enter, seen = null, blocked = false, claude = false).exceptionOrNull() is UnseenPromptException.Possible)
+        assertTrue(send(enter, seen = null, blocked = false, claude = true).isSuccess)
     }
 
     @Test fun aPaneThatCannotBeReadGetsNoAnswer() = runTest {
@@ -221,7 +281,7 @@ class PanePromptTest {
     @Test fun aFailedDeliveryKeepsThePrompt() = runTest {
         prompt.refresh()
         val seen = state
-        assertTrue(prompt.send(yes, seen, blocked = true) { Result.failure(IOException("lost")) }.isFailure)
+        assertTrue(prompt.send(yes, seen, { true }) { Result.failure(IOException("lost")) }.isFailure)
         assertEquals(seen, state)
     }
 }

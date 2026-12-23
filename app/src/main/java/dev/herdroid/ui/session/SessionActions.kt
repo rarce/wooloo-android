@@ -173,6 +173,7 @@ internal fun SessionOverlays(
         DisposableEffect(prompt) { onDispose { prompt.abandonCheck() } }
         val state = prompt.state.takeIf { blocked || prompt.found }
         val shown = state as? PanePrompt.State.Shown
+        val claude = isClaudeAgent(agent.agent, agent.displayAgent, pane?.agentName)
         val snackbar = remember(agent.paneId) { SnackbarHostState() }
         DisposableEffect(snackbar) {
             ui.sheetSnackbar = snackbar
@@ -186,10 +187,11 @@ internal fun SessionOverlays(
             isAgent = true,
             question = shown?.screen?.question,
             answers = shown?.let {
-                paneAnswers(it.screen.prompt, isClaudeAgent(agent.agent, agent.displayAgent, pane?.agentName))
+                paneAnswers(it.screen.prompt, claude)
             }.orEmpty(),
             readingPrompt = state == PanePrompt.State.Reading,
             checkingPane = prompt.checking,
+            maybeAsking = !blocked && state == PanePrompt.State.Unrecognized,
             onOpenTerminal = if (state != PanePrompt.State.Unrecognized) null else ({
                 ui.composeFor = null
                 onOpenPane(agent.paneId)
@@ -206,8 +208,8 @@ internal fun SessionOverlays(
                     // The sheet may have closed, reopened or changed agent since the tap, and a
                     // snackbar no host shows never returns: use whichever host is up now.
                     // The agent may have asked something since what is on screen was drawn.
-                    val waiting = (connection.snapshot.value?.agentFor(opened.paneId) ?: agent).agentStatus == AgentStatus.BLOCKED
-                    prompt.send(reply, shown, waiting) { sendQuickReply(agent.paneId, it) }.onSuccess {
+                    fun waiting() = (connection.snapshot.value?.agentFor(opened.paneId) ?: agent).agentStatus == AgentStatus.BLOCKED
+                    prompt.send(reply, shown, ::waiting, claude) { sendQuickReply(agent.paneId, it) }.onSuccess {
                         if (blocked) launch { prompt.refresh() }
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {

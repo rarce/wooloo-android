@@ -189,7 +189,8 @@ class ScreenPromptTest {
         }
         for ((name, screen) in offered) {
             // On a narrow screen Claude cuts paths inside a word, which reads as a space.
-            fun text(label: String) = label.replace(" ", "")
+            val narrow = name.substringAfterLast('-').toInt() < 44
+            fun text(label: String) = if (narrow) label.replace(" ", "") else label
             assertEquals(name, expectedLabels.getValue(name.substringBefore('-')).map(::text), screen.prompt.options.map { text(it.label) })
         }
         assertEquals(mapOf("chain" to 13, "touch" to 13, "npm" to 13, "ask" to 4, "multi" to 3),

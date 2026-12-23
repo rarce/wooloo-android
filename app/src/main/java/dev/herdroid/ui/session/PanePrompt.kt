@@ -38,7 +38,10 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     var state by mutableStateOf<State>(State.Reading)
         private set
 
-    /** The pane shows a prompt, in [state], that the agent's status didn't tell of. */
+    /**
+     * The pane may show a prompt that the agent's status didn't tell of: the one in [state], if it is known.
+     * Otherwise the next key looks again, as it may be gone or never have been one.
+     */
     var found by mutableStateOf(false)
         private set
 
@@ -55,6 +58,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
 
     /** Reads the prompt, giving the pane a moment to draw it. */
     suspend fun refresh() {
+        // What it is about to show can be what that key would answer.
+        abandonCheck()
         state = State.Reading
         found = false
         lock.withLock {
@@ -75,11 +80,13 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     /**
      * Sends [reply] with [deliver]. With a prompt [shown] to the user, only if the pane still shows
      * that one: otherwise nothing is sent, and [state] has the new one. The keys that cancel always
-     * go. The others, without a prompt shown, only if the agent isn't [blocked] on one now, nor its pane
-     * may show one its status doesn't tell of yet: then it is [found].
+     * go. The others, without a prompt shown, only if the agent isn't [blocked] on one, nor its pane
+     * may show one its status doesn't tell of yet: then it is [found]. [claude]: its prompts are Claude Code's.
+     *
+     * Reading takes time, and what the user saw can be over by its end: nothing may be decided before it only.
      */
     suspend fun send(
-        reply: QuickReply, shown: State.Shown?, blocked: Boolean, deliver: suspend (String) -> Result<Unit>,
+        reply: QuickReply, shown: State.Shown?, blocked: () -> Boolean, claude: Boolean = false, deliver: suspend (String) -> Result<Unit>,
     ): Result<Unit> {
         if (reply in AgentKeyReplies) {
             if (reply.input in CancelInputs) {
@@ -87,7 +94,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
                 return deliver(reply.input)
             }
             if (shown == null) {
-                val unseen = if (blocked) UnseenPromptException.Waiting() else findUnseen()
+                val unseen = if (blocked()) UnseenPromptException.Waiting() else findUnseen(blocked, claude)
                 return if (unseen == null) deliver(reply.input) else Result.failure(unseen)
             }
         }
@@ -95,6 +102,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
             // Answered already (a second tap), or replaced since the tap.
             if (shown == null || state !== shown) return@withLock Result.failure(PromptChangedException())
             val current = readScreen().getOrElse { return@withLock Result.failure(it) }
+            // Asked anew meanwhile, maybe in the same words.
+            if (state !== shown) return@withLock Result.failure(PromptChangedException())
             if (current != shown.screen) {
                 show(current)
                 return@withLock Result.failure(PromptChangedException())
@@ -108,7 +117,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     }
 
     /** Reads the pane for a prompt the agent's status doesn't tell of. Null without one: a key can go. */
-    private suspend fun findUnseen(): Exception? {
+    private suspend fun findUnseen(blocked: () -> Boolean, claude: Boolean): Exception? {
         if (check != null) return UncheckedReplyException("still checking the last key.")
         val own = Any()
         check = own
@@ -118,11 +127,13 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
                 val slow = launch { delay(CHECK_SHOWN_MS); if (check === own) checking = true }
                 try { withTimeoutOrNull(CHECK_LIMIT_MS) { read(rows.takeIf { it > 0 } ?: UNKNOWN_SCREEN_ROWS) } } finally { slow.cancel() }
             }
+            // The status can be ahead of what was read.
+            if (blocked()) return UnseenPromptException.Waiting()
             if (check !== own) return UncheckedReplyException("something else came first.")
             if (text == null) return UncheckedReplyException("the pane couldn't be read in time.")
             val screen = text.getOrElse { return UncheckedReplyException("the pane couldn't be read (${it.message}).") }
             found = false
-            if (!mayShowPrompt(screen)) return null
+            if (!mayShowPrompt(screen, claude)) return null
             val known = if (rows > 0) parseScreenPrompt(screen, rows) else null
             show(known)
             found = true

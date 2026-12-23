@@ -176,6 +176,8 @@ internal fun ComposerSheet(
     readingPrompt: Boolean = false,
     /** Whether a key that could answer waits until the pane tells if it would: until then, no other. */
     checkingPane: Boolean = false,
+    /** With [onOpenTerminal]: it isn't sure that there is a question, so the keys stay on and look again. */
+    maybeAsking: Boolean = false,
     onOpenTerminal: (() -> Unit)? = null,
     drafts: ComposerDrafts = remember { ComposerDrafts() },
     draftKey: DraftKey = DraftKey("", null, ""),
@@ -320,11 +322,11 @@ internal fun ComposerSheet(
                                 Text("Reading the agent's question…", style = MaterialTheme.typography.bodyMedium)
                             }
                         } else if (onOpenTerminal != null) {
-                            Text("The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
+                            Text(if (maybeAsking) "The pane may be showing a question." else "The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
                             OutlinedButton(onClick = onOpenTerminal, enabled = !sending && !draft.paneClosed) { Text("Open terminal to answer") }
                         }
                     }
-                    val unseenPrompt = readingPrompt || onOpenTerminal != null
+                    val unseenPrompt = readingPrompt || (onOpenTerminal != null && !maybeAsking)
                     Column(Modifier.semantics { isTraversalGroup = true }) {
                         Text(
                             "Keys",

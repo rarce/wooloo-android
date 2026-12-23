@@ -198,16 +198,21 @@ class SpaceComposerTest {
         compose.onNodeWithText("a draft").assertExists()
     }
 
-    @Test fun oneItCannotShowLeadsToTheTerminal() {
-        val folded = capturedScreens("claude-scrolled").getValue("bash-56x11").joinToString("\n")
-        show(agent.copy(agentStatus = AgentStatus.IDLE)) { Result.success(folded) }
+    @Test fun oneItCannotShowLeadsToTheTerminalUntilItIsGone() {
+        var screen = capturedScreens("claude-scrolled").getValue("bash-56x11").joinToString("\n")
+        show(agent.copy(agentStatus = AgentStatus.IDLE)) { Result.success(screen) }
         waitForText("Keys")
         compose.onNodeWithText("⏎ Enter").performClick()
         waitForText("Not sent: the pane may be showing a question. Open its terminal to check.")
         waitForText("Open terminal to answer")
         assertNoNumberedAnswers()
-        assertAnsweringKeys(enabled = false)
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+        // The keys stay on: the next one looks again.
+        assertAnsweringKeys(enabled = true)
+        screen = "$ "
+        compose.onNodeWithText("⏎ Enter").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("\r") } }
+        compose.onNodeWithText("Open terminal to answer").assertDoesNotExist()
     }
 
     @Test fun aSlowCheckTurnsTheKeysOffAndEndsWithTheSheet() {
@@ -286,6 +291,7 @@ class SpaceComposerTest {
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
         compose.onNodeWithText("1 Yes").performClick()
-        waitForText("Sent 1 Yes to reviewer")
+        // Not its notice, which waits for the one before.
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1") } }
     }
 }

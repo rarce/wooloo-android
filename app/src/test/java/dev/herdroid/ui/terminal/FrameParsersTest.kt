@@ -20,7 +20,7 @@ class FrameParsersTest {
         PromptAppearance().read(prompt, place, rows)
         foldedOptions(rows)
         val text = rows.joinToString("\n")
-        mayShowPrompt(text)
+        mayShowPrompt(text, claude = true)
         parseScreenPrompt(text, rows.size)
     }
 

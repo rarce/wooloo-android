@@ -200,7 +200,7 @@ internal fun endsInInputBox(rows: List<String>): Boolean {
         rows.getOrNull(top - 1)?.trimEnd()?.endsWith("?") != true
 }
 
-private val promptHint = Regex("""\bto (?:cancel|select|submit|navigate|toggle|amend)\b""")
+private val promptHint = Regex("""\bto (?:cancel|select|submit|navigate|toggle|amend|confirm|continue|choose)\b""")
 
 /** The most rows of Claude's footer, wrapped on a phone. */
 private const val MAX_FOOTER_ROWS = 4
@@ -378,7 +378,6 @@ private fun locatePrompt(
     rows: Sequence<String>, unwrapped: Boolean = false, screenColumns: Int? = null, color: ((Int, Int) -> Any)? = null,
 ): LocatedPrompt {
     val raw = aboveScrolledNotice(rows.toList())
-    if (endsInInputBox(raw)) return LocatedPrompt(PromptOptions())
     val lines = raw.map(::unboxed)
     // What the program wraps to: the rules Claude draws across the screen (and the demo too), or else
     // the screen's width. A row inside a box ends at its border.
@@ -665,10 +664,11 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
 
 /**
  * Whether [text], read as for [parseScreenPrompt], may end in a prompt: also one that isn't known well enough to
- * show it, for a key that would answer it unseen.
+ * show it, for a key that would answer it unseen. Only [claude]'s input box is known.
  */
-internal fun mayShowPrompt(text: String): Boolean {
+internal fun mayShowPrompt(text: String, claude: Boolean): Boolean {
     val rows = text.removeSuffix("\n").lines().map { it.trimEnd().replace('\u00a0', ' ') }
+    if (claude && endsInInputBox(rows)) return false
     return locatePrompt(rows.asSequence(), unwrapped = true).prompt.options.isNotEmpty() || foldedOptions(rows) != null
 }
 

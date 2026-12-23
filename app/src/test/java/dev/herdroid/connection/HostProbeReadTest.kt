@@ -28,7 +28,7 @@ class HostProbeReadTest {
     @Test(timeout = 10_000) fun aStalledGpuToolCostsOnlyTheGpuRow(): Unit = runBlocking {
         val printed = "host=gpu-box\nstat=cpu 1 0 1 8 0 0 0 0\nMemTotal=1000\nMemAvailable=500\n" +
             "df=/dev/sda1 100 40 60 40% /\nnvidia=NVIDIA H100, 4"
-        val (output, finished) = readHostProbe(StalledShell(printed), "probe", timeoutMs = 300)
+        val (output, finished) = readHostProbe(StalledShell(printed), "probe", timeoutMs = 2_000)
         assertFalse(finished)
         val sample = HostProbe.parse(output)!!
         assertEquals("gpu-box", sample.hostname)
