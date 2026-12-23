@@ -28,8 +28,9 @@ class PanePromptTest {
     private val prompt = PanePrompt({ rows }) { lines -> assertEquals(rows, lines); reads++; screen }
     private val yes = QuickReply("1 Yes", "1")
 
-    private val shown: ScreenPrompt? get() = (prompt.state as? PanePrompt.State.Shown)?.screen
-    private suspend fun send(reply: QuickReply, seen: ScreenPrompt? = shown, blocked: Boolean = true) =
+    private val state get() = prompt.state as? PanePrompt.State.Shown
+    private val shown: ScreenPrompt? get() = state?.screen
+    private suspend fun send(reply: QuickReply, seen: PanePrompt.State.Shown? = state, blocked: Boolean = true) =
         prompt.send(reply, seen, blocked) { sent += it; Result.success(Unit) }
 
     @Test fun anAnswerGoesOutWhileItsPromptIsStillThere() = runTest {
@@ -51,7 +52,7 @@ class PanePromptTest {
 
     @Test fun aPromptThatIsGoneOrUnreadableSendsNothing() = runTest {
         prompt.refresh()
-        val seen = shown
+        val seen = state
         screen = Result.failure(IOException("offline"))
         assertEquals("offline", send(yes).exceptionOrNull()?.message)
         screen = Result.success("● Done")
@@ -61,9 +62,19 @@ class PanePromptTest {
         assertEquals(emptyList<String>(), sent)
     }
 
+    @Test fun anAnswerDoesNotGoToALaterPromptThatReadsTheSame() = runTest {
+        prompt.refresh()
+        val seen = state
+        prompt.refresh() // the agent's status changed
+        assertTrue(send(yes, seen).exceptionOrNull() is PromptChangedException)
+        assertTrue(send(QuickReply("⏎ Enter", "\r"), seen).isFailure)
+        assertEquals(emptyList<String>(), sent)
+        assertTrue(send(yes).isSuccess)
+    }
+
     @Test fun aSecondTapDoesNotAnswerAgain() = runTest {
         prompt.refresh()
-        val seen = shown
+        val seen = state
         launch { send(yes, seen) }
         launch { send(yes, seen) }
         advanceUntilIdle()
@@ -72,7 +83,7 @@ class PanePromptTest {
 
     @Test fun enterIsCheckedLikeAnAnswerButCancelAlwaysGoes() = runTest {
         prompt.refresh()
-        val seen = shown
+        val seen = state
         screen = Result.success(asking("rm -rf dist"))
         assertTrue(send(QuickReply("⏎ Enter", "\r"), seen).isFailure)
         assertTrue(send(QuickReply("Esc", "\u001b"), seen).isSuccess)
@@ -117,8 +128,8 @@ class PanePromptTest {
 
     @Test fun aFailedDeliveryKeepsThePrompt() = runTest {
         prompt.refresh()
-        val seen = shown
+        val seen = state
         assertTrue(prompt.send(yes, seen, blocked = true) { Result.failure(IOException("lost")) }.isFailure)
-        assertEquals(seen, shown)
+        assertEquals(seen, state)
     }
 }

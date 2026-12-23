@@ -1,5 +1,6 @@
 package dev.herdroid.ui.terminal
 
+import dev.herdroid.herdr.AgentStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -101,6 +102,9 @@ class TerminalController internal constructor(
     /** The active prompt's numbered options, read from every frame (the screen decides when to show them). */
     var promptOptions by mutableStateOf(PromptOptions())
         private set
+
+    /** Used holding the [model]'s lock. */
+    private val appearance = PromptAppearance()
 
     private var recovering = false
     private var retries = 0
@@ -354,6 +358,7 @@ class TerminalController internal constructor(
             generation++
             promptOptions = PromptOptions()
             model.prompt = null
+            appearance.lost()
         }
         stableJob?.cancel()
         streamJob?.cancel()
@@ -374,14 +379,20 @@ class TerminalController internal constructor(
     private fun refreshPromptOptions() {
         val grid = model.emulator
         // Parsed on every frame, so the screen can show them as soon as it wants them.
-        val (prompt, place) = readPrompt((0 until grid.rows).map(grid::rowText), grid.cols) { row, column ->
+        val rows = (0 until grid.rows).map(grid::rowText)
+        val read = readPrompt(rows, grid.cols) { row, column ->
             val x = column.coerceIn(0, grid.cols - 1)
             grid.fgAt(x, row) to (grid.attrsAt(x, row) and Attr.DIM)
         }
+        val (options, place) = appearance.read(read.first, read.second, rows)
         model.prompt = place
         // Only publish a change, so Compose doesn't recompose on every frame.
-        val options = prompt.copy(asks = place?.asks)
         if (options != promptOptions) promptOptions = options
+    }
+
+    /** The agent's status in the last snapshot, with its sequence number: a new one can mean a new prompt. */
+    fun agentStatus(status: AgentStatus?, seq: Long?) = synchronized(model.lock) {
+        if (appearance.status(status?.let { it to seq })) promptOptions = appearance.renumber(promptOptions)
     }
 
     private companion object {

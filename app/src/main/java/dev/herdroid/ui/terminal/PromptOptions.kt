@@ -59,7 +59,8 @@ data class AdvanceRow(val label: String, val focused: Boolean = false)
  * under it, "Do you want to proceed?"), and empty when that couldn't be read. It can be shortened, so
  * it is only for the terminal's own composer, which has the prompt right behind it: anywhere else an
  * answer needs the whole question, [ScreenPrompt.question]. [asks] tells it from another prompt with the
- * same answers, for one read from the terminal's screen; null when that isn't known.
+ * same answers, for one read from the terminal's screen; null when that isn't known. [appearance] is
+ * another number whenever it may be another prompt, even one that reads the same (see [PromptAppearance]).
  */
 @Immutable
 data class PromptOptions(
@@ -67,6 +68,7 @@ data class PromptOptions(
     val advance: AdvanceRow? = null,
     val excerpt: List<String> = emptyList(),
     val asks: PromptAsks? = null,
+    val appearance: Int = 0,
 ) {
     /**
      * What activates [advance] from the current focus: Enter when it has the focus, otherwise the
@@ -112,18 +114,75 @@ data class PromptOptions(
 
     private fun shared(other: PromptOptions) = options.zip(other.options)
 
+    /** Whether [current] is surely this prompt, and not one that replaced it. */
+    fun isStill(current: PromptOptions): Boolean = appearance == current.appearance && asks == current.asks
+
     /**
      * Whether option [number] is, on the screen's [current] prompt, still what this one showed when it was
      * tapped: in the same prompt, whole, and as checked. The focus can have moved. False when in doubt.
      */
     fun stillOffers(number: Int, current: PromptOptions): Boolean {
         val shown = options.firstOrNull { it.number == number } ?: return false
-        return asks == current.asks && current.options.any { it.copy(focused = shown.focused) == shown }
+        return isStill(current) && current.options.any { it.copy(focused = shown.focused) == shown }
     }
 
     /** The same for the [advance] row, which takes every answer as it is checked. */
-    fun stillAdvances(current: PromptOptions): Boolean = asks == current.asks && advance != null &&
+    fun stillAdvances(current: PromptOptions): Boolean = isStill(current) && advance != null &&
         advance.label == current.advance?.label && options.map { it.copy(focused = false) } == current.options.map { it.copy(focused = false) }
+}
+
+/**
+ * Tells a prompt from the next one on the same screen when both read the same, as two commands that end
+ * alike do once Claude drops their start to fit. Between them it draws its screen without a prompt, if only
+ * for some 10 ms, so this has to [read] every frame; the agent's status says it too, a little later.
+ *
+ * An answer must not go to another prompt, so any doubt is a new [PromptOptions.appearance]: a frame without
+ * a readable prompt, what it asks reading differently, or a change of status. Where the user scrolled a
+ * prompt to should survive its redraws, some of which hide its options, so [PromptAsks.turn] only changes
+ * once the agent is back at its input box.
+ */
+internal class PromptAppearance {
+    private var appearance = 0
+    private var turn = 0
+    private var asks: PromptAsks? = null
+    private var gone = true
+    private var past = false
+    private var status: Any? = null
+
+    /** [prompt] and [place], as read from the screen's [rows], with their numbers. */
+    fun read(prompt: PromptOptions, place: PromptPlace?, rows: List<String>): Pair<PromptOptions, PromptPlace?> {
+        if (prompt.options.isEmpty()) {
+            gone = true
+            past = past || hasInputBox(rows)
+            return prompt to place
+        }
+        if (past) turn++
+        val now = place?.asks?.copy(turn = turn)
+        if (gone || now != asks) appearance++
+        gone = false
+        past = false
+        asks = now
+        return prompt.copy(asks = now, appearance = appearance) to place?.copy(asks = now)
+    }
+
+    /** The screen can't be read for now. */
+    fun lost() { gone = true }
+
+    /** The agent's [now] status, with what tells it from an equal earlier one. Whether it changed. */
+    fun status(now: Any?): Boolean {
+        val changed = status != null && now != null && now != status
+        if (now != null) status = now
+        if (changed) appearance++
+        return changed
+    }
+
+    /** [prompt], read before the last [status] change, with its new number. */
+    fun renumber(prompt: PromptOptions) = if (prompt.options.isEmpty()) prompt else prompt.copy(appearance = appearance)
+}
+
+/** Whether the screen shows Claude's input line, under a rule across the screen: it isn't on a prompt then. */
+private fun hasInputBox(rows: List<String>): Boolean = (1 until rows.size).any {
+    isScreenRule(rows[it - 1].trimEnd()) && rows[it].startsWith("❯") && !focusedItem.matches(rows[it])
 }
 
 // "❯ 1. Yes", "  2) No": an optional focus marker, a single-key number and a label.

@@ -169,7 +169,7 @@ internal fun SessionOverlays(
             if (blocked) prompt.refresh()
         }
         val state = prompt.state.takeIf { blocked }
-        val shown = (state as? PanePrompt.State.Shown)?.screen
+        val shown = state as? PanePrompt.State.Shown
         val snackbar = remember(agent.paneId) { SnackbarHostState() }
         DisposableEffect(snackbar) {
             ui.sheetSnackbar = snackbar
@@ -181,9 +181,9 @@ internal fun SessionOverlays(
             title = "Message ${agent.displayName}",
             agentStatus = agent.agentStatus,
             isAgent = true,
-            question = shown?.question,
+            question = shown?.screen?.question,
             answers = shown?.let {
-                paneAnswers(it.prompt, isClaudeAgent(agent.agent, agent.displayAgent, pane?.agentName))
+                paneAnswers(it.screen.prompt, isClaudeAgent(agent.agent, agent.displayAgent, pane?.agentName))
             }.orEmpty(),
             readingPrompt = state == PanePrompt.State.Reading,
             onOpenTerminal = if (state != PanePrompt.State.Unrecognized) null else ({

@@ -297,7 +297,7 @@ class TerminalPresentationTest {
         val keys = mutableListOf<String>()
         var prompt by mutableStateOf(PromptOptions())
         compose.setContent {
-            WoolooMobileTheme { QuickAnswers(prompt.options, prompt.advance, prompt.asks, lock = remember { AnswerLock { 0L } }) { keys.add(it) } }
+            WoolooMobileTheme { QuickAnswers(prompt.options, prompt.advance, prompt.asks, prompt.appearance, lock = remember { AnswerLock { 0L } }) { keys.add(it) } }
         }
         fun pressed(on: String, from: PromptOptions, to: PromptOptions): List<String> {
             keys.clear()
@@ -315,6 +315,8 @@ class TerminalPresentationTest {
         assertEquals("other answers checked", emptyList<String>(), pressed("Next", form, checked))
         assertEquals("another question", emptyList<String>(), pressed("Next", form, form.copy(asks = PromptAsks("another"))))
         assertEquals("a box checked meanwhile", emptyList<String>(), pressed("Pear", form, checked))
+        assertEquals("the same question again", emptyList<String>(), pressed("Next", form, form.copy(appearance = 1)))
+        assertEquals("the same prompt again", emptyList<String>(), pressed("No", whole, whole.copy(appearance = 1)))
         assertEquals(1, pressed("Next", form, form.copy()).size)
     }
 

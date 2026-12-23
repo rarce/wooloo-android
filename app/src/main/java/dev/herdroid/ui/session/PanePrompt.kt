@@ -26,7 +26,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
         data object Reading : State
         /** The pane couldn't be read, or shows no prompt whose question and options are known. */
         data object Unrecognized : State
-        data class Shown(val screen: ScreenPrompt) : State
+        /** [screen] as read once: not equal to a later one, whose prompt can be another that reads the same. */
+        class Shown(val screen: ScreenPrompt) : State
     }
 
     var state by mutableStateOf<State>(State.Reading)
@@ -57,7 +58,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
      * go. The others, without a prompt shown, only if the agent isn't [blocked] on one now.
      */
     suspend fun send(
-        reply: QuickReply, shown: ScreenPrompt?, blocked: Boolean, deliver: suspend (String) -> Result<Unit>,
+        reply: QuickReply, shown: State.Shown?, blocked: Boolean, deliver: suspend (String) -> Result<Unit>,
     ): Result<Unit> {
         if (reply in AgentKeyReplies) {
             if (reply.input in CancelInputs || (shown == null && !blocked)) return deliver(reply.input)
@@ -65,14 +66,14 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
         }
         return lock.withLock {
             // Answered already (a second tap), or replaced since the tap.
-            if (shown == null || (state as? State.Shown)?.screen != shown) return@withLock Result.failure(PromptChangedException())
+            if (shown == null || state !== shown) return@withLock Result.failure(PromptChangedException())
             val current = readScreen().getOrElse { return@withLock Result.failure(it) }
-            if (current != shown) {
+            if (current != shown.screen) {
                 show(current)
                 return@withLock Result.failure(PromptChangedException())
             }
             deliver(reply.input).onSuccess {
-                answered = shown
+                answered = shown.screen
                 state = State.Reading
             }
         }

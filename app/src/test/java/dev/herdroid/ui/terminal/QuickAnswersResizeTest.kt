@@ -662,7 +662,87 @@ class QuickAnswersResizeTest {
     @Test fun aPressOverRedrawsOfTheSamePromptAnswersIt() {
         show(BashPrompt)
         val bar = covered
-        assertEquals(listOf("4"), press("No", BashPrompt, null, BashPrompt).also { assertEquals(bar, covered) })
+        assertEquals(listOf("4"), press("No", BashPrompt, BashPrompt).also { assertEquals(bar, covered) })
+    }
+
+    @Test fun aPressOverAHalfDrawnFrameSendsNothingAndTheNextTapAnswers() {
+        show(BashPrompt)
+        assertEquals("it could be another prompt", emptyList<String>(), press("No", null, BashPrompt))
+        compose.onNodeWithText("No").performClick()
+        assertSent("4")
+    }
+
+    /** What Claude Code leaves of a long command's prompt in 13 rows: another that ends alike looks the same. */
+    private val dropped = Prompt(listOf(" echo step 6", " echo step 7", " echo step 8", " echo step 9", "╌".repeat(40), "", " Do you want to proceed?"), LongLabels, above = 0,
+        footer = listOf(" ↑ 12 more lines", " esc to cancel"))
+
+    /** [prompt] answered elsewhere, and one that looks the same: Claude's screen between them is up for some 10 ms. */
+    private fun replaceWithATwin(prompt: Prompt) {
+        shell.prompt = Prompt(listOf("✽ Hashing…", "─".repeat(40), "❯\u00a0", "─".repeat(40)), emptyList(), footer = listOf("  ⏸ manual mode on"))
+        shell.prompt = prompt
+        settle(200)
+    }
+
+    private fun down(on: String) = compose.onNodeWithText(on).performScrollTo().fetchSemanticsNode().boundsInRoot.center
+        .let { compose.onRoot().performTouchInput { down(it) } }
+
+    private fun up() { compose.onRoot().performTouchInput { up() }; settle(200) }
+
+    private fun assertAPressDoesNotAnswerATwin(prompt: Prompt) {
+        for (label in listOf("Yes", "No")) {
+            down(label)
+            replaceWithATwin(prompt)
+            up()
+            assertEquals(label, emptyList<String>(), shell.input.toList())
+        }
+        compose.onNodeWithText("Yes").performScrollTo().performClick()
+        settle(200)
+        assertSent("1")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideAPressDoesNotAnswerThePromptThatLooksTheSame() {
+        show(dropped)
+        landscape()
+        assertAPressDoesNotAnswerATwin(dropped)
+    }
+
+    @Test fun atLargeTextAPressDoesNotAnswerThePromptThatLooksTheSame() {
+        fontScale = 2f
+        show(dropped)
+        assertAPressDoesNotAnswerATwin(dropped)
+    }
+
+    @Test fun aPressDoesNotOutliveTheAgentsStatus() {
+        // The frame between the prompts was missed, but not that the agent went on.
+        show(BashPrompt)
+        val blocked = snapshot(AgentStatus.BLOCKED)
+        val current = field<MutableStateFlow<SessionSnapshot?>>(connection, "_snapshot")
+        down("No")
+        current.value = blocked.copy(agents = blocked.agents.map { it.copy(stateChangeSeq = it.stateChangeSeq + 2) })
+        settle(100)
+        up()
+        assertEquals(emptyList<String>(), shell.input.toList())
+        compose.onNodeWithText("No").performClick()
+        assertSent("4")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun aPromptThatLooksTheSameStartsAtItsFirstAnswerAndRow() {
+        show(dropped)
+        landscape()
+        compose.onNodeWithText("No").performScrollTo()
+        touch(150f, 20f)
+        val dragged = rowAt(6f)
+        assertTrue("$dragged", dragged > 0)
+        redraw(dropped)
+        assertEquals("the same prompt stays where it was", dragged, rowAt(6f))
+        assertFalse(onScreen("Yes"))
+        replaceWithATwin(dropped)
+        assertEquals(0, rowAt(6f))
+        assertTrue(onScreen("Yes"))
     }
 
     class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4,
