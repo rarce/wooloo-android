@@ -8,10 +8,13 @@ import android.os.SystemClock
  */
 data class PromptPlace(val start: Int?, val asks: PromptAsks?)
 
-/** What a prompt asks, as [text]: only the end of it when the program [cut] its top off to fit. */
-data class PromptAsks(val text: String, val cut: Boolean = false) {
+/**
+ * What a prompt asks, as [text]: only the end of it when the program [cut] its top off to fit. The next one
+ * can read the same, all of it or what fits, so [turn] counts the times the program was seen past a prompt.
+ */
+data class PromptAsks(val text: String, val cut: Boolean = false, val turn: Int = 0) {
     /** Whether both can be the same prompt, which shows more or less of its top as it scrolls or resizes. */
-    fun isSame(other: PromptAsks): Boolean =
+    fun isSame(other: PromptAsks): Boolean = turn == other.turn &&
         if (cut || other.cut) text.endsWith(other.text) || other.text.endsWith(text) else text == other.text
 }
 

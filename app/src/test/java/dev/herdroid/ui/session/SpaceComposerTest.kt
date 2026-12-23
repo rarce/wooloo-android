@@ -229,4 +229,19 @@ class SpaceComposerTest {
         waitForText("Open terminal")
         assertNoNumberedAnswers()
     }
+
+    @Test fun aPressDoesNotAnswerTheNextPromptThatReadsTheSame() {
+        show { Result.success(asking("npm test")) }
+        waitForText("npm test")
+        compose.onNodeWithText("1 Yes").performTouchInput { down(center) }
+        val before = reads
+        compose.runOnIdle { ui.composeFor = agent.copy(stateChangeSeq = agent.stateChangeSeq + 1) }
+        compose.waitUntil(5_000) { reads > before }
+        waitForText("1 Yes")
+        compose.onNodeWithText("1 Yes").performTouchInput { up() }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+        compose.onNodeWithText("1 Yes").performClick()
+        waitForText("Sent 1 Yes to reviewer")
+    }
 }

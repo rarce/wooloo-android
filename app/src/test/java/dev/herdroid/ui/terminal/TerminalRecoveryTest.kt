@@ -1,5 +1,6 @@
 package dev.herdroid.ui.terminal
 
+import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.connection.ConnectionStatus
@@ -422,5 +423,31 @@ class TerminalRecoveryTest {
         assertTrue(send("Esc", before).isSuccess)
         assertTrue(send("⏎ Enter", now).isSuccess)
         assertTrue(send("⏎ Enter", PromptOptions()).isSuccess)
+    }
+
+    @Test(timeout = 10_000) fun aComposerAnswerDoesNotGoToAPromptThatReadsTheSame(): Unit = runBlocking {
+        startLive()
+        drawPrompt()
+        val before = controller.promptOptions
+        fun draw(text: String) = connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":24,"full":true,"bytes":"${
+            java.util.Base64.getEncoder().encodeToString(text.toByteArray())}"}""")
+        fun send(reply: QuickReply, shown: PromptOptions) = controller.sendReply(reply, claude = true, AnswerLock { 0L }, shown)
+        val no = QuickReply("2 No", "2")
+        val enter = AgentKeyReplies.first { it.label == "⏎ Enter" }
+        draw("✽ Hashing…")
+        draw("❯ 1. Yes\r\n  2. No")
+        await { controller.promptOptions.options.isNotEmpty() && controller.promptOptions != before }
+        assertEquals(before.options, controller.promptOptions.options)
+        assertTrue(send(no, before).exceptionOrNull() is PromptChangedException)
+        assertTrue(send(enter, before).exceptionOrNull() is PromptChangedException)
+        assertTrue(send(no, controller.promptOptions).isSuccess)
+        assertTrue(send(enter, controller.promptOptions).isSuccess)
+        // Neither does one read before the agent's status changed.
+        val shown = controller.promptOptions
+        controller.agentStatus(AgentStatus.BLOCKED, 1)
+        assertEquals("the first status is no change", shown, controller.promptOptions)
+        controller.agentStatus(AgentStatus.BLOCKED, 3)
+        assertTrue(send(no, shown).exceptionOrNull() is PromptChangedException)
+        assertTrue(send(no, controller.promptOptions).isSuccess)
     }
 }

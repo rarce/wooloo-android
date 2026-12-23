@@ -1,5 +1,6 @@
 package dev.herdroid.ui.terminal
 
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import dev.herdroid.ui.session.paneNumberDescription
@@ -271,6 +272,7 @@ private fun TerminalScreenContent(
     val controller = remember(hostId, paneId) { TerminalController(connection, paneId) }
     // Outside the quick answers, which a frame without the prompt removes for a moment.
     val answerLock = remember(controller) { AnswerLock() }
+    SideEffect { controller.agentStatus(agent?.agentStatus, agent?.stateChangeSeq) }
     val claudeAgent = isClaudeAgent(agent?.agent, agent?.displayAgent, pane?.agentName)
     val blocked = agent?.agentStatus == AgentStatus.BLOCKED
     // The screen only shows the active prompt while scrolled to the bottom.
@@ -501,7 +503,7 @@ private fun TerminalScreenContent(
                     QuickAnswersBar(
                         rowHeight, onHeight = { answersHeight = it }, asks = prompt.asks,
                     ) { oneRow ->
-                        QuickAnswers(options, prompt.advance, prompt.asks, claude = claudeAgent, lock = answerLock,
+                        QuickAnswers(options, prompt.advance, prompt.asks, prompt.appearance, claude = claudeAgent, lock = answerLock,
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
                             oneRow = oneRow,
                             onAnswer = { terminalView?.sendRaw(it) == true })
@@ -1047,7 +1049,7 @@ internal fun TerminalController.sendReply(
     val option = shown.options.getOrNull(answer)
     val stands = answer >= 0 && if (option != null) shown.stillOffers(option.number, current) else shown.stillAdvances(current)
     // Enter answers too: with a prompt shown, only that one.
-    val answersAnother = key && reply.input !in CancelInputs && shown.options.isNotEmpty() && shown.asks != current.asks
+    val answersAnother = key && reply.input !in CancelInputs && shown.options.isNotEmpty() && !shown.isStill(current)
     if (answersAnother || (!key && !stands)) return Result.failure(PromptChangedException())
     if (!key && lock.held) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
     val sent = state == PaneState.Live && !readOnly && when {
@@ -1241,6 +1243,7 @@ internal fun QuickAnswers(
     options: List<PromptOption>,
     advance: AdvanceRow? = null,
     asks: PromptAsks? = null,
+    appearance: Int = 0,
     // A Claude agent's multi-select free-text field takes digits as text (see [PromptOptions.digitInput]).
     claude: Boolean = false,
     // Owned by the caller so a frame without the prompt doesn't drop it.
@@ -1253,7 +1256,7 @@ internal fun QuickAnswers(
     val blocked = LocalStatusColors.current.blocked
     val shape = RoundedCornerShape(12.dp)
     val spacing = 6.dp
-    val prompt = PromptOptions(options, advance, asks = asks)
+    val prompt = PromptOptions(options, advance, asks = asks, appearance = appearance)
     val advanceInput = prompt.advanceInput
     val composed by rememberUpdatedState(prompt)
     val latest = current ?: { composed }
