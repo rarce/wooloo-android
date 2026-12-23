@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Folder
@@ -23,7 +22,6 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FolderSpecial
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.DirListing
+import dev.herdroid.ui.components.TextEntryDialog
 
 /**
  * "New space": a name plus a starting directory, which can be typed, taken from a directory
@@ -99,14 +98,11 @@ internal fun NewSpaceDialog(
         }
     }
 
-    AlertDialog(
+    TextEntryDialog(
+        title = "New space",
         onDismissRequest = onDismiss,
-        title = { Text("New space") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // In the dialog, which is composed apart from the screen: out there it can run before the field exists.
                 LaunchedEffect(Unit) { focus.requestFocus() }
                 OutlinedTextField(
