@@ -462,6 +462,9 @@ class TerminalRecoveryTest {
         assertEquals(before.options, controller.promptOptions.options)
         // What was missed in between can be the answer to that prompt, and another one.
         assertTrue(controller.sendReply(no, claude = true, AnswerLock { 0L }, before).exceptionOrNull() is PromptChangedException)
+        // Its chip stays up while the stream is down.
+        val enter = AgentKeyReplies.first { it.label == "⏎ Enter" }
+        assertTrue(controller.sendReply(enter, claude = true, AnswerLock { 0L }, before).exceptionOrNull() is PromptChangedException)
         assertTrue(controller.sendReply(no, claude = true, AnswerLock { 0L }, controller.promptOptions).isSuccess)
     }
 }

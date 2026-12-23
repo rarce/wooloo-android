@@ -719,8 +719,8 @@ class QuickAnswersResizeTest {
         val opens = shell.opens
         down("No")
         shell.drop()
-        await { run(50) {}; shell.opens > opens }
-        settle(500)
+        // The answers too: the grid keeps the old stream's screen, so only they tell that the new one drew its own.
+        await { run(50) {}; shell.opens > opens && texts().size == 4 }
         assertEquals("the same prompt is back", 4, texts().size)
         up()
         assertEquals(emptyList<String>(), shell.input.toList())
