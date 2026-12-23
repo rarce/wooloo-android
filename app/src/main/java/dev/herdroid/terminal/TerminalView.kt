@@ -124,7 +124,7 @@ class TerminalView(
         set(value) {
             if (field == value) return
             field = value
-            if (value == 0) { dragged = 0f; draggedPrompt = null }
+            if (value == 0) drag.clear()
             invalidate()
         }
 
@@ -133,9 +133,11 @@ class TerminalView(
         set(value) { if (field != value) { field = value; invalidate() } }
 
     /** How far up the user dragged the screen over [coveredBottom] from where its prompt puts it. */
-    private var dragged = 0f
-    /** What the prompt [dragged] is for asks: another one starts at its own place. */
-    private var draggedPrompt: Any? = null
+    private var dragged: Float
+        get() = drag.value[0]
+        set(value) { drag.value[0] = value }
+    /** [dragged], of each prompt: another one starts at its own place. */
+    private val drag = PerPrompt { FloatArray(1) }
 
     var inputEnabled = true
         set(value) {
@@ -388,9 +390,7 @@ class TerminalView(
     private fun updatePanY(emu: TerminalEmulator, scale: Float) {
         if (!panWide) {
             val max = maxPanY(emu, scale)
-            // A frame without a prompt may be half a redraw: the drag stays for when it is back.
-            val asks = model.prompt?.asks
-            if (asks != null && asks != draggedPrompt) { dragged = 0f; draggedPrompt = asks }
+            drag.at(model.prompt?.asks)
             panY = (promptTop(max, scale) + dragged).coerceIn(0f, max)
             return
         }

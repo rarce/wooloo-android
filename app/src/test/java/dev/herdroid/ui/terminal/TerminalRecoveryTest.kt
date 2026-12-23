@@ -1,5 +1,7 @@
 package dev.herdroid.ui.terminal
 
+import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
@@ -397,5 +399,28 @@ class TerminalRecoveryTest {
         fun record(value: String) { remote.write((value + "\n").toByteArray()); remote.flush() }
         fun frame() = record("""{"type":"terminal.frame","width":80,"height":24,"bytes":"cmVhZHk="}""")
         override fun close() { isOpen = false; runCatching { remote.close() }; runCatching { stdout.close() } }
+    }
+
+    @Test(timeout = 10_000) fun aComposerAnswerToAnotherPromptWithTheSameLabelsIsNotSent(): Unit = runBlocking {
+        startLive()
+        drawPrompt()
+        val now = controller.promptOptions
+        val before = now.copy(asks = PromptAsks("another command"))
+        val no = QuickReply("2 No", "2")
+        assertTrue(controller.sendReply(no, claude = true, AnswerLock { 0L }, before).exceptionOrNull() is PromptChangedException)
+        assertTrue(controller.sendReply(no, claude = true, AnswerLock { 0L }, now).isSuccess)
+    }
+
+    @Test(timeout = 10_000) fun aComposerEnterOnlyAnswersThePromptItWasShownWith(): Unit = runBlocking {
+        startLive()
+        drawPrompt()
+        val now = controller.promptOptions
+        val before = now.copy(asks = PromptAsks("another command"))
+        fun send(label: String, shown: PromptOptions) =
+            controller.sendReply(AgentKeyReplies.first { it.label == label }, claude = true, AnswerLock { 0L }, shown)
+        assertTrue(send("⏎ Enter", before).exceptionOrNull() is PromptChangedException)
+        assertTrue(send("Esc", before).isSuccess)
+        assertTrue(send("⏎ Enter", now).isSuccess)
+        assertTrue(send("⏎ Enter", PromptOptions()).isSuccess)
     }
 }

@@ -1,5 +1,12 @@
 package dev.herdroid.ui.terminal
 
+import dev.herdroid.ui.components.QuickReply
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.herdroid.ui.components.ComposerSheet
@@ -172,5 +179,30 @@ class ComposerAnswersTest {
     @Test fun aShellKeepsItsHelper() {
         open(isAgent = false, answers = emptyList())
         compose.onNodeWithText("Runs in this pane when you send.").assertExists()
+    }
+
+    @Test fun aPressedChipRepliesToThePromptItWasPressedOn() {
+        val sent = mutableListOf<String>()
+        var prompt by mutableStateOf("first")
+        compose.setContent {
+            WoolooMobileTheme {
+                val shown = prompt
+                ComposerSheet("Message", null, true, onDismiss = {}, onQuickReply = { sent += "$shown: ${it.label}" },
+                    onSend = { _, _, _ -> Result.success(Unit) },
+                    answers = listOf(QuickReply("1 Yes", "1"), QuickReply(if (shown == "first") "2 No" else "2 Delete everything", "2")))
+            }
+        }
+        for (label in listOf("2 No", "⏎ Enter")) {
+            compose.runOnIdle { prompt = "first" }
+            compose.onNodeWithText(label).performTouchInput { down(center) }
+            compose.runOnIdle { prompt = "second" }
+            compose.waitForIdle()
+            compose.onNodeWithText(if (label == "2 No") "2 Delete everything" else label).performTouchInput { up() }
+            compose.waitForIdle()
+        }
+        assertEquals(listOf("first: 2 No", "first: ⏎ Enter"), sent)
+        // Without a finger on it, as TalkBack does, it is what the chip says.
+        compose.onNodeWithText("2 Delete everything").performSemanticsAction(SemanticsActions.OnClick)
+        compose.runOnIdle { assertEquals("second: 2 Delete everything", sent.last()) }
     }
 }

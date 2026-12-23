@@ -2,7 +2,9 @@ package dev.herdroid.ui.terminal
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Where the prompt on screen begins, which the terminal shows when the quick answers cover part of it. */
@@ -113,5 +115,19 @@ class PromptStartTest {
             if (it.startsWith(" touch")) listOf(" touch /home/tester/made-by", " -agent && ls -la") else listOf(it)
         }))
         assertEquals("ticked", asks(claudeMultiSelectScreen("01-initial")), asks(claudeMultiSelectScreen("02-after-digit2")))
+    }
+
+    @Test fun aPromptWithItsTopDroppedIsStillToldFromTheNext() {
+        fun cut(command: String) = listOf(" Create a file", "", dashes, command, dashes, "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No",
+            " ↑ 2 more lines", " esc to cancel")
+        val touch = asks(cut(" touch a"))!!
+        assertFalse(touch.isSame(asks(cut(" rm a"))!!))
+        // More or less of it dropped, or none.
+        assertTrue(touch.isSame(asks(cut(" touch a").drop(2))!!))
+        val whole = asks(listOf(rule, " Bash command") + cut(" touch a").filterNot { "more line" in it })!!
+        assertTrue(touch.isSame(whole) && whole.isSame(touch))
+        assertFalse(whole.isSame(asks(cut(" rm a"))!!))
+        // Past its first option there is nothing to tell it by.
+        assertNull(asks(listOf("   2. No, thanks", " ❯ 3. Later", "", " esc to cancel")))
     }
 }

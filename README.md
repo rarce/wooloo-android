@@ -97,7 +97,8 @@ for executed checks and remaining release gates.
 - **Layout miniature.** Each tab is drawn with herdr's real pane geometry, colored by agent state. It identifies
   the panes inside a space and doubles as the terminal pane switcher. Tap a pane to open it.
 - **Composer for agents.** A real multi-line text field (autocorrect, swipe typing, voice) that sends with
-  `agent.prompt`, plus one-tap quick replies (`Enter`, `1/2/3`, `y/n`, `Esc`, `⇧Tab`, `Ctrl-C`) for permission prompts.
+  `agent.prompt`, plus one-tap quick replies for permission prompts: its numbered
+  options when they can be read, and `Enter`, `y/n`, `Esc`, `⇧Tab`, `Ctrl-C`.
 - **Terminal built for touch.** Server-rendered frames drawn on a Canvas. Swipe scrolls herdr's scrollback with
   fling, pinch zooms (and resizes the remote pane), and tap clicks for mouse-aware TUIs. The IME bridge turns
   Gboard/SwiftKey composition and dictation revisions into correct keystrokes, with readable text/cursor

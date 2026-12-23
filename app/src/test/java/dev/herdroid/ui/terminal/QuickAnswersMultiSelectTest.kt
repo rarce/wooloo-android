@@ -229,15 +229,13 @@ class QuickAnswersMultiSelectTest {
         var shown by mutableStateOf(true)
         compose.setContent {
             WoolooMobileTheme {
-                // As the terminal screen does: the fallback when no prompt is read, nothing when not blocked.
-                val options = current.options
-                if (shown) QuickAnswers(options.ifEmpty { FallbackAnswers }, current.advance.takeIf { options.isNotEmpty() },
-                    fromScreen = options.isNotEmpty(), lock = lock) { keys.add(it) }
+                // As the terminal screen does: nothing without a prompt or when not blocked.
+                if (shown && current.options.isNotEmpty()) QuickAnswers(current.options, current.advance, lock = lock) { keys.add(it) }
             }
         }
         compose.onNodeWithText("Next").assertIsDisplayed().performClick()
         current = PromptOptions()
-        compose.onAllNodes(role(Role.Button)).onFirst().assertIsNotEnabled().performClick()
+        compose.onAllNodes(role(Role.Button)).assertCountEquals(0)
         shown = false
         compose.waitForIdle()
         shown = true

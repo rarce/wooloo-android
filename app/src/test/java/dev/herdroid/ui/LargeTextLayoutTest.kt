@@ -38,6 +38,7 @@ import dev.herdroid.ui.session.StatsCard
 import dev.herdroid.ui.terminal.QuickAnswers
 import dev.herdroid.ui.terminal.composerAnswers
 import dev.herdroid.ui.terminal.parsePromptOptions
+import dev.herdroid.ui.terminal.PromptOption
 import dev.herdroid.ui.terminal.PromptOptions
 import dev.herdroid.ui.theme.MonoSmall
 import dev.herdroid.ui.theme.WoolooMobileTheme
@@ -199,9 +200,18 @@ class LargeTextLayoutTest {
         assertTrue(bounds.zipWithNext().all { (a, b) -> a.left < b.left })
     }
 
-    @Test fun theFallbackAnswersMarkNoneAsTheDefault() {
-        scaled(1f) { Column(Modifier.fillMaxWidth()) { QuickAnswers { true } } }
-        assertEquals(0, compose.onAllNodesWithText("❯", useUnmergedTree = true).fetchSemanticsNodes().size)
+    @Test fun aStandingPermissionIsNeverCutShort() {
+        val grant = "Yes, and allow /home/tester access and mkdir -p /home/tester/second-dir, cp /etc/hostname " +
+            "/home/tester/second-dir/copy-232, and touch /home/tester/nothing-here commands"
+        val prompt = listOf(PromptOption(1, "Yes", focused = true), PromptOption(2, grant), PromptOption(3, "No, and always", partial = true))
+        scaled(2f) { Column(Modifier.fillMaxWidth()) { QuickAnswers(prompt) { true } } }
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(grant, useUnmergedTree = true).fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertTrue("${layouts[0].lineCount}", layouts[0].lineCount > 4)
+        assertFalse(layouts[0].hasVisualOverflow)
+        // One that may go on says so.
+        compose.onNodeWithText("No, and always …", useUnmergedTree = true).assertExists()
     }
 
     @Test fun theComposerOffersTheTerminalsAnswersInTheSameOrder() {

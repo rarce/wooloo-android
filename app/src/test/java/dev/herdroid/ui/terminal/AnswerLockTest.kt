@@ -1,5 +1,6 @@
 package dev.herdroid.ui.terminal
 
+import dev.herdroid.terminal.PromptAsks
 import android.app.Activity
 import android.os.Looper
 import android.widget.LinearLayout
@@ -145,5 +146,71 @@ class AnswerLockTest {
         assertEquals(1, lock.holds.size)
         lock.digit(fruits, 1, claude = true, view::sendRaw)
         assertEquals(listOf("2", "\u001b[A"), output)
+    }
+
+    private val yesNo = prompt("❯ 1. Yes", "  2. Yes, and always", "  3. No")
+    private fun PromptOptions.asking(what: String, cut: Boolean = false) = copy(asks = PromptAsks(what, cut))
+    private fun PromptOptions.focusOn(number: Int) = copy(options = options.map { it.copy(focused = it.number == number) })
+    private fun PromptOptions.toggled(number: Int) =
+        copy(options = options.map { if (it.number == number) it.copy(checked = it.checked != true) else it })
+
+    private fun sends(expected: Boolean, tap: AnswerLock.() -> Boolean) {
+        assertEquals(expected, AnswerLock { 0L }.tap())
+        assertEquals(if (expected) 1 else 0, sent.size)
+        sent.clear()
+    }
+
+    @Test fun aDigitOnlyGoesOutForTheOptionShownInThePromptShown() {
+        val shown = yesNo.asking("touch a")
+        sends(true) { digit(shown, 3, true, shown, send) }
+        sends(true) { digit(shown.focusOn(3), 3, true, shown, send) }
+        sends(false) { digit(prompt("❯ 1. Cancel", "  2. Yes, and always", "  3. Delete everything").asking("touch a"), 3, true, shown, send) }
+        sends(false) { digit(yesNo.asking("wc a"), 1, true, shown, send) }
+        sends(false) { digit(yesNo, 1, true, shown, send) }
+        sends(false) { digit(PromptOptions(), 1, true, shown, send) }
+        // The label turned out to go on, or could end differently.
+        val more = shown.copy(options = shown.options.map { if (it.number == 2) it.copy(partial = true) else it })
+        sends(false) { digit(more, 2, true, shown, send) }
+        // Ending alike isn't enough for a tap.
+        sends(false) { digit(yesNo.asking("rm a && touch a", cut = false), 1, true, yesNo.asking("touch a", cut = true), send) }
+    }
+
+    @Test fun aToggleOnlyGoesOutForTheStateShown() {
+        sends(true) { digit(fruits.toggled(1), 2, true, fruits, send) }
+        sends(false) { digit(fruits.toggled(2), 2, true, fruits, send) }
+    }
+
+    @Test fun nextOnlyGoesOutForTheAnswersShown() {
+        sends(true) { advance(fruits, fruits, send) }
+        sends(true) { advance(fruits.focusOn(2), fruits, send) }
+        sends(true) { advance(fruits.toggled(1), fruits.toggled(1), send) }
+        sends(false) { advance(fruits.toggled(1), fruits, send) }
+        sends(false) { advance(fruits.copy(advance = AdvanceRow("Submit")), fruits, send) }
+        sends(false) { advance(fruits.asking("one"), fruits.asking("another"), send) }
+    }
+
+    @Test fun aHalfDrawnFrameWithoutTheLastOptionDoesNotReleaseTheHold() {
+        lock.digit(yesNo, 1, claude = true, send)
+        lock.observe(yesNo.copy(options = yesNo.options.take(2)))
+        lock.digit(yesNo, 1, claude = true, send)
+        assertEquals(listOf("1"), sent)
+        lock.observe(PromptOptions())
+        time = AdvancePendingMillis - 1
+        lock.digit(yesNo, 1, claude = true, send)
+        assertEquals(listOf("1"), sent)
+        // Another question does, also with fewer options, and so does the deadline.
+        lock.observe(prompt("❯ 1. Yes", "  2. No"))
+        lock.digit(yesNo, 1, claude = true, send)
+        assertEquals(listOf("1", "1"), sent)
+        time += AdvancePendingMillis
+        lock.digit(yesNo, 1, claude = true, send)
+        assertEquals(listOf("1", "1", "1"), sent)
+    }
+
+    @Test fun aHalfDrawnFrameWithoutNextDoesNotReleaseItsHold() {
+        lock.advance(fruits, send)
+        lock.observe(fruits.copy(options = fruits.options.take(3), advance = null))
+        lock.advance(fruits, send)
+        assertEquals(listOf(next), sent)
     }
 }

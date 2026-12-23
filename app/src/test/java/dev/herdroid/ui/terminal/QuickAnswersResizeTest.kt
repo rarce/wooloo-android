@@ -22,6 +22,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -52,6 +54,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -125,8 +128,38 @@ class QuickAnswersResizeTest {
         settle()
     }
 
-    /** Runs the main thread's timers for [ms], while the pane answers from its own threads. */
+    /**
+     * Runs the main thread's timers for [ms]. What the pane drew before it, or because of it, is on the
+     * screen's model by then, however long its own threads take.
+     */
     private fun settle(ms: Long = 1_500, each: () -> Unit = {}) {
+        await { frameArrived() }
+        run(ms, each)
+        if (!frameArrived()) { await { frameArrived() }; run(100, each) }
+    }
+
+    /** Waits in real time, which the screen's clocks don't see. */
+    private fun await(done: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000
+        while (!done() && System.nanoTime() < deadline) Thread.sleep(2)
+    }
+
+    private fun frameArrived(): Boolean {
+        val model = findTerminal()?.model ?: return true
+        val drawn = shell.drawn
+        return drawn.isEmpty() || synchronized(model.lock) {
+            val grid = model.emulator
+            grid.cols to grid.rows == sizes.last() &&
+                (0 until grid.rows).all { grid.rowText(it).trimEnd() == drawn.getOrElse(it) { "" }.take(grid.cols).trimEnd() }
+        }
+    }
+
+    private fun assertSent(vararg input: String) {
+        await { shell.input.size >= input.size }
+        assertEquals(input.toList(), shell.input.toList())
+    }
+
+    private fun run(ms: Long, each: () -> Unit) {
         var left = ms
         while (left > 0) {
             shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
@@ -146,10 +179,12 @@ class QuickAnswersResizeTest {
         node.config.getOrNull(SemanticsActions.OnClick)?.label?.startsWith("Answer ") == true
     }
 
-    private fun terminal(): TerminalView {
+    private fun terminal(): TerminalView = findTerminal()!!
+
+    private fun findTerminal(): TerminalView? {
         fun find(view: View): TerminalView? = view as? TerminalView
             ?: (view as? ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { find(group.getChildAt(it)) } }
-        return find(compose.activity.window.decorView)!!
+        return find(compose.activity.window.decorView)
     }
 
     private val sizes get() = shell.sizes.toList()
@@ -194,13 +229,51 @@ class QuickAnswersResizeTest {
         shell.prompt = LongQuestion
         settle()
         assertSteady(LongQuestion)
-        // Dismissed with Esc: nothing of the old question stays, only the bare fallback while blocked.
+        // Dismissed with Esc: nothing of the old question stays, nor numbers that wouldn't say what they answer.
         shell.prompt = null
         settle()
-        assertEquals(listOf("1", "2", "3"), texts())
+        assertEquals(emptyList<String>(), texts())
+        assertEquals(0, covered)
         status(AgentStatus.WORKING)
         assertEquals(emptyList<String>(), texts())
         assertEquals("$sizes", opened, sizes.size)
+    }
+
+    @Test fun aFoldedQuestionHasNoButtonsAndNeverResizesThePane() {
+        show(LongQuestion)
+        assertEquals(LongQuestion.labels.size, texts().size)
+        // Over the keyboard only its first answer fits.
+        height = 480.dp
+        settle()
+        assertTrue(shell.drawn.any { "4 more" in it })
+        val before = sizes.size
+        val seen = LinkedHashSet<List<String>>()
+        settle(3_000) { seen += texts() }
+        assertEquals(setOf(emptyList<String>()), seen)
+        assertEquals(0, covered)
+        height = 851.dp
+        settle()
+        assertEquals(LongQuestion.labels.size, texts().size)
+        assertEquals("$sizes", before + 1, sizes.size)
+        assertSteady(LongQuestion)
+    }
+
+    @Test fun aHalfDrawnFrameNeitherBlinksTheAnswersNorSendsOne() {
+        show(BashPrompt)
+        val before = sizes.size
+        val answers = texts()
+        val bar = covered
+        shell.prompt = null
+        settle(100) { assertEquals(answers, texts()); assertEquals(bar, covered) }
+        // The screen no longer offers it.
+        compose.onNodeWithText("No").performClick()
+        shell.prompt = BashPrompt
+        settle(1_000) { assertEquals(answers, texts()); assertEquals(bar, covered) }
+        assertEquals(emptyList<String>(), shell.input.toList())
+        assertEquals(before, sizes.size)
+        compose.onNodeWithText("No").performClick()
+        settle(200)
+        assertSent("4")
     }
 
     @Test fun answersGoWhenTheStreamCloses() {
@@ -234,7 +307,7 @@ class QuickAnswersResizeTest {
         show(BashPrompt)
         compose.onNodeWithText("No").performClick()
         settle(200)
-        assertEquals(listOf("4"), shell.input.toList())
+        assertSent("4")
     }
 
     /** The bar's height, from the terminal's bottom edge up. */
@@ -278,6 +351,7 @@ class QuickAnswersResizeTest {
         val view = terminal()
         val y = (0 until view.height).first { rowAt(it.toFloat()) == drawnRow("touch made-by-agent") } + 3f
         touch(y)
+        await { sent("terminal.mouse").isNotEmpty() }
         assertEquals(drawnRow("touch made-by-agent"), sent("terminal.mouse").first().getValue("row").jsonPrimitive.int)
     }
 
@@ -324,6 +398,7 @@ class QuickAnswersResizeTest {
         assertEquals("the first row", 0, rowAt(6f))
         assertEquals(0, sent("terminal.scroll").size)
         touch(50f, 150f)
+        await { sent("terminal.scroll").isNotEmpty() }
         assertTrue("the next drag scrolls the pane", sent("terminal.scroll").isNotEmpty())
         assertEquals("$sizes", before, sizes.size)
     }
@@ -372,7 +447,7 @@ class QuickAnswersResizeTest {
             shell.input.clear()
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
             settle(200)
-            assertEquals(label, listOf("${i + 1}"), shell.input.toList())
+            assertSent("${i + 1}")
             // Another question ends the hold after an answer.
             shell.prompt = Prompt(prompt.header, listOf("Red", "Blue"), above = prompt.above)
             settle(200)
@@ -406,6 +481,68 @@ class QuickAnswersResizeTest {
         assertVisible("touch made-by-agent")
         assertSteady(dropped)
         assertOneRowReachingEveryAnswer(dropped)
+    }
+
+    private fun Prompt.asking(command: String) =
+        Prompt(header.map { it.replace("touch made-by-agent", command) }, labels, description, above, footer)
+
+    private fun onScreen(label: String) = compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.let { it.width > 0 && it.height > 0 }
+
+    /** [prompt] redrawn, also half way: without its answers, then without its command. Never as long as [PerPrompt] waits. */
+    private fun redraw(prompt: Prompt) {
+        for (frame in listOf(null, prompt, prompt.asking(""), prompt)) { shell.prompt = frame; settle(100) }
+        settle(400)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideAnotherCommandStartsAtItsFirstAnswer() {
+        val prompt = Prompt(BashPrompt.header, LongLabels, above = 0)
+        show(prompt)
+        landscape()
+        compose.onNodeWithText("No").performScrollTo()
+        settle(100)
+        assertFalse(onScreen("Yes"))
+        redraw(prompt)
+        assertFalse("the same prompt stays where it was", onScreen("Yes"))
+        assertTrue(onScreen("No"))
+        shell.prompt = prompt.asking("rm")
+        settle(200)
+        assertTrue(onScreen("Yes"))
+    }
+
+    @Test fun atLargeTextAnotherCommandStartsAtItsFirstAnswer() {
+        fontScale = 2f
+        val prompt = Prompt(BashPrompt.header, LongLabels)
+        show(prompt)
+        height = 480.dp
+        settle()
+        compose.onNodeWithText("No").performScrollTo()
+        settle(100)
+        assertFalse(onScreen("Yes"))
+        redraw(prompt)
+        assertFalse(onScreen("Yes"))
+        shell.prompt = prompt.asking("rm")
+        settle(200)
+        assertTrue(onScreen("Yes"))
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun withItsTopDroppedAnotherCommandStartsAtTheFirstRow() {
+        val prompt = Prompt(listOf(" Create a marker file", "", "╌".repeat(40), " touch made-by-agent && ls -la", "╌".repeat(40), "",
+            " Do you want to proceed?"), LongLabels, above = 0, footer = listOf(" ↑ 2 more lines", " esc to cancel"))
+        show(prompt)
+        landscape()
+        assertEquals(0, rowAt(6f))
+        touch(150f, 20f)
+        val dragged = rowAt(6f)
+        assertTrue("$dragged", dragged > 0)
+        redraw(prompt)
+        assertEquals("the same prompt stays where it was", dragged, rowAt(6f))
+        shell.prompt = prompt.asking("rm")
+        settle(200)
+        assertEquals(0, rowAt(6f))
     }
 
     @Test fun turningThePhoneAndBackResizesOncePerTurn() {
@@ -481,7 +618,51 @@ class QuickAnswersResizeTest {
         assertSteady(BashPrompt)
         compose.onNodeWithText("No").performScrollTo().performClick()
         settle(200)
-        assertEquals(listOf("4"), shell.input.toList())
+        assertSent("4")
+    }
+
+    /** A finger down on [on], up once the pane has drawn each of [frames]. What went out, and nothing moved the pane. */
+    private fun press(on: String, vararg frames: Prompt?): List<String> {
+        val before = sizes.size
+        val at = compose.onNodeWithText(on).performScrollTo().fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(at) }
+        for (frame in frames) { shell.prompt = frame; settle(100) }
+        compose.onRoot().performTouchInput { up() }
+        settle(200)
+        assertEquals("$sizes", before, sizes.size)
+        return shell.input.toList()
+    }
+
+    private val deleting = Prompt(BashPrompt.header.map { it.replace("touch", "wc") },
+        listOf("Cancel", "Keep it all for now, please", "Ask me again in a while later", "Delete everything"))
+
+    @Test fun aPressThatEndsOnAnotherPromptSendsNothing() {
+        show(BashPrompt)
+        assertEquals(emptyList<String>(), press("No", deleting))
+        assertEquals("4 Delete everything", texts().last())
+        shell.prompt = BashPrompt; settle()
+        assertEquals("the same answers to another command", emptyList<String>(), press("No", BashPrompt.asking("wc")))
+        shell.prompt = BashPrompt; settle()
+        assertEquals("after a gap", emptyList<String>(), press("No", null, deleting))
+        // The button itself still works.
+        compose.onNodeWithText("Delete everything").performClick()
+        settle(200)
+        assertSent("4")
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideAPressThatEndsOnAnotherPromptSendsNothing() {
+        show(Prompt(BashPrompt.header, BashPrompt.labels, above = 0))
+        landscape()
+        assertEquals(emptyList<String>(), press("No", Prompt(deleting.header, deleting.labels, above = 0)))
+        assertEquals("4 Delete everything", texts().last())
+    }
+
+    @Test fun aPressOverRedrawsOfTheSamePromptAnswersIt() {
+        show(BashPrompt)
+        val bar = covered
+        assertEquals(listOf("4"), press("No", BashPrompt, null, BashPrompt).also { assertEquals(bar, covered) })
     }
 
     class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4,
