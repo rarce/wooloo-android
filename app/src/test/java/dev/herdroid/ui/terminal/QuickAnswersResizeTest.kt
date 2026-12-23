@@ -52,6 +52,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -444,6 +445,68 @@ class QuickAnswersResizeTest {
         assertVisible("touch made-by-agent")
         assertSteady(dropped)
         assertOneRowReachingEveryAnswer(dropped)
+    }
+
+    private fun Prompt.asking(command: String) =
+        Prompt(header.map { it.replace("touch made-by-agent", command) }, labels, description, above, footer)
+
+    private fun onScreen(label: String) = compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot.let { it.width > 0 && it.height > 0 }
+
+    /** [prompt] redrawn, also half way: without its answers, then without its command. Never as long as [PerPrompt] waits. */
+    private fun redraw(prompt: Prompt) {
+        for (frame in listOf(null, prompt, prompt.asking(""), prompt)) { shell.prompt = frame; settle(100) }
+        settle(400)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideAnotherCommandStartsAtItsFirstAnswer() {
+        val prompt = Prompt(BashPrompt.header, LongLabels, above = 0)
+        show(prompt)
+        landscape()
+        compose.onNodeWithText("No").performScrollTo()
+        settle(100)
+        assertFalse(onScreen("Yes"))
+        redraw(prompt)
+        assertFalse("the same prompt stays where it was", onScreen("Yes"))
+        assertTrue(onScreen("No"))
+        shell.prompt = prompt.asking("rm")
+        settle(200)
+        assertTrue(onScreen("Yes"))
+    }
+
+    @Test fun atLargeTextAnotherCommandStartsAtItsFirstAnswer() {
+        fontScale = 2f
+        val prompt = Prompt(BashPrompt.header, LongLabels)
+        show(prompt)
+        height = 480.dp
+        settle()
+        compose.onNodeWithText("No").performScrollTo()
+        settle(100)
+        assertFalse(onScreen("Yes"))
+        redraw(prompt)
+        assertFalse(onScreen("Yes"))
+        shell.prompt = prompt.asking("rm")
+        settle(200)
+        assertTrue(onScreen("Yes"))
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun withItsTopDroppedAnotherCommandStartsAtTheFirstRow() {
+        val prompt = Prompt(listOf(" Create a marker file", "", "╌".repeat(40), " touch made-by-agent && ls -la", "╌".repeat(40), "",
+            " Do you want to proceed?"), LongLabels, above = 0, footer = listOf(" ↑ 2 more lines", " esc to cancel"))
+        show(prompt)
+        landscape()
+        assertEquals(0, rowAt(6f))
+        touch(150f, 20f)
+        val dragged = rowAt(6f)
+        assertTrue("$dragged", dragged > 0)
+        redraw(prompt)
+        assertEquals("the same prompt stays where it was", dragged, rowAt(6f))
+        shell.prompt = prompt.asking("rm")
+        settle(200)
+        assertEquals(0, rowAt(6f))
     }
 
     @Test fun turningThePhoneAndBackResizesOncePerTurn() {

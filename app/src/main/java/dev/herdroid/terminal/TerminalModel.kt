@@ -1,10 +1,50 @@
 package dev.herdroid.terminal
 
+import android.os.SystemClock
+
 /**
  * Where the prompt a program waits on is: the row [start] that opens it, or null when it can't be told,
- * and what it [asks], which tells it from the next one.
+ * and what it [asks], which tells it from the next one. Null when nothing of that is on the screen.
  */
-data class PromptPlace(val start: Int?, val asks: Any)
+data class PromptPlace(val start: Int?, val asks: PromptAsks?)
+
+/** What a prompt asks, as [text]: only the end of it when the program [cut] its top off to fit. */
+data class PromptAsks(val text: String, val cut: Boolean = false) {
+    /** Whether both can be the same prompt, which shows more or less of its top as it scrolls or resizes. */
+    fun isSame(other: PromptAsks): Boolean =
+        if (cut || other.cut) text.endsWith(other.text) || other.text.endsWith(text) else text == other.text
+}
+
+/**
+ * Something the user left as it is for one prompt, such as a scroll position: another prompt gets a new
+ * one from [create]. Frames can catch the screen half redrawn, reading as another prompt or none, so the
+ * one before is back if its prompt is within [HALF_DRAWN_MILLIS].
+ */
+class PerPrompt<T>(private val now: () -> Long = SystemClock::uptimeMillis, private val create: () -> T) {
+    private var asks: PromptAsks? = null
+    private var before: Pair<PromptAsks, T>? = null
+    private var changedAt = 0L
+    var value: T = create()
+        private set
+
+    /** [value] for the prompt that asks [next]; without one, still the last prompt's. */
+    fun at(next: PromptAsks?): T {
+        val last = asks
+        if (next == null || next == last) return value
+        if (last != null && !last.isSame(next)) {
+            val back = before?.takeIf { it.first.isSame(next) && now() - changedAt < HALF_DRAWN_MILLIS }?.second
+            before = last to value
+            changedAt = now()
+            value = back ?: create()
+        }
+        asks = next
+        return value
+    }
+
+    fun clear() { asks = null; before = null; value = create() }
+
+    private companion object { const val HALF_DRAWN_MILLIS = 250L }
+}
 
 /**
  * Thread-safe owner of a [TerminalEmulator]: frames are applied on an IO thread while the

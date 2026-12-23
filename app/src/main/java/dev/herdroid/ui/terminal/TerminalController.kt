@@ -10,6 +10,7 @@ import dev.herdroid.herdr.TerminalEvent
 import dev.herdroid.herdr.TerminalStream
 import dev.herdroid.terminal.Attr
 import dev.herdroid.terminal.ModifierState
+import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.terminal.ScrollInput
 import dev.herdroid.terminal.TerminalModel
 import kotlin.math.max
@@ -100,6 +101,10 @@ class TerminalController internal constructor(
 
     /** The active prompt's numbered options, read from every frame (the screen decides when to show them). */
     var promptOptions by mutableStateOf(PromptOptions())
+        private set
+
+    /** What that prompt asks, which tells it from another with the same options; null without one. */
+    var promptAsks by mutableStateOf<PromptAsks?>(null)
         private set
 
     private var recovering = false
@@ -353,6 +358,7 @@ class TerminalController internal constructor(
         synchronized(model.lock) {
             generation++
             promptOptions = PromptOptions()
+            promptAsks = null
             model.prompt = null
         }
         stableJob?.cancel()
@@ -381,6 +387,7 @@ class TerminalController internal constructor(
         model.prompt = place
         // Only publish a change, so Compose doesn't recompose on every frame.
         if (options != promptOptions) promptOptions = options
+        if (place?.asks != promptAsks) promptAsks = place?.asks
     }
 
     private companion object {

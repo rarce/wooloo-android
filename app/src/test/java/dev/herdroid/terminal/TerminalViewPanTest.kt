@@ -167,7 +167,7 @@ class TerminalViewPanTest {
             view.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(400, 400, android.graphics.Bitmap.Config.ARGB_8888)))
         }
         fun top() = view.cellAt(5f, 5f).second
-        val place = PromptPlace(3, "touch")
+        val place = PromptPlace(3, PromptAsks("touch"))
         frame(screen, place)
         view.coveredBottom = 200
         assertEquals("the prompt's start", 3, top())
@@ -181,12 +181,12 @@ class TerminalViewPanTest {
         frame(screen, place)
         assertEquals("where the user left it", 0, top())
         // It moved on the screen, and so does what is shown; another one starts at its own place.
-        frame(screen, PromptPlace(4, "touch"))
+        frame(screen, PromptPlace(4, PromptAsks("touch")))
         assertEquals(1, top())
-        frame(screen, PromptPlace(4, "rm"))
+        frame(screen, PromptPlace(4, PromptAsks("rm")))
         assertEquals(4, top())
         // One whose start isn't known shows the last rows.
-        frame(screen, PromptPlace(null, "other"))
+        frame(screen, PromptPlace(null, PromptAsks("other")))
         assertEquals(rows - 1, view.cellAt(5f, 400f - 4f - 200f).second)
     }
 

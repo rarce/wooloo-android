@@ -3,6 +3,7 @@ package dev.herdroid.ui.terminal
 import androidx.compose.runtime.Immutable
 import dev.herdroid.terminal.CharWidth
 import dev.herdroid.terminal.KeyEncoder
+import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.terminal.PromptPlace
 import dev.herdroid.terminal.SpecialKey
 
@@ -167,13 +168,17 @@ internal fun readPrompt(
     val located = locatePrompt(rows.asSequence(), screenColumns = columns, color = color)
     val prompt = located.prompt.copy(excerpt = excerptAbove(rows, located.firstRow))
     if (prompt.options.isEmpty()) return prompt to null
-    val start = if (prompt.options.first().number == 1) promptStart(rows, located.firstRow) else null
+    // Scrolled past its first option, what it asks isn't on the screen.
+    if (prompt.options.first().number != 1) return prompt to PromptPlace(null, null)
+    val start = promptStart(rows, located.firstRow)
+    val cut = start == null && topWasDropped(rows, located.firstRow)
     // What it asks tells it from the next prompt, whose answers are often the same ("Yes", "No"). Not
     // how it is wrapped, nor what changes while it is answered: a form's ticks, the options' text.
-    val asks: Any = start?.let { top ->
-        rows.subList(top, located.firstRow).joinToString("").filterNot { it.isWhitespace() || it in RULE_CHARS || it in FORM_TICKS }
-    } ?: prompt.question
-    return prompt to PromptPlace(start ?: 0.takeIf { topWasDropped(rows, located.firstRow) }, asks)
+    val top = start ?: if (cut) 0 else null
+    val asks = top?.let {
+        rows.subList(it, located.firstRow).joinToString("").filterNot { c -> c.isWhitespace() || c in RULE_CHARS || c in FORM_TICKS }
+    } ?: prompt.question.toString()
+    return prompt to PromptPlace(top, PromptAsks(asks, cut))
 }
 
 /**

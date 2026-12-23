@@ -151,6 +151,8 @@ import dev.herdroid.herdr.PaneLayoutSnapshot
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.RemoteCommand
+import dev.herdroid.terminal.PerPrompt
+import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
 import dev.herdroid.ui.components.AgentKeyReplies
@@ -495,7 +497,7 @@ private fun TerminalScreenContent(
                 // it resized the pane, an agent that folds its list to fit would loop forever.
                 if (answering) {
                     QuickAnswersBar(
-                        rowHeight, onHeight = { answersHeight = it }, question = prompt.question,
+                        rowHeight, onHeight = { answersHeight = it }, asks = controller.promptAsks,
                     ) { oneRow ->
                         QuickAnswers(options, prompt.advance, claude = claudeAgent, lock = answerLock,
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
@@ -1183,17 +1185,17 @@ private const val PromptGapMillis = 250L
  * answers scroll inside, with a fade over the edge that has more. A terminal shorter than
  * [ShortTerminalRows] rows of [rowHeight] pixels (a phone on its side) would lose the command that way:
  * there they are a single row, which [content] scrolls sideways with the state it gets. The form only
- * depends on this view's size, not on what the pane shows. Another [question] starts at its first answer.
+ * depends on this view's size, not on what the pane shows. A prompt that [asks] something else starts at its
+ * first answer.
  */
 @Composable
 internal fun QuickAnswersBar(
     rowHeight: Int,
     onHeight: (Int) -> Unit,
-    question: Any? = null,
+    asks: PromptAsks? = null,
     content: @Composable (oneRow: ScrollState?) -> Unit,
 ) {
-    val scroll = remember(question) { ScrollState(0) }
-    val sideways = remember(question) { ScrollState(0) }
+    val (scroll, sideways) = remember { PerPrompt { ScrollState(0) to ScrollState(0) } }.at(asks)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         val area = constraints.maxHeight
         val short = area < ShortTerminalRows * rowHeight
