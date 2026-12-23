@@ -714,6 +714,20 @@ class QuickAnswersResizeTest {
         assertAPressDoesNotAnswerATwin(dropped)
     }
 
+    @Test fun aPressDoesNotOutliveTheStream() {
+        show(BashPrompt)
+        val opens = shell.opens
+        down("No")
+        shell.drop()
+        await { run(50) {}; shell.opens > opens }
+        settle(500)
+        assertEquals("the same prompt is back", 4, texts().size)
+        up()
+        assertEquals(emptyList<String>(), shell.input.toList())
+        compose.onNodeWithText("No").performClick()
+        assertSent("4")
+    }
+
     @Test fun aPressDoesNotOutliveTheAgentsStatus() {
         // The frame between the prompts was missed, but not that the agent went on.
         show(BashPrompt)
@@ -774,6 +788,7 @@ class QuickAnswersResizeTest {
         private var channel: DemoChannel? = null
         private var size = 0 to 0
         @Volatile var drawn = emptyList<String>()
+        @Volatile var opens = 0
 
         var prompt: Prompt? = null
             set(value) { field = value; draw() }
@@ -787,6 +802,7 @@ class QuickAnswersResizeTest {
             synchronized(this) {
                 this.channel = channel
                 if (pane == "p2") prompt = null
+                opens++
                 resize(open.groupValues[1].toInt(), open.groupValues[2].toInt())
             }
             return channel
@@ -806,6 +822,9 @@ class QuickAnswersResizeTest {
             size = cols to rows
             draw()
         }
+
+        /** The channel dies, as it does when the network does. */
+        fun drop() { channel?.end() }
 
         fun close(reason: String) {
             channel?.send(buildJsonObject { put("type", "terminal.closed"); put("reason", reason) }.toString())
