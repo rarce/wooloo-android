@@ -8,6 +8,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
+ * The rows of every screen in the resource prompts/[file].json, by name, which ends in its columns, or columns
+ * "x" rows.
+ */
+internal fun capturedScreens(file: String): Map<String, List<String>> {
+    val screens: Map<String, List<String>> = Json.decodeFromString(ClaudeLabelsTest::class.java.getResource("/prompts/$file.json")!!.readText())
+    return screens.mapValues { (name, rows) ->
+        val emulator = TerminalEmulator(name.substringAfterLast('-').substringBefore('x').toInt(), rows.size)
+        emulator.feed(rows.joinToString("\r\n"))
+        (0 until emulator.rows).map(emulator::rowText)
+    }
+}
+
+/**
  * Labels read from Claude Code 2.1.357's own prompts, captured with their colors at many widths
  * ("chain-56" is 56 columns wide): whole at every one, and never with a description in them.
  */

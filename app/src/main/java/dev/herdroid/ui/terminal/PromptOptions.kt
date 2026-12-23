@@ -186,16 +186,17 @@ private fun hasInputBox(rows: List<String>): Boolean = (1 until rows.size).any {
 }
 
 /**
- * Where on the screen's [rows] Claude lists options without room for all: an arrow stands before an option
+ * Where on the [screen]'s rows Claude lists options without room for all: an arrow stands before an option
  * where the list goes on ("↓ 3. No"), or their count follows it ("+2 more options"). There, unlike anywhere
  * else on its prompts, the mouse wheel moves the selection. Null unless that is at the bottom of the screen.
  */
-internal fun foldedOptions(rows: List<String>): IntRange? {
+internal fun foldedOptions(screen: List<String>): IntRange? {
+    val rows = aboveScrolledNotice(screen)
     val anchor = rows.indexOfLast(markedOption::containsMatchIn)
     if (anchor < 0) return null
     val column = rows[anchor].indexOfFirst(Char::isDigit)
     fun listed(row: String) = row.isNotBlank() && (indentOf(row) > column || row.indexOfFirst(Char::isDigit) == column &&
-        listedOption.containsMatchIn(row)) && SCROLLED_NOTICE !in row
+        listedOption.containsMatchIn(row))
     val first = (anchor downTo 0).takeWhile { listed(rows[it]) }.last { listedOption.containsMatchIn(rows[it]) }
     val last = (anchor..rows.lastIndex).takeWhile { listed(rows[it]) }.last()
     val folded = (first..last).any { foldedOption.containsMatchIn(rows[it]) } || rows.getOrNull(last + 1)?.let(moreOptions::containsMatchIn) == true
@@ -629,6 +630,15 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
     val question = raw.subList(top + 1, end + 1).map { if (isInnerRule(it) || isScreenRule(it)) " " + it.trim().take(4) else it }
     return ScreenPrompt(located.prompt, question.joinToString("\n").trimIndent(),
         raw.subList(top + 1, located.lastRow + 1).joinToString("\n"))
+}
+
+/**
+ * Whether [text], read as for [parseScreenPrompt], may end in a prompt: also one that isn't known well enough to
+ * show it, for a key that would answer it unseen.
+ */
+internal fun mayShowPrompt(text: String): Boolean {
+    val rows = text.removeSuffix("\n").lines().map { it.trimEnd().replace('\u00a0', ' ') }
+    return locatePrompt(rows.asSequence(), unwrapped = true).prompt.options.isNotEmpty() || foldedOptions(rows) != null
 }
 
 private fun isScreenRule(row: String) = row.length >= MIN_RULE_WIDTH && row.all { it == '─' }

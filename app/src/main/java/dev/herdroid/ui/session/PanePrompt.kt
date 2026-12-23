@@ -10,6 +10,7 @@ import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.terminal.ScreenPrompt
+import dev.herdroid.ui.terminal.mayShowPrompt
 import dev.herdroid.ui.terminal.parseScreenPrompt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -56,7 +57,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
      * Sends [reply] with [deliver]. With a prompt [shown] to the user, only if the pane still shows
      * that one: otherwise nothing is sent, and [state] has the new one. The keys that cancel always
      * go. The others, without a prompt shown, only if the agent isn't [blocked] on one now, nor its pane
-     * shows one its status doesn't tell of yet.
+     * may show one its status doesn't tell of yet.
      */
     suspend fun send(
         reply: QuickReply, shown: State.Shown?, blocked: Boolean, deliver: suspend (String) -> Result<Unit>,
@@ -64,7 +65,9 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
         if (reply in AgentKeyReplies) {
             if (reply.input in CancelInputs) return deliver(reply.input)
             if (shown == null) {
-                if (blocked || readScreen().getOrElse { return Result.failure(it) } != null) return Result.failure(UnseenPromptException())
+                if (blocked) return Result.failure(UnseenPromptException())
+                val text = read(screenRows().takeIf { it > 0 } ?: UNKNOWN_SCREEN_ROWS).getOrElse { return Result.failure(it) }
+                if (mayShowPrompt(text)) return Result.failure(UnseenPromptException())
                 return deliver(reply.input)
             }
         }
@@ -96,5 +99,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     private companion object {
         const val READS = 4
         const val READ_INTERVAL_MS = 400L
+        /** Read of a pane whose height isn't known: a prompt at its end fits. */
+        const val UNKNOWN_SCREEN_ROWS = 60
     }
 }

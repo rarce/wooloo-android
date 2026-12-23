@@ -22,17 +22,16 @@ import androidx.compose.ui.input.pointer.pointerInput
  * change under a finger, and the button would answer the new one. Put [modifier] before the `clickable`, or
  * on the component that has one, and call this as its `onClick`.
  *
- * TalkBack can click while a finger is down. That does what the button does now, and the finger's release
+ * TalkBack can click while a finger or a key is down. That does what the button does now, and the release
  * then does nothing: it would be a second action, on whatever the first one brought up.
  */
 @Stable
 internal class PressedClick(internal var latest: () -> Unit) : () -> Unit {
-    private class Press(val action: () -> Unit) { var releasing = false }
+    /** [done]: it has had its action. */
+    private class Press(val action: () -> Unit) { var releasing = false; var done = false }
 
     private var finger: Press? = null
     private var key: Press? = null
-    /** The finger down now has had its action. */
-    private var spent = false
 
     val modifier: Modifier = Modifier
         .onFocusChanged { if (!it.hasFocus) key = null }
@@ -50,7 +49,6 @@ internal class PressedClick(internal var latest: () -> Unit) : () -> Unit {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val press = Press(latest)
                 finger = press
-                spent = false
                 try {
                     // The click comes with the finger's release, between these two passes of it.
                     while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) Unit
@@ -58,21 +56,18 @@ internal class PressedClick(internal var latest: () -> Unit) : () -> Unit {
                     awaitPointerEvent(PointerEventPass.Final)
                 } finally {
                     finger = null
-                    spent = false
                 }
             }
         }
 
     override fun invoke() {
-        val finger = finger
-        val key = key?.takeIf { it.releasing }
-        when {
-            finger?.releasing == true -> if (spent) return else finger.action()
-            key != null -> { this.key = null; key.action() }
-            // Without a release, as from TalkBack, it is what the button does now.
-            finger == null || !spent -> latest()
-        }
-        spent = finger != null
+        val released = finger?.takeIf { it.releasing } ?: key?.takeIf { it.releasing }
+        // Without a release, as from TalkBack, it is what the button does now.
+        val press = released ?: finger ?: key
+        if (key?.releasing == true) key = null
+        if (press?.done == true) return
+        press?.done = true
+        (released?.action ?: latest)()
     }
 }
 

@@ -87,6 +87,20 @@ class PressedClickTest {
     }
 
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test fun anAccessibilityClickWhileAKeyIsHeldIsTheOnlyAction() {
+        show()
+        button.requestFocus()
+        button.performKeyInput { keyDown(Key.Enter) }
+        change("second")
+        accessibilityClick()
+        change("third")
+        button.performKeyInput { keyUp(Key.Enter) }
+        assertDone("second")
+        button.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+        assertDone("second", "third")
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test fun aKeyDoesWhatWasShownWhenItWentDown() {
         show()
         button.requestFocus()

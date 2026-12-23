@@ -425,6 +425,18 @@ class TerminalRecoveryTest {
         assertTrue(send("⏎ Enter", now).isSuccess)
     }
 
+    @Test(timeout = 10_000) fun aFrameWithClaudesNoticeOverAnOptionDoesNotStopTheNextOnes(): Unit = runBlocking {
+        startLive()
+        val rows = " Do you want to proceed?\r\n   1. Yes\r\n   2. Yes, always\r\n ❯ 3. No   Waiting for your answer (ctrl+end) ↓"
+        val bytes = java.util.Base64.getEncoder().encodeToString(rows.toByteArray())
+        connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":4,"full":true,"bytes":"$bytes"}""")
+        await { controller.promptOptions.options.size == 3 }
+        assertEquals("No", controller.promptOptions.options.last().label)
+        drawPrompt()
+        await { controller.promptOptions.options.size == 2 }
+        assertEquals(PaneState.Live, controller.state)
+    }
+
     @Test(timeout = 10_000) fun aComposerKeyPressedWithoutAPromptDoesNotAnswerOneThatCameUp(): Unit = runBlocking {
         startLive()
         val before = controller.promptOptions
