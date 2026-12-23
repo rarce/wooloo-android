@@ -56,15 +56,31 @@ class PromptStartTest {
     private fun around(vararg command: String) = listOf("❯ go", "", rule, " Bash command", dashes) + command +
         listOf(dashes, " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " esc to cancel")
 
-    @Test fun aRuleInsideTheCommandIsNotItsStart() {
-        assertEquals("one", 2, start(around(" rm -rf y", rule, " ls")))
-        assertEquals("several", 2, start(around(" rm -rf y", rule, " ls", rule, rule, " pwd")))
-        assertEquals("shorter", 2, start(around(" rm -rf y", rule.drop(9), " ls")))
-        assertEquals("not indented", 2, start(around("rm -rf y", rule, "ls")))
-        assertEquals("dashed", 2, start(around(" rm -rf y", dashes, " ls")))
-        assertEquals("dashed under a solid one", 2, start(around(" rm -rf y", rule, " ls", dashes, " pwd")))
-        assertEquals("solid under a dashed one", 2, start(around(" rm -rf y", dashes, " ls", rule, " pwd")))
-        assertEquals("another prompt", 2, start(around(" rm -rf y", dashes, rule, " Bash command", dashes, " ls")))
+    @Test fun aRuleInsideTheCommandIsNeverTheStart() {
+        assertNull("one", start(around(" rm -rf y", rule, " ls")))
+        assertNull("several", start(around(" rm -rf y", rule, " ls", rule, rule, " pwd")))
+        assertNull("shorter", start(around(" rm -rf y", rule.drop(9), " ls")))
+        assertNull("not indented", start(around("rm -rf y", rule, "ls")))
+        assertNull("over a dashed one", start(around(" rm -rf y", rule, " ls", dashes, " pwd")))
+        assertNull("under a dashed one", start(around(" rm -rf y", dashes, " ls", rule, " pwd")))
+        assertNull("another prompt", start(around(" rm -rf y", dashes, rule, " Bash command", dashes, " ls")))
+        // Without a solid one there is nothing to confuse it with.
+        assertEquals(2, start(around(" rm -rf y", dashes, " ls")))
+        assertEquals(2, start(around("rm -rf y", "ls")))
+    }
+
+    @Test fun anEarlierPromptStillOnScreenIsNeverTheStart() {
+        fun prompt(command: String, title: String = " Bash command") = listOf(rule, title, dashes, command, dashes,
+            " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " esc to cancel")
+        val old = prompt(" echo OLD")
+        val new = prompt(" rm -rf NEW")
+        assertEquals("alone", 0, start(new))
+        assertNull("with output between them", start(old + listOf("● Ran it", "") + new))
+        assertNull("right above", start(old + new))
+        assertNull("only its head", start(old.take(5) + new))
+        assertNull("above one with a title we don't know", start(old + prompt(" rm -rf NEW", " Something new")))
+        // The answers are the new one's either way.
+        assertEquals(2, readPrompt(old + new).first.options.size)
     }
 
     @Test fun aCommandWhoseTopScrolledOffHasNoKnownStart() {

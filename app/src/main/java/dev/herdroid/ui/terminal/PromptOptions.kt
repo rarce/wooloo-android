@@ -162,9 +162,9 @@ internal fun readPrompt(rows: List<String>): Pair<PromptOptions, PromptPlace?> {
 
 /**
  * The row of the edge that opens the prompt whose first item is at row [first]: the box's top for a
- * boxed one, otherwise the nearest solid rule across the screen that isn't part of the command, which
- * Claude puts between two dashed ones. Null when it can't be told, as with no such edge on screen or with rows
- * under it that belong to an agent's output: nothing is guessed.
+ * boxed one, otherwise the nearest solid rule across the screen. Null when it can't be told, as with no
+ * such edge on screen, one that may be part of the command (which Claude puts between two dashed rules),
+ * or rows under it that belong to an agent's output: nothing is guessed.
  */
 private fun promptStart(rows: List<String>, first: Int): Int? {
     fun boxed(row: String) = row.trim().let { it.length > 1 && it.startsWith("│") && it.endsWith("│") }
@@ -174,11 +174,11 @@ private fun promptStart(rows: List<String>, first: Int): Int? {
         return top.takeIf { edge.length > 1 && edge.first() in "╭┌" && edge.last() in "╮┐" && edge.all { it in RULE_CHARS } }
     }
     val dashed = (0 until first).filter { isInnerRule(rows[it]) && rows[it].trim().length >= MIN_RULE_WIDTH }
-    // A rule with dashed ones both above and under it may be part of the command they surround. One
-    // that isn't has none above, however many the command has of its own.
-    val top = (first - 1 downTo 0).firstOrNull { row ->
-        isScreenRule(rows[row].trimEnd()) && (dashed.none { it > row } || dashed.none { it < row })
-    } ?: return null
+    val top = (first - 1 downTo 0).firstOrNull { isScreenRule(rows[it].trimEnd()) } ?: return null
+    // With dashed rules both above and under it, it is part of the command they surround, or it opens
+    // this prompt and the ones above are an earlier prompt's. Going further up could show that one's
+    // command over this one's answers.
+    if (dashed.any { it < top } && dashed.any { it > top }) return null
     val width = rows[top].trimEnd().length
     if (rows.any { row -> row.trimEnd().let { isScreenRule(it) && it.length > width } }) return null
     val body = rows.subList(top + 1, first)
