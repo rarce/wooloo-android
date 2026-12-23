@@ -20,6 +20,18 @@ internal fun capturedScreens(file: String): Map<String, List<String>> {
     }
 }
 
+private val auto = "Yes, and switch to auto mode · auto mode handles these prompts for you"
+/** The labels in claude-labels.json, by what its names start with. */
+internal val expectedLabels = mapOf(
+    "chain" to listOf("Yes", "Yes, and allow /home/tester access and mkdir -p /home/tester/second-dir, cp /etc/hostname " +
+        "/home/tester/second-dir/copy-232, and touch /home/tester/nothing-here commands", auto, "No"),
+    "touch" to listOf("Yes", "Yes, and allow access to /home/tester and touch /home/tester/made-by-agent commands", auto, "No"),
+    "npm" to listOf("Yes", "Yes, and don't ask again for npm run * and git push * commands in /home/tester/proj", auto, "No"),
+    "ask" to listOf("Three pull requests, one for each layer", "One pull request with three commits in order", "Behind a flag",
+        "Type something else"),
+    "multi" to listOf("Unit tests for every module of the app", "Screenshot tests on two screen sizes", "Lint", "Type something else"),
+)
+
 /**
  * Labels read from Claude Code 2.1.357's own prompts, captured with their colors at many widths
  * ("chain-56" is 56 columns wide): whole at every one, and never with a description in them.
@@ -27,17 +39,6 @@ internal fun capturedScreens(file: String): Map<String, List<String>> {
 class ClaudeLabelsTest {
     private val screens: Map<String, List<String>> = Json.decodeFromString(
         javaClass.getResource("/prompts/claude-labels.json")!!.readText())
-
-    private val auto = "Yes, and switch to auto mode · auto mode handles these prompts for you"
-    private val expected = mapOf(
-        "chain" to listOf("Yes", "Yes, and allow /home/tester access and mkdir -p /home/tester/second-dir, cp /etc/hostname " +
-            "/home/tester/second-dir/copy-232, and touch /home/tester/nothing-here commands", auto, "No"),
-        "touch" to listOf("Yes", "Yes, and allow access to /home/tester and touch /home/tester/made-by-agent commands", auto, "No"),
-        "npm" to listOf("Yes", "Yes, and don't ask again for npm run * and git push * commands in /home/tester/proj", auto, "No"),
-        "ask" to listOf("Three pull requests, one for each layer", "One pull request with three commits in order", "Behind a flag",
-            "Type something else"),
-        "multi" to listOf("Unit tests for every module of the app", "Screenshot tests on two screen sizes", "Lint", "Type something else"),
-    )
 
     private fun read(name: String, colors: Boolean = true, rows: List<String> = screens.getValue(name)): PromptOptions {
         val emulator = TerminalEmulator(name.substringAfterLast('-').toInt(), rows.size)
@@ -52,7 +53,7 @@ class ClaudeLabelsTest {
         assertTrue("${names.size}", names.size >= 12 * kinds.size)
         val wrong = names.mapNotNull { name ->
             val prompt = read(name, colors)
-            val want = expected.getValue(name.substringBefore('-'))
+            val want = expectedLabels.getValue(name.substringBefore('-'))
             // On a narrow screen Claude cuts paths inside a word, which reads as a space.
             val narrow = name.substringAfterLast('-').toInt() < 44
             fun text(label: String) = if (narrow) label.replace(" ", "") else label

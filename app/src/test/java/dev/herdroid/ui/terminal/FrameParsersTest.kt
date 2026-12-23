@@ -1,6 +1,8 @@
 package dev.herdroid.ui.terminal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -28,8 +30,30 @@ class FrameParsersTest {
         }
     }
 
+    /** Of a real prompt no part, nor the notice over it, may pass for the input box: a key would answer it. */
+    @Test fun noPromptPassesForTheInputBox() {
+        val prompts = screens.filter { (name, _) -> !name.startsWith("claude-") && !name.startsWith("shell-") && name != "23-single-after-submit" }
+        assertEquals(65 + 14 + 18, prompts.size)
+        for ((name, rows) in prompts) for (from in 0..rows.size) for (to in from..rows.size) {
+            val part = rows.subList(from, to)
+            assertFalse("$name, rows $from until $to:\n${part.joinToString("\n")}", endsInInputBox(part))
+        }
+        val boxes = screens.filter { (name, _) -> name.startsWith("claude-") && name != "claude-longdraft-40x13" }
+        assertTrue(boxes.size > 15)
+        for ((name, rows) in boxes) assertTrue(name, endsInInputBox(rows))
+        // What tells a prompt drawn like it, which none of the captures is.
+        val rule = "─".repeat(40)
+        val box = listOf(rule, "❯ 1. Yes", "  2. No", rule)
+        assertTrue(endsInInputBox(listOf("Allow it?", "") + box + "  ? for shortcuts"))
+        assertFalse("nothing under it", endsInInputBox(box))
+        assertFalse("key hints", endsInInputBox(box + "  Enter to select · Esc to cancel"))
+        assertFalse("a question on it", endsInInputBox(listOf("Allow it?") + box + "  ? for shortcuts"))
+        assertFalse("options under it", endsInInputBox(box + "  1. Yes" + "  2. No"))
+        assertFalse("rules of two widths", endsInInputBox(listOf(rule + "──") + box.drop(1) + "  ? for shortcuts"))
+    }
+
     @Test fun noScreenThrowsWhereverItIsCut() {
-        assertEquals(65 + 14 + 12 + 19, screens.size)
+        assertEquals(65 + 14 + 24 + 19, screens.size)
         for ((name, rows) in screens) readAll(rows, name)
     }
 

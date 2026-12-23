@@ -1,21 +1,25 @@
 package dev.herdroid.ui.session
 
-import dev.herdroid.ui.terminal.capturedScreens
-import dev.herdroid.ui.terminal.claudeMultiSelectScreen
-import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
+import dev.herdroid.ui.components.UncheckedReplyException
+import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.terminal.ScreenPrompt
+import dev.herdroid.ui.terminal.capturedScreens
+import dev.herdroid.ui.terminal.claudeMultiSelectScreen
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PanePromptTest {
@@ -30,6 +34,7 @@ class PanePromptTest {
     private var rows = 50
     private val prompt = PanePrompt({ rows }) { lines -> assertTrue("$lines", if (rows > 0) lines == rows else lines > 0); reads++; screen }
     private val yes = QuickReply("1 Yes", "1")
+    private val enter = AgentKeyReplies.first { it.input == "\r" }
 
     private val state get() = prompt.state as? PanePrompt.State.Shown
     private val shown: ScreenPrompt? get() = state?.screen
@@ -103,10 +108,10 @@ class PanePromptTest {
         assertEquals("nothing was read for it", 0, reads)
     }
 
-    /** Claude's empty input box, one with a draft, an answer with a numbered list, and a shell. */
+    /** Claude's empty input box, drafts and messages that are a numbered list too, answers with one, and a shell. */
     @Test fun withNothingAskedEveryKeyGoes() = runTest {
         val screens = capturedScreens("no-prompt")
-        assertEquals(12, screens.size)
+        assertEquals(24, screens.size)
         for (height in listOf(rows, 0)) for ((name, drawn) in screens) {
             rows = height
             sent.clear()
@@ -123,6 +128,7 @@ class PanePromptTest {
         assertEquals(65 + 14 + 6, screens.size)
         for (height in listOf(rows, 0)) for ((name, drawn) in screens) for (key in AgentKeyReplies) {
             rows = height
+            prompt.forget()
             sent.clear()
             screen = Result.success(drawn.joinToString("\n"))
             val cancels = key.input in CancelInputs
@@ -132,13 +138,57 @@ class PanePromptTest {
         }
     }
 
+    @Test fun aPromptFoundByAKeyIsShownAndCanBeAnswered() = runTest {
+        assertTrue(send(enter, seen = null, blocked = false).exceptionOrNull() is UnseenPromptException)
+        assertTrue(prompt.found)
+        assertEquals(question("npm test"), shown?.question)
+        assertTrue(send(yes, blocked = false).isSuccess)
+        assertEquals(listOf("1"), sent)
+        assertFalse("answered", prompt.found)
+    }
+
+    @Test fun aSlowPaneIsSaidToBeCheckedAndGivenUpInFiveSeconds() = runTest {
+        val pane = CompletableDeferred<Result<String>>()
+        val prompt = PanePrompt({ 50 }) { pane.await() }
+        suspend fun press(key: QuickReply) = prompt.send(key, null, blocked = false) { sent += it; Result.success(Unit) }
+        val first = async { press(enter) }
+        testScheduler.advanceTimeBy(400)
+        assertFalse(prompt.checking)
+        // A second tap neither waits its turn nor goes ahead.
+        assertTrue(press(enter).exceptionOrNull() is UncheckedReplyException)
+        testScheduler.advanceTimeBy(200)
+        assertTrue(prompt.checking)
+        testScheduler.advanceTimeBy(4_500)
+        assertEquals("Not sent: the pane couldn't be read in time.", first.await().exceptionOrNull()?.message)
+        assertFalse(prompt.checking)
+        assertEquals(emptyList<String>(), sent)
+        pane.complete(Result.success("$ "))
+        assertTrue("the next one is checked anew", press(enter).isSuccess)
+        assertEquals(listOf("\r"), sent)
+    }
+
+    @Test fun aKeyBeingCheckedDoesNotOutliveACancelOrTheSheet() = runTest {
+        for (abandon in listOf<suspend (PanePrompt) -> Unit>(
+            { it.abandonCheck() }, { it.send(QuickReply("Esc", "\u001b"), null, blocked = false) { Result.success(Unit) } })) {
+            val pane = CompletableDeferred<Result<String>>()
+            val prompt = PanePrompt({ 50 }) { pane.await() }
+            val first = async { prompt.send(enter, null, blocked = false) { sent += it; Result.success(Unit) } }
+            testScheduler.advanceTimeBy(1_000)
+            abandon(prompt)
+            assertFalse(prompt.checking)
+            pane.complete(Result.success("$ "))
+            assertTrue(first.await().exceptionOrNull() is UncheckedReplyException)
+            assertEquals(emptyList<String>(), sent)
+        }
+    }
+
     @Test fun aPaneThatCannotBeReadGetsNoAnswer() = runTest {
         screen = Result.failure(IOException("offline"))
         for (height in listOf(rows, 0)) for (key in AgentKeyReplies) {
             rows = height
             sent.clear()
             val cancels = key.input in CancelInputs
-            assertEquals(key.label, if (cancels) null else "offline",
+            assertEquals(key.label, if (cancels) null else "Not sent: the pane couldn't be read (offline).",
                 send(key, seen = null, blocked = false).exceptionOrNull()?.message)
             assertEquals(key.label, if (cancels) listOf(key.input) else emptyList<String>(), sent)
         }

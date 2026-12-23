@@ -174,6 +174,8 @@ internal fun ComposerSheet(
     /** From the terminal's own composer only, instead of [question]: it can be shortened. */
     terminalExcerpt: List<String> = emptyList(),
     readingPrompt: Boolean = false,
+    /** Whether a key that could answer waits until the pane tells if it would: until then, no other. */
+    checkingPane: Boolean = false,
     onOpenTerminal: (() -> Unit)? = null,
     drafts: ComposerDrafts = remember { ComposerDrafts() },
     draftKey: DraftKey = DraftKey("", null, ""),
@@ -330,11 +332,16 @@ internal fun ComposerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.semantics { heading() },
                         )
-                        replies(agentKeyReplies(answers)) { !unseenPrompt || it.input in CancelInputs }
+                        replies(agentKeyReplies(answers)) { !(unseenPrompt || checkingPane) || it.input in CancelInputs }
                         if (unseenPrompt) Text(
                             "Enter, y, n and ⇧Tab are off: they could answer a question you can't see here.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) else if (checkingPane) Text(
+                            "Checking the pane…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 } else {

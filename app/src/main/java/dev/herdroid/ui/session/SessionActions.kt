@@ -50,6 +50,7 @@ import dev.herdroid.ui.components.FormDialog
 import dev.herdroid.ui.components.ImageAttachments
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
+import dev.herdroid.ui.components.UncheckedReplyException
 import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.components.checkStillOpen
 import dev.herdroid.ui.components.draftKey
@@ -166,9 +167,11 @@ internal fun SessionOverlays(
             PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }) { lines -> readPane(opened.paneId, lines) }
         }
         LaunchedEffect(prompt, blocked, agent.stateChangeSeq, status == ConnectionStatus.Connected) {
-            if (blocked) prompt.refresh()
+            if (blocked) prompt.refresh() else prompt.forget()
         }
-        val state = prompt.state.takeIf { blocked }
+        // A key waiting to know whether it would answer something doesn't outlive the sheet.
+        DisposableEffect(prompt) { onDispose { prompt.abandonCheck() } }
+        val state = prompt.state.takeIf { blocked || prompt.found }
         val shown = state as? PanePrompt.State.Shown
         val snackbar = remember(agent.paneId) { SnackbarHostState() }
         DisposableEffect(snackbar) {
@@ -186,6 +189,7 @@ internal fun SessionOverlays(
                 paneAnswers(it.screen.prompt, isClaudeAgent(agent.agent, agent.displayAgent, pane?.agentName))
             }.orEmpty(),
             readingPrompt = state == PanePrompt.State.Reading,
+            checkingPane = prompt.checking,
             onOpenTerminal = if (state != PanePrompt.State.Unrecognized) null else ({
                 ui.composeFor = null
                 onOpenPane(agent.paneId)
@@ -208,7 +212,7 @@ internal fun SessionOverlays(
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
                         ui.visibleSnackbar.showReplyFailed(
-                            if (it is PromptChangedException || it is UnseenPromptException) it.message.orEmpty()
+                            if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException) it.message.orEmpty()
                             else "Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }

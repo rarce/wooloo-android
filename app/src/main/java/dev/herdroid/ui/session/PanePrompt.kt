@@ -8,13 +8,17 @@ import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
+import dev.herdroid.ui.components.UncheckedReplyException
 import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.terminal.ScreenPrompt
 import dev.herdroid.ui.terminal.mayShowPrompt
 import dev.herdroid.ui.terminal.parseScreenPrompt
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The prompt a blocked agent waits on, for a composer without a terminal behind it: read from the
@@ -34,6 +38,17 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     var state by mutableStateOf<State>(State.Reading)
         private set
 
+    /** The pane shows a prompt, in [state], that the agent's status didn't tell of. */
+    var found by mutableStateOf(false)
+        private set
+
+    /** Whether it is taking a while to tell if a key would answer something. */
+    var checking by mutableStateOf(false)
+        private set
+
+    // The key waiting for that, if any.
+    private var check: Any? = null
+
     private val lock = Mutex()
     // The prompt just answered, which the pane may still show for a moment.
     private var answered: ScreenPrompt? = null
@@ -41,6 +56,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     /** Reads the prompt, giving the pane a moment to draw it. */
     suspend fun refresh() {
         state = State.Reading
+        found = false
         lock.withLock {
             var screen: ScreenPrompt? = null
             for (attempt in 1..READS) {
@@ -53,22 +69,26 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
         }
     }
 
+    /** The agent's status changed and tells of no prompt: one [found] before is over. */
+    fun forget() { found = false }
+
     /**
      * Sends [reply] with [deliver]. With a prompt [shown] to the user, only if the pane still shows
      * that one: otherwise nothing is sent, and [state] has the new one. The keys that cancel always
      * go. The others, without a prompt shown, only if the agent isn't [blocked] on one now, nor its pane
-     * may show one its status doesn't tell of yet.
+     * may show one its status doesn't tell of yet: then it is [found].
      */
     suspend fun send(
         reply: QuickReply, shown: State.Shown?, blocked: Boolean, deliver: suspend (String) -> Result<Unit>,
     ): Result<Unit> {
         if (reply in AgentKeyReplies) {
-            if (reply.input in CancelInputs) return deliver(reply.input)
-            if (shown == null) {
-                if (blocked) return Result.failure(UnseenPromptException())
-                val text = read(screenRows().takeIf { it > 0 } ?: UNKNOWN_SCREEN_ROWS).getOrElse { return Result.failure(it) }
-                if (mayShowPrompt(text)) return Result.failure(UnseenPromptException())
+            if (reply.input in CancelInputs) {
+                abandonCheck()
                 return deliver(reply.input)
+            }
+            if (shown == null) {
+                val unseen = if (blocked) UnseenPromptException.Waiting() else findUnseen()
+                return if (unseen == null) deliver(reply.input) else Result.failure(unseen)
             }
         }
         return lock.withLock {
@@ -82,8 +102,40 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
             deliver(reply.input).onSuccess {
                 answered = shown.screen
                 state = State.Reading
+                found = false
             }
         }
+    }
+
+    /** Reads the pane for a prompt the agent's status doesn't tell of. Null without one: a key can go. */
+    private suspend fun findUnseen(): Exception? {
+        if (check != null) return UncheckedReplyException("still checking the last key.")
+        val own = Any()
+        check = own
+        try {
+            val rows = screenRows()
+            val text = coroutineScope {
+                val slow = launch { delay(CHECK_SHOWN_MS); if (check === own) checking = true }
+                try { withTimeoutOrNull(CHECK_LIMIT_MS) { read(rows.takeIf { it > 0 } ?: UNKNOWN_SCREEN_ROWS) } } finally { slow.cancel() }
+            }
+            if (check !== own) return UncheckedReplyException("something else came first.")
+            if (text == null) return UncheckedReplyException("the pane couldn't be read in time.")
+            val screen = text.getOrElse { return UncheckedReplyException("the pane couldn't be read (${it.message}).") }
+            found = false
+            if (!mayShowPrompt(screen)) return null
+            val known = if (rows > 0) parseScreenPrompt(screen, rows) else null
+            show(known)
+            found = true
+            return if (known != null) UnseenPromptException.Found() else UnseenPromptException.Possible()
+        } finally {
+            if (check === own) { check = null; checking = false }
+        }
+    }
+
+    /** The key being checked, if any, must not go out any more. */
+    fun abandonCheck() {
+        check = null
+        checking = false
     }
 
     private suspend fun readScreen(): Result<ScreenPrompt?> {
@@ -99,6 +151,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val read: s
     private companion object {
         const val READS = 4
         const val READ_INTERVAL_MS = 400L
+        const val CHECK_SHOWN_MS = 500L
+        const val CHECK_LIMIT_MS = 5_000L
         /** Read of a pane whose height isn't known: a prompt at its end fits. */
         const val UNKNOWN_SCREEN_ROWS = 60
     }
