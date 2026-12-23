@@ -278,6 +278,15 @@ class QuickAnswersResizeTest {
         assertEquals(drawnRow("touch made-by-agent"), sent("terminal.mouse").first().getValue("row").jsonPrimitive.int)
     }
 
+    @Test fun aRuleInTheCommandDoesNotHideWhatIsAboveIt() {
+        show(Prompt(BashPrompt.header.flatMap { if ("touch" in it) listOf(" rm -rf y", "─".repeat(40), " ls") else listOf(it) }, BashPrompt.labels))
+        height = 480.dp
+        settle()
+        assertEquals("all of it is on the pane", 4, texts().size)
+        assertTrue("showing ${rowAt(6f)}..${lastVisibleRow()} of ${shell.drawn.size}", lastVisibleRow() < shell.drawn.lastIndex)
+        assertVisible("rm -rf y")
+    }
+
     @Test fun aLongQuestionShowsWhatItAsks() {
         show(LongQuestion)
         height = 700.dp

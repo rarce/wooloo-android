@@ -162,8 +162,8 @@ internal fun readPrompt(rows: List<String>): Pair<PromptOptions, PromptPlace?> {
 
 /**
  * The row of the edge that opens the prompt whose first item is at row [first]: the box's top for a
- * boxed one, otherwise the nearest solid rule across the screen. Claude's dashed rules are inside its
- * prompt, around the command. Null when it can't be told, as with no such edge on screen or with rows
+ * boxed one, otherwise the nearest solid rule across the screen that isn't part of the command, which
+ * Claude puts between two dashed ones. Null when it can't be told, as with no such edge on screen or with rows
  * under it that belong to an agent's output: nothing is guessed.
  */
 private fun promptStart(rows: List<String>, first: Int): Int? {
@@ -173,13 +173,27 @@ private fun promptStart(rows: List<String>, first: Int): Int? {
         val edge = rows[top].trim()
         return top.takeIf { edge.length > 1 && edge.first() in "╭┌" && edge.last() in "╮┐" && edge.all { it in RULE_CHARS } }
     }
-    val top = (first - 1 downTo 0).firstOrNull { isScreenRule(rows[it].trimEnd()) } ?: return null
+    val dashed = (0 until first).filter { isInnerRule(rows[it]) && rows[it].trim().length >= MIN_RULE_WIDTH }
+    // A rule with dashed ones both above and under it may be part of the command they surround. One
+    // that isn't has none above, however many the command has of its own.
+    val top = (first - 1 downTo 0).firstOrNull { row ->
+        isScreenRule(rows[row].trimEnd()) && (dashed.none { it > row } || dashed.none { it < row })
+    } ?: return null
     val width = rows[top].trimEnd().length
     if (rows.any { row -> row.trimEnd().let { isScreenRule(it) && it.length > width } }) return null
     val body = rows.subList(top + 1, first)
+    val under = dashed.filter { it > top }
+    if (under.isNotEmpty()) {
+        // The dashed rules' own top may have scrolled off, leaving the command's rows under this one: a
+        // title tells them apart.
+        val title = body.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (under.size < 2 || permissionTitles.none(title::startsWith)) return null
+    }
     // Claude indents what its prompts say; only its question forms start at the edge, under their tabs.
-    val inside = body.all { it.isBlank() || indentOf(it) > 0 || isInnerRule(it) } || isQuestionForm(body)
-    return top.takeIf { inside && body.any { it.isNotBlank() } }
+    // What is between the dashed rules isn't Claude's and can look like anything.
+    val own = if (under.isEmpty()) body else rows.subList(top + 1, under.first()) + rows.subList(under.last() + 1, first)
+    val inside = own.all { it.isBlank() || indentOf(it) > 0 || isInnerRule(it) } || isQuestionForm(body)
+    return top.takeIf { inside && own.any { it.isNotBlank() } }
 }
 
 /**

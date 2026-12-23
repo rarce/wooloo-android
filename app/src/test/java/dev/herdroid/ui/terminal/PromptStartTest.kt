@@ -52,6 +52,30 @@ class PromptStartTest {
         assertNull(readPrompt(listOf(rule, " nothing asked")).second)
     }
 
+    /** A permission prompt under two rows of output, around [command] exactly as drawn. */
+    private fun around(vararg command: String) = listOf("❯ go", "", rule, " Bash command", dashes) + command +
+        listOf(dashes, " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " esc to cancel")
+
+    @Test fun aRuleInsideTheCommandIsNotItsStart() {
+        assertEquals("one", 2, start(around(" rm -rf y", rule, " ls")))
+        assertEquals("several", 2, start(around(" rm -rf y", rule, " ls", rule, rule, " pwd")))
+        assertEquals("shorter", 2, start(around(" rm -rf y", rule.drop(9), " ls")))
+        assertEquals("not indented", 2, start(around("rm -rf y", rule, "ls")))
+        assertEquals("dashed", 2, start(around(" rm -rf y", dashes, " ls")))
+        assertEquals("dashed under a solid one", 2, start(around(" rm -rf y", rule, " ls", dashes, " pwd")))
+        assertEquals("solid under a dashed one", 2, start(around(" rm -rf y", dashes, " ls", rule, " pwd")))
+        assertEquals("another prompt", 2, start(around(" rm -rf y", dashes, rule, " Bash command", dashes, " ls")))
+    }
+
+    @Test fun aCommandWhoseTopScrolledOffHasNoKnownStart() {
+        val prompt = around(" rm -rf y", rule, " ls", dashes, " pwd")
+        for (gone in 3..6) assertNull("$gone rows gone", start(prompt.drop(gone)))
+    }
+
+    @Test fun anotherDashedRuleFurtherUpLeavesItUnknown() {
+        assertNull(start(listOf(dashes) + around(" rm -rf y")))
+    }
+
     @Test fun whatItAsksTellsItFromTheNextOneButNotHowItIsDrawn() {
         assertNotEquals(asks(bash()), asks(bash(" rm -rf build && ls -la")))
         val focusMoved = bash().map { it.replace(" ❯ 1.", "   1.").replace("   3.", " ❯ 3.") }
