@@ -428,22 +428,27 @@ class QuickAnswersResizeTest {
         assertEquals(196, covered)
     }
 
-    @Test fun manyAnswersLeaveTenRowsAndAreAllReachable() {
+    @Test fun inATallTerminalManyAnswersTakeTwoThirdsAndAreAllReachable() {
         val many = Prompt(BashPrompt.header.takeLast(1), List(8) { "Answer number ${it + 1} that is too long to share a row" })
         show(many)
-        for (rows in listOf(18, 22, 30)) {
-            var tries = 0
-            while (terminal().currentGrid().second != rows && tries++ < 60) {
-                height += if (terminal().currentGrid().second < rows) 10.dp else (-10).dp
-                settle(300)
-            }
-            settle()
-            assertEquals(rows, terminal().currentGrid().second)
-            val rowHeight = (0 until terminal().height).count { rowAt(it.toFloat()) == rowAt(60f) }
-            val left = (terminal().height - covered) / rowHeight.toFloat()
-            assertTrue("$left of $rows rows left", left >= 10)
-            many.labels.forEach { compose.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
-        }
+        height = 480.dp
+        settle()
+        assertTrue("${terminal().currentGrid()}", terminal().currentGrid().second >= 18)
+        val share = covered / terminal().height.toFloat()
+        assertTrue("$share", share in 0.6f..0.67f)
+        many.labels.forEach { compose.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+    }
+
+    @Test fun atLargeTextEveryAnswerAndTheCommandShowTogether() {
+        fontScale = 2f
+        show(Prompt(BashPrompt.header, LongLabels))
+        // The answers just fit in two thirds of it.
+        height = 600.dp
+        settle()
+        assertVisible("touch made-by-agent")
+        val shown = compose.onAllNodes(answerNode).fetchSemanticsNodes().map { it.boundsInRoot.height }
+        assertEquals(4, shown.size)
+        assertTrue("one is cut: $shown", shown.all { it >= 48f })
     }
 
     @Test
@@ -471,7 +476,7 @@ class QuickAnswersResizeTest {
         settle()
         val view = terminal()
         val share = covered / view.height.toFloat()
-        assertTrue("the answers are capped: $share", share in 0.5f..0.67f)
+        assertTrue("the answers are capped at two thirds: $share", share in 0.6f..0.67f)
         assertVisible("touch made-by-agent")
         assertSteady(BashPrompt)
         compose.onNodeWithText("No").performScrollTo().performClick()

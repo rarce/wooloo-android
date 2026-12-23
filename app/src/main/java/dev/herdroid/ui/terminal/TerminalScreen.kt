@@ -1163,9 +1163,9 @@ internal suspend fun presentAlerts(
 
 /**
  * Holds the quick answers over the bottom of the terminal, opaque; [onHeight] gets how much they cover.
- * They leave at least [RowsLeftVisible] rows of [rowHeight] pixels, enough for a prompt's command, and take
- * at most [QuickAnswersMaxShare] of the height; taller answers scroll inside, with a fade over the edge that
- * has more. A terminal shorter than [ShortTerminalRows] (a phone on its side) has no room to stack them:
+ * They take at most [QuickAnswersMaxShare] of its height, so some of the prompt stays in view; taller
+ * answers scroll inside, with a fade over the edge that has more. A terminal shorter than
+ * [ShortTerminalRows] rows of [rowHeight] pixels (a phone on its side) would lose the command that way:
  * there they are a single row, which [content] scrolls sideways with the state it gets. The form only
  * depends on this view's size, not on what the pane shows. Another [question] starts at its first answer.
  */
@@ -1181,7 +1181,7 @@ internal fun QuickAnswersBar(
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         val area = constraints.maxHeight
         val short = area < ShortTerminalRows * rowHeight
-        val max = if (short) area else minOf((area * QuickAnswersMaxShare).toInt(), area - RowsLeftVisible * rowHeight)
+        val max = if (short) area else (area * QuickAnswersMaxShare).toInt()
         // A Surface also keeps taps between the answers from reaching the terminal under it.
         Surface(
             color = MaterialTheme.colorScheme.surface,
@@ -1195,9 +1195,7 @@ internal fun QuickAnswersBar(
 
 private const val QuickAnswersMaxShare = 2f / 3
 
-private const val RowsLeftVisible = 10
-
-/** From here on, two or three stacked answers fit under [RowsLeftVisible] rows. A phone on its side has about 13. */
+/** From here on, a third of the terminal still shows the start of a prompt. A phone on its side has about 13. */
 private const val ShortTerminalRows = 18
 
 /**
