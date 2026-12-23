@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.DirListing
+import dev.herdroid.ui.components.FocusOnceWindowFocused
 import dev.herdroid.ui.components.TextEntryDialog
 
 /**
@@ -104,7 +105,7 @@ internal fun NewSpaceDialog(
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // In the dialog, which is composed apart from the screen: out there it can run before the field exists.
-                LaunchedEffect(Unit) { focus.requestFocus() }
+                FocusOnceWindowFocused(focus)
                 OutlinedTextField(
                     value = dir,
                     onValueChange = { choose(it) },
