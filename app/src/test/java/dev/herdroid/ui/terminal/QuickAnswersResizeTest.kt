@@ -397,12 +397,13 @@ class QuickAnswersResizeTest {
     @Test
     @Config(qualifiers = "w800dp-h420dp-land")
     fun onItsSideTheCommandShowsWithThePromptsTopDropped() {
-        // Claude Code drops the rule and title to fit, so the start isn't known.
-        val dropped = Prompt(BashPrompt.header.drop(3), LongLabels)
+        // What Claude Code leaves of it in 13 rows.
+        val dropped = Prompt(listOf(" Create a marker file", "", "╌".repeat(40), " touch made-by-agent && ls -la", "╌".repeat(40), "",
+            " Do you want to proceed?"), LongLabels, above = 0, footer = listOf(" ↑ 2 more lines", " esc to cancel"))
         show(dropped)
         landscape()
+        assertEquals(0, rowAt(6f))
         assertVisible("touch made-by-agent")
-        assertEquals("esc to cancel", shell.drawn.lastIndex, lastVisibleRow())
         assertSteady(dropped)
         assertOneRowReachingEveryAnswer(dropped)
     }
@@ -478,7 +479,8 @@ class QuickAnswersResizeTest {
         assertEquals(listOf("4"), shell.input.toList())
     }
 
-    class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4)
+    class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4,
+        val footer: List<String> = listOf("", " esc to cancel"))
 
     private companion object {
         val BashPrompt = Prompt(
@@ -560,7 +562,7 @@ class QuickAnswersResizeTest {
                     while (shown < items.size && lines.size + items[shown].size + 3 <= rows) lines += items[shown++]
                     lines += "   ↓ ${items.size - shown} more"
                 }
-                lines += listOf("", " esc to cancel")
+                lines += p.footer
             }
             drawn = lines.take(rows)
             val screen = buildString {

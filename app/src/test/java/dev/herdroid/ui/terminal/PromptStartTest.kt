@@ -52,6 +52,19 @@ class PromptStartTest {
         assertNull(readPrompt(listOf(rule, " nothing asked")).second)
     }
 
+    @Test fun aPromptWhoseTopClaudeDroppedStartsAtTheFirstRow() {
+        // Claude Code 2.1.357 in 13 rows, from herdr-core.
+        val cut = listOf(" Create a marker file", "", dashes, " touch /home/tester/made-by-agent && ls -la /home/tester", dashes, "",
+            " Do you want to proceed?", " ❯ 1. Yes", "   2. Yes, and allow access to /home/tester", "   3. No",
+            " ↑ 2 more lines", " tab to amend · esc to cancel")
+        assertEquals(0, start(cut))
+        assertEquals("its last command rows", 0, start(cut.drop(3)))
+        assertNull("it doesn't say so", start(cut.filterNot { "more line" in it }))
+        assertNull("only the command says so", start(listOf(cut[0], dashes, " ↑ 2 more lines") + cut.drop(4).filterNot { "more line" in it }))
+        assertNull("a solid rule in between", start(cut.take(4) + rule + cut.drop(4)))
+        assertNull("not a permission prompt", start(cut.drop(5)))
+    }
+
     /** A permission prompt under two rows of output, around [command] exactly as drawn. */
     private fun around(vararg command: String) = listOf("❯ go", "", rule, " Bash command", dashes) + command +
         listOf(dashes, " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "", " esc to cancel")

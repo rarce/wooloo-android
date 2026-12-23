@@ -157,8 +157,21 @@ internal fun readPrompt(rows: List<String>): Pair<PromptOptions, PromptPlace?> {
     val asks: Any = start?.let { top ->
         rows.subList(top, located.firstRow).joinToString("").filterNot { it.isWhitespace() || it in RULE_CHARS || it in FORM_TICKS }
     } ?: prompt.question
-    return prompt to PromptPlace(start, asks)
+    return prompt to PromptPlace(start ?: 0.takeIf { topWasDropped(rows, located.firstRow) }, asks)
 }
+
+/**
+ * Whether Claude dropped the top of its permission prompt to fit the pane: it says so under the options,
+ * and what is left, around the options at row [first], fills the pane from its first row. A solid rule
+ * above them could be another prompt's or the command's, so then it can't be told.
+ */
+private fun topWasDropped(rows: List<String>, first: Int): Boolean =
+    rows.drop(first).any(DROPPED_ROWS::containsMatchIn) &&
+        rows.take(first).none { isScreenRule(it.trimEnd()) } &&
+        rows.take(first).any { isInnerRule(it) && it.trim().length >= MIN_RULE_WIDTH }
+
+/** Claude's count of the rows it dropped, as in " ↑ 2 more lines". */
+private val DROPPED_ROWS = Regex("""^\s*↑ \d+ more lines?\b""")
 
 /**
  * The row of the edge that opens the prompt whose first item is at row [first]: the box's top for a
