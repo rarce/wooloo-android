@@ -20,20 +20,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.flow.first
 
 /**
  * An AlertDialog to type in: what doesn't fit above the keyboard scrolls. Material's own one keeps its height when the
@@ -75,10 +80,13 @@ fun TextEntryDialog(
                     val pinned = maxHeight >= 168.dp + with(LocalDensity.current) { 64.sp.toDp() }
                     // Scrolled along when room is that short, so that it isn't spent on margins.
                     val margins = Modifier.padding(vertical = 24.dp)
-                    Column(if (pinned) margins else Modifier) {
+                    val allScroll = rememberScrollState()
+                    val contentScroll = rememberScrollState()
+                    // Crossing that limit changes only modifiers: the buttons stay the same nodes under the same
+                    // parent, so a press or key focus on one isn't lost when the keyboard comes or goes.
+                    Column(if (pinned) margins else Modifier.verticalScroll(allScroll).then(margins)) {
                         Column(
-                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                                .then(if (pinned) Modifier else margins),
+                            if (pinned) Modifier.weight(1f, fill = false).verticalScroll(contentScroll) else Modifier,
                         ) {
                             CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
                                 Text(title, Modifier.padding(bottom = 16.dp), style = MaterialTheme.typography.headlineSmall)
@@ -86,13 +94,28 @@ fun TextEntryDialog(
                             CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
                                 ProvideTextStyle(MaterialTheme.typography.bodyMedium) { content() }
                             }
-                            if (!pinned) DialogButtons(confirmButton, dismissButton)
                         }
-                        if (pinned) DialogButtons(confirmButton, dismissButton)
+                        DialogButtons(confirmButton, dismissButton)
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Focuses a dialog's field once the dialog's window has focus, so that its keyboard opens by itself.
+ *
+ * Focused before (as soon as the dialog was composed), the field's request for the keyboard was sometimes dropped:
+ * it kept focus with no keyboard until tapped. Likely, though not proven, because Android was still serving the window
+ * under the dialog when the request came.
+ */
+@Composable
+internal fun FocusOnceWindowFocused(focus: FocusRequester) {
+    val window = LocalWindowInfo.current
+    LaunchedEffect(focus, window) {
+        snapshotFlow { window.isWindowFocused }.first { it }
+        focus.requestFocus()
     }
 }
 
@@ -104,6 +127,7 @@ private fun DialogButtons(confirm: @Composable () -> Unit, dismiss: @Composable 
         modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
     ) { measurables, constraints ->
         val buttons = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        if (buttons.isEmpty()) return@Layout layout(constraints.maxWidth, 0) {}
         val gap = 8.dp.roundToPx()
         val rowWidth = buttons.sumOf { it.width } + gap * (buttons.size - 1)
         if (rowWidth <= constraints.maxWidth) {

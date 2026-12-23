@@ -30,9 +30,11 @@ data class HostLinkRequest(val link: String, val nonce: Long = System.nanoTime()
 class MainActivity : ComponentActivity() {
     private val openRequests = MutableStateFlow<OpenRequest?>(null)
     private val hostLinks = MutableStateFlow<HostLinkRequest?>(null)
+    private var barsNightMode = Configuration.UI_MODE_NIGHT_UNDEFINED
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
+        barsNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
@@ -50,11 +52,19 @@ class MainActivity : ComponentActivity() {
     /**
      * uiMode is handled here, not by recreating the activity: re-apply edge to edge so the system
      * bars' icons and scrims follow a live light/dark switch. Screens that force their own (the
-     * terminal) re-apply theirs as they recompose for the new configuration.
+     * terminal) re-apply theirs as they recompose for the new theme.
+     *
+     * Only when light/dark changes: rotation and the other handled changes recompose those screens
+     * without re-running their effects, so re-applying then put the system theme's dark icons back
+     * over the always-dark terminal.
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        enableEdgeToEdge()
+        val nightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (nightMode != barsNightMode) {
+            barsNightMode = nightMode
+            enableEdgeToEdge()
+        }
     }
 
     override fun onResume() {

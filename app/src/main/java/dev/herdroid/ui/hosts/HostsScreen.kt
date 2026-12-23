@@ -123,7 +123,8 @@ fun HostsScreen(
                     onClick = onAddHost,
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    icon = { Icon(Icons.Outlined.Add, null) },
+                    // Material clears the text's semantics: the icon carries the button's name.
+                    icon = { Icon(Icons.Outlined.Add, "Add machine") },
                     text = { Text("Add machine") },
                 )
             }
