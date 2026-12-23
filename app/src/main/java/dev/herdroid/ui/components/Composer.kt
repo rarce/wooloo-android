@@ -282,9 +282,12 @@ internal fun ComposerSheet(
                     // view, its whole label wrapping (a chip is as wide as the sheet at most), never cut short.
                     FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         replies.forEach { reply ->
+                            // With the prompt this callback was for, so it can tell that it changed.
+                            val click = rememberPressedClick { onQuickReply(reply) }
                             AssistChip(
+                                modifier = click.modifier,
                                 enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
-                                onClick = { onQuickReply(reply) },
+                                onClick = click,
                                 label = {
                                     Text(reply.label, fontWeight = if (reply.quiet) FontWeight.Normal else null,
                                         modifier = Modifier.padding(vertical = 4.dp))

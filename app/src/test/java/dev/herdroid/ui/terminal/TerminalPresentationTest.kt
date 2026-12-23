@@ -1,5 +1,10 @@
 package dev.herdroid.ui.terminal
 
+import org.junit.Assert.assertTrue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onRoot
+import dev.herdroid.terminal.PromptAsks
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
@@ -276,5 +281,56 @@ class TerminalPresentationTest {
         latest = shown
         compose.onNodeWithText("No").performClick()
         assertEquals(listOf("2"), keys)
+    }
+
+    /** A finger down on [text], up after [change]. */
+    private fun press(text: String, change: () -> Unit) {
+        val at = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(at) }
+        compose.runOnIdle(change)
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+    }
+
+    @Test fun aPressAnswersOnlyWhatItBeganOn() {
+        val keys = mutableListOf<String>()
+        var prompt by mutableStateOf(PromptOptions())
+        compose.setContent {
+            WoolooMobileTheme { QuickAnswers(prompt.options, prompt.advance, prompt.asks, lock = remember { AnswerLock { 0L } }) { keys.add(it) } }
+        }
+        fun pressed(on: String, from: PromptOptions, to: PromptOptions): List<String> {
+            keys.clear()
+            compose.runOnIdle { prompt = from }
+            press(on) { prompt = to }
+            return keys.toList()
+        }
+        val whole = parsePrompt(sequenceOf("❯ 1. Yes", "  2. No"))
+        val partial = whole.copy(options = whole.options.map { if (it.number == 2) it.copy(label = "N", partial = true) else it })
+        assertEquals("the label went on", emptyList<String>(), pressed("N …", partial, whole))
+        assertEquals("only its end is known now", emptyList<String>(), pressed("No", whole, whole.copy(options = whole.options.map { it.copy(partial = true) })))
+        assertEquals("the focus moved", listOf("2"), pressed("No", whole, whole.copy(options = whole.options.map { it.copy(focused = it.number == 2) })))
+        val form = parsePrompt(sequenceOf("❯ 1. [ ] Apple", "  2. [ ] Pear", "     Next"))
+        val checked = form.copy(options = form.options.map { it.copy(checked = true) })
+        assertEquals("other answers checked", emptyList<String>(), pressed("Next", form, checked))
+        assertEquals("another question", emptyList<String>(), pressed("Next", form, form.copy(asks = PromptAsks("another"))))
+        assertEquals("a box checked meanwhile", emptyList<String>(), pressed("Pear", form, checked))
+        assertEquals(1, pressed("Next", form, form.copy()).size)
+    }
+
+    @Test fun anAnswerIsHeldUntilTheLocksOwnClockSaysSo() {
+        // Slower than the timers: the first one is early.
+        val lock = AnswerLock { compose.mainClock.currentTime * 3 / 4 }
+        val keys = mutableListOf<String>()
+        val yesNo = parsePromptOptions(sequenceOf("❯ 1. Yes", "  2. No"))
+        compose.setContent { WoolooMobileTheme { QuickAnswers(yesNo, claude = true, lock = lock) { keys.add(it) } } }
+        compose.onNodeWithText("No").performClick()
+        compose.mainClock.advanceTimeBy(AdvancePendingMillis)
+        assertTrue(lock.held)
+        compose.mainClock.advanceTimeBy(AdvancePendingMillis)
+        compose.waitForIdle()
+        assertTrue(lock.holds.isEmpty())
+        compose.onNodeWithText("No").performClick()
+        assertEquals(listOf("2", "2"), keys)
     }
 }

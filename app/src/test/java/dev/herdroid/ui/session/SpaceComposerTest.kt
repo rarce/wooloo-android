@@ -1,5 +1,6 @@
 package dev.herdroid.ui.session
 
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.remember
@@ -208,5 +209,24 @@ class SpaceComposerTest {
             dev.herdroid.ui.terminal.PromptOption(1, "Apple", focused = true, checked = true),
             dev.herdroid.ui.terminal.PromptOption(2, "Banana", checked = false)))
         assertEquals(listOf("1 Apple ✓", "2 Banana"), paneAnswers(prompt, claude = true).map { it.label })
+    }
+
+    @Test fun aPressThatEndsOnAnotherPromptSendsNothing() {
+        var screen = asking("npm run migrate")
+        show { Result.success(screen) }
+        waitForText("npm run migrate")
+        compose.onNodeWithText("1 Yes").performTouchInput { down(center) }
+        screen = asking("npm run deploy")
+        compose.runOnIdle { ui.composeFor = agent.copy(stateChangeSeq = agent.stateChangeSeq + 1) }
+        waitForText("npm run deploy")
+        compose.onNodeWithText("1 Yes").performTouchInput { up() }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+    }
+
+    @Test fun anAnswerThatMayGoOnOffersTheTerminal() {
+        show { Result.success(asking("npm run migrate").replace("   2. No", "   2. Yes, and allow a\n\n      and b commands\n   3. No")) }
+        waitForText("Open terminal")
+        assertNoNumberedAnswers()
     }
 }

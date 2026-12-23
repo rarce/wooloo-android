@@ -53,6 +53,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import dev.herdroid.ui.components.CancelInputs
+import dev.herdroid.ui.components.rememberPressedClick
 import dev.herdroid.ui.components.StatusDot
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.outlined.Terminal
@@ -1044,7 +1046,9 @@ internal fun TerminalController.sendReply(
     val answer = composerAnswers(shown, claude).indexOf(reply)
     val option = shown.options.getOrNull(answer)
     val stands = answer >= 0 && if (option != null) shown.stillOffers(option.number, current) else shown.stillAdvances(current)
-    if (!key && !stands) return Result.failure(PromptChangedException())
+    // Enter answers too: with a prompt shown, only that one.
+    val answersAnother = key && reply.input !in CancelInputs && shown.options.isNotEmpty() && shown.asks != current.asks
+    if (answersAnother || (!key && !stands)) return Result.failure(PromptChangedException())
     if (!key && lock.held) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
     val sent = state == PaneState.Live && !readOnly && when {
         key -> tryInput(reply.input)
@@ -1258,8 +1262,11 @@ internal fun QuickAnswers(
     // In case the keys were lost and the screen never changes; a deadline that passed while the
     // buttons were hidden ends at once.
     if (holds.isNotEmpty()) LaunchedEffect(lock, holds) {
-        delay((holds.minOf { it.until } - lock.now()).coerceAtLeast(0))
-        lock.expire()
+        // Until it is gone: a timer can be early by the lock's clock.
+        while (lock.holds === holds) {
+            delay((holds.minOf { it.until } - lock.now()).coerceAtLeast(1))
+            lock.expire()
+        }
     }
     val pending = holds.isNotEmpty()
     // Dimmed only if the wait shows: the next question usually replaces the buttons sooner.
@@ -1308,11 +1315,13 @@ internal fun QuickAnswers(
             content: @Composable RowScope.() -> Unit,
         ) {
             val interactions = remember { MutableInteractionSource() }
+            val click = rememberPressedClick(onClick)
             Row(
                 modifier
                     .then(semantics)
+                    .then(click.modifier)
                     .clickable(interactionSource = interactions, indication = null, enabled = enabled,
-                        onClickLabel = clickLabel, role = role, onClick = onClick)
+                        onClickLabel = clickLabel, role = role, onClick = click)
                     .padding(vertical = 2.dp)
                     .heightIn(min = 44.dp)
                     .clip(shape)

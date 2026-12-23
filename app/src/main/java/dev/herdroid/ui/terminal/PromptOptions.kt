@@ -519,7 +519,7 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
     val rows = raw.map { it.replace('\u00a0', ' ') }
     val located = locatePrompt(rows.asSequence(), unwrapped = true)
     val options = located.prompt.options
-    if (options.firstOrNull()?.number != 1) return null
+    if (options.firstOrNull()?.number != 1 || options.any { it.partial }) return null
     val top = (located.firstRow - 1 downTo 0).firstOrNull { isScreenRule(rows[it]) } ?: return null
     val width = rows[top].length
     if (rows.any { isScreenRule(it) && it.length > width }) return null
