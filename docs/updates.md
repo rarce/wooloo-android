@@ -71,12 +71,14 @@ The code and workflow are in place; these steps are still needed before the firs
 
 - [x] **Make `rarce/wooloo-android` public** (done 2026-10-20; formerly `rarce/herdroid`, which GitHub
       redirects). Release assets of a private repo can't be downloaded without credentials.
-- [ ] **Create the release keystore** (once, keep a backup outside the repo):
+- [x] **Create the release keystore** (done 2026-12-23; keep a backup outside the repo). Certificate SHA-256
+      `688940b86de27ddae97a9de98ed6492241863984bccd2b6df071b9a6fce2c08e`. Created with:
 
       keytool -genkeypair -keystore wooloo-mobile-release.jks -alias wooloo-mobile \
         -keyalg RSA -keysize 4096 -validity 10000 -storetype PKCS12
 
-- [ ] **Add the secrets to the `release` environment**: `HERDROID_KEYSTORE_BASE64` (`base64 -i wooloo-mobile-release.jks`),
+- [x] **Add the secrets to the `release` environment** (done 2026-12-23): `HERDROID_KEYSTORE_BASE64`
+      (`base64 -i wooloo-mobile-release.jks`),
       `HERDROID_KEYSTORE_PASSWORD`, `HERDROID_KEY_ALIAS` and optionally `HERDROID_KEY_PASSWORD`
       (defaults to the keystore password).
 - [ ] **First release (version pending).** Identify the signer and versionCode of installations
@@ -94,10 +96,10 @@ The direct GitHub APK channel remains the configured default. The same tag also 
 to Play's internal track from separate `build-play` and `play` jobs; see [play.md](play.md).
 
 The `release` environment exists and is protected (the owner is the required reviewer, deployments are
-restricted to `v*` tags), but it holds no HERDROID_* signing secrets yet: the owner chose a new
-key used only for this channel, and it is still to be generated. Until the secrets are added, a tag publishes to Play only: `publish` still waits
-for approval in `release`, then skips with the notice "GitHub APK release skipped: signing secrets
-are not configured" and succeeds without creating a GitHub release or update.json. If only some of
+restricted to `v*` tags), and since 2026-12-23 it holds the HERDROID_* signing secrets. The next tag is
+the first to publish a signed GitHub APK; v0.1.13 and earlier went to Play only. With none of the
+secrets set, `publish` skips with the notice "GitHub APK release skipped: signing secrets are not
+configured" and succeeds without creating a GitHub release or update.json. If only some of
 HERDROID_KEYSTORE_BASE64, HERDROID_KEYSTORE_PASSWORD and HERDROID_KEY_ALIAS are set, `publish`
 fails and names the missing ones.
 
@@ -105,11 +107,11 @@ Current protections: the repository is public, and a ruleset on `main` requires 
 all review threads resolved, squash merges, linear history and two passing checks, "Tests, lint and
 release" and "Android 36 instrumentation"; it also blocks deleting and force-pushing `main`. The `release` and `play`
 environments both exist and are protected (the owner is the required reviewer, deployments are
-restricted to `v*` tags); `play` holds its four secrets and `release` holds none. Merely declaring
+restricted to `v*` tags); `play` holds its four secrets and `release` its three. Merely declaring
 `environment: release` in YAML does not protect anything: GitHub can create an unprotected
 environment automatically, so keep these environments configured in the repository settings.
 
-The owner decided to sign the GitHub APK with a new key used only for this channel, separate from the
+The GitHub APK is signed with a key used only for this channel, separate from the
 Play upload key. That key signs every future GitHub APK, and Android refuses updates signed with a
 different one, so keep a backup outside the repository. Put the HERDROID_* signing secrets in the
 `release` environment only, never in repository secrets. The "release tags" ruleset lets only
