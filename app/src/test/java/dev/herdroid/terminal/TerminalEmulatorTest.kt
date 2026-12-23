@@ -252,4 +252,17 @@ class TerminalEmulatorTest {
         emu.feed("\u001b[?1049l\u001b8X")
         assertEquals(listOf("3", "4X", "$"), (0 until 3).map(emu::rowText))
     }
+
+    @Test fun theAlternateScreenKeepsItsSavedCursorWhileAway() {
+        val emu = TerminalEmulator(10, 5)
+        emu.feed("\u001b[2;1H\u001b7\u001b[?1049h\u001b[4;3H\u001b7\u001b[?1049l")
+        emu.feed("\u001b8P")
+        assertEquals("P", emu.rowText(1))
+        emu.feed("\u001b[?1049h\u001b8A")
+        assertEquals("  A", emu.rowText(3))
+        // A full redraw starts over.
+        emu.reset()
+        emu.feed("\u001b[?1049h\u001b8B")
+        assertEquals("B", emu.rowText(0))
+    }
 }

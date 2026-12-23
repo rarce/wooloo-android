@@ -44,6 +44,9 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private var scrollBottom = this.rows - 1
     private var savedX = 0
     private var savedY = 0
+    /** The alternate screen's saved cursor while the primary one is up; [Screen] has the primary's meanwhile. */
+    private var alternateSavedX = 0
+    private var alternateSavedY = 0
 
     // Parser state.
     private var state = State.GROUND
@@ -85,6 +88,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         if (on && primary == null) {
             primary = Screen(cols, rows, text, fgs, bgs, attrs, linkIds, cursorX, cursorY,
                 if (saveRendition) Rendition(penFg, penBg, penAttrs) else null, savedX, savedY)
+            savedX = alternateSavedX; savedY = alternateSavedY
             text = Array(cols * rows) { " " }
             fgs = IntArray(text.size)
             bgs = IntArray(text.size)
@@ -100,6 +104,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             text = saved.text; fgs = saved.fgs; bgs = saved.bgs; attrs = saved.attrs; linkIds = saved.links
             // Before the resize, which moves both cursors along with their rows.
             cursorX = saved.cursorX; cursorY = saved.cursorY
+            alternateSavedX = savedX; alternateSavedY = savedY
             savedX = saved.savedX; savedY = saved.savedY
             resize(width, height)
             saved.rendition?.let { penFg = it.fg; penBg = it.bg; penAttrs = it.attrs }
@@ -168,6 +173,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         scrollBottom = rows - 1
         savedX = 0
         savedY = 0
+        alternateSavedX = 0
+        alternateSavedY = 0
         clearRegion(0, cols * rows)
         links.clear(); linkIndex.clear()
         cursorX = 0; cursorY = 0
