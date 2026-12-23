@@ -14,18 +14,25 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** Fades whichever horizontal edge of a lazy row still has content beyond it, hinting that it scrolls. */
-fun Modifier.fadingEdges(state: LazyListState, width: Dp = 32.dp): Modifier = this
+fun Modifier.fadingEdges(state: LazyListState, width: Dp = 32.dp): Modifier =
+    horizontalFade(width, { state.canScrollBackward }, { state.canScrollForward })
+
+/** Like the above, for a row scrolled with [state]. Goes before its `horizontalScroll`. */
+fun Modifier.fadingEdges(state: ScrollState, width: Dp = 32.dp): Modifier =
+    horizontalFade(width, { state.canScrollBackward }, { state.canScrollForward })
+
+private fun Modifier.horizontalFade(width: Dp, before: () -> Boolean, after: () -> Boolean): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
         val fade = width.toPx()
-        if (state.canScrollBackward) {
+        if (before()) {
             drawRect(
                 Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = fade),
                 blendMode = BlendMode.DstIn,
             )
         }
-        if (state.canScrollForward) {
+        if (after()) {
             drawRect(
                 Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - fade, endX = size.width),
                 topLeft = Offset.Zero,

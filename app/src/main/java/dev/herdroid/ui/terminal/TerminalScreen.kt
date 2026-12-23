@@ -122,7 +122,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -430,6 +429,8 @@ private fun TerminalScreenContent(
             val claudeReview = claudeAgent && isSubmitMenu(options)
             val answering = controller.state == PaneState.Live && !controller.readOnly && (claudeReview || blocked)
             var answersHeight by remember { mutableStateOf(0) }
+            // This view's own row height, whatever size the pane has.
+            var rowHeight by remember { mutableStateOf(0) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 key(controller) {
                 AndroidView(
@@ -455,8 +456,10 @@ private fun TerminalScreenContent(
                                 answerLock.inputSent(controller.promptOptions)
                                 controller.input(data)
                             }
-                            override fun onGridSizeChanged(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) =
+                            override fun onGridSizeChanged(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {
+                                rowHeight = cellHeightPx
                                 controller.onGridSize(cols, rows, cellWidthPx, cellHeightPx)
+                            }
                             override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) =
                                 controller.scroll(up, lines, column, row)
                             override fun onTap(column: Int, row: Int) {
@@ -491,12 +494,12 @@ private fun TerminalScreenContent(
                 // it resized the pane, an agent that folds its list to fit would loop forever.
                 if (answering) {
                     QuickAnswersBar(
-                        Modifier.align(Alignment.BottomCenter).onSizeChanged { answersHeight = it.height },
-                        question = prompt.question,
-                    ) {
+                        rowHeight, onHeight = { answersHeight = it }, question = prompt.question,
+                    ) { oneRow ->
                         QuickAnswers(options.ifEmpty { FallbackAnswers }, prompt.advance.takeIf { options.isNotEmpty() },
                             fromScreen = options.isNotEmpty(), claude = claudeAgent, lock = answerLock,
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
+                            oneRow = oneRow,
                             onAnswer = { terminalView?.sendRaw(it) == true })
                     }
                 }
@@ -1159,28 +1162,43 @@ internal suspend fun presentAlerts(
 }
 
 /**
- * Holds the quick answers over the bottom of the terminal, opaque. It takes at most
- * [QuickAnswersMaxShare] of the terminal's height, so some of the prompt stays in view; taller
- * answers scroll inside it, with a fade over the edge that has more. Another [question] starts at its
- * first answer.
+ * Holds the quick answers over the bottom of the terminal, opaque; [onHeight] gets how much they cover.
+ * They leave at least [RowsLeftVisible] rows of [rowHeight] pixels, enough for a prompt's command, and take
+ * at most [QuickAnswersMaxShare] of the height; taller answers scroll inside, with a fade over the edge that
+ * has more. A terminal shorter than [ShortTerminalRows] (a phone on its side) has no room to stack them:
+ * there they are a single row, which [content] scrolls sideways with the state it gets. The form only
+ * depends on this view's size, not on what the pane shows. Another [question] starts at its first answer.
  */
 @Composable
-internal fun QuickAnswersBar(modifier: Modifier = Modifier, question: Any? = null, content: @Composable () -> Unit) {
+internal fun QuickAnswersBar(
+    rowHeight: Int,
+    onHeight: (Int) -> Unit,
+    question: Any? = null,
+    content: @Composable (oneRow: ScrollState?) -> Unit,
+) {
     val scroll = remember(question) { ScrollState(0) }
-    // A Surface also keeps taps between the answers from reaching the terminal under it.
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        modifier = modifier.fillMaxWidth().layout { measurable, constraints ->
-            val max = (constraints.maxHeight * QuickAnswersMaxShare).toInt()
-            val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = max))
-            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-        },
-    ) {
-        Box(Modifier.verticalFadingEdges(scroll).verticalScroll(scroll)) { content() }
+    val sideways = remember(question) { ScrollState(0) }
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        val area = constraints.maxHeight
+        val short = area < ShortTerminalRows * rowHeight
+        val max = if (short) area else minOf((area * QuickAnswersMaxShare).toInt(), area - RowsLeftVisible * rowHeight)
+        // A Surface also keeps taps between the answers from reaching the terminal under it.
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().heightIn(max = with(LocalDensity.current) { max.toDp() })
+                .onSizeChanged { onHeight(it.height) },
+        ) {
+            Box(Modifier.verticalFadingEdges(scroll).verticalScroll(scroll)) { content(sideways.takeIf { short }) }
+        }
     }
 }
 
 private const val QuickAnswersMaxShare = 2f / 3
+
+private const val RowsLeftVisible = 10
+
+/** From here on, two or three stacked answers fit under [RowsLeftVisible] rows. A phone on its side has about 13. */
+private const val ShortTerminalRows = 18
 
 /**
  * One-tap answers for a blocked agent's numbered prompt, above the extra keys (which have esc).
@@ -1190,8 +1208,8 @@ private const val QuickAnswersMaxShare = 2f / 3
  * one tap. A multi-select question's
  * checkbox items are toggles (the number toggles that item; the next frame shows the result), and
  * its [advance] row ("Next"/"Submit") is the last button. They share the width when every label
- * fits whole in two lines, and stack one per row when one doesn't: never scrolled or cut short. [onAnswer] gets the exact keys to send, without modifiers, and
- * says whether they went out. The keys are worked out when tapped, from [current]: the latest prompt
+ * fits whole in two lines, and stack one per row when one doesn't, or scroll sideways when given
+ * [oneRow]. [onAnswer] gets the exact keys to send, without modifiers, and says whether they went out. The keys are worked out when tapped, from [current]: the latest prompt
  * read from the screen, which may be newer than the one composed.
  */
 @Composable
@@ -1205,6 +1223,8 @@ internal fun QuickAnswers(
     // Owned by the caller so a frame without the prompt doesn't drop it.
     lock: AnswerLock = remember { AnswerLock() },
     current: (() -> PromptOptions)? = null,
+    // Never stacked: answers that don't fit side by side scroll sideways with this, each label whole.
+    oneRow: ScrollState? = null,
     onAnswer: (String) -> Boolean,
 ) {
     val blocked = LocalStatusColors.current.blocked
@@ -1240,13 +1260,15 @@ internal fun QuickAnswers(
     val numberWidth = with(density) { measurer.measure("8", bold).size.width.toDp() }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp)) {
         // Side by side only when every label fits whole in two lines; otherwise one answer per row.
+        // Where rows are scarce, one line.
+        val sharedLines = if (oneRow != null) 1 else 2
         val slot = (maxWidth - spacing * (count - 1)) / count
         val inRow = slot >= QuickAnswerMinWidth && options.all { option ->
             if (option.label.isEmpty()) return@all true
             val reserved = QuickAnswerPadding * 2 + markerWidth + numberWidth + 6.dp + (if (option.checked != null) 22.dp else 0.dp)
             val width = with(density) { (slot - reserved).roundToPx() }
             width > 0 && !measurer.measure(
-                option.label, bold, maxLines = 2,
+                option.label, bold, maxLines = sharedLines,
                 constraints = Constraints(maxWidth = width),
             ).hasVisualOverflow
         } && (advance == null || advanceInput == null || with(density) {
@@ -1254,6 +1276,7 @@ internal fun QuickAnswers(
                 constraints = Constraints(maxWidth = (slot - QuickAnswerPadding * 2 - markerWidth).roundToPx().coerceAtLeast(1)),
             ).hasVisualOverflow.not()
         })
+        val scrolling = oneRow != null && !inRow
 
         @Composable
         fun answer(
@@ -1281,7 +1304,7 @@ internal fun QuickAnswers(
                     .border(if (marked) 2.dp else 1.dp, if (quiet) MaterialTheme.colorScheme.outline else blocked, shape)
                     .indication(interactions, ripple())
                     .padding(horizontal = QuickAnswerPadding, vertical = 4.dp),
-                horizontalArrangement = if (inRow) Arrangement.Center else Arrangement.Start,
+                horizontalArrangement = if (inRow || scrolling) Arrangement.Center else Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val marker = @Composable {
@@ -1289,7 +1312,7 @@ internal fun QuickAnswers(
                         if (marked) Text("❯", style = labelStyle, fontWeight = FontWeight.Bold, color = blocked)
                     }
                 }
-                if (inRow) {
+                if (inRow || scrolling) {
                     marker()
                     content()
                 } else {
@@ -1355,10 +1378,11 @@ internal fun QuickAnswers(
                             color = color,
                             // Side by side they fit in two lines (checked above); stacked, a long
                             // label at large text gets the lines it needs, within reason.
-                            maxLines = if (inRow) 2 else 4,
+                            maxLines = if (scrolling) 1 else if (inRow) 2 else 4,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = if (inRow) TextAlign.Center else TextAlign.Start,
-                            modifier = Modifier.padding(start = 6.dp).weight(1f, fill = !inRow),
+                            // A scrolling row has no width to share out.
+                            modifier = Modifier.padding(start = 6.dp).then(if (scrolling) Modifier else Modifier.weight(1f, fill = !inRow)),
                         )
                     }
                 }
@@ -1392,6 +1416,13 @@ internal fun QuickAnswers(
         if (inRow) {
             Row(Modifier.fillMaxWidth().alpha(alpha), horizontalArrangement = Arrangement.spacedBy(spacing)) {
                 answers(Modifier.weight(1f))
+            }
+        } else if (oneRow != null) {
+            Row(
+                Modifier.fillMaxWidth().alpha(alpha).fadingEdges(oneRow).horizontalScroll(oneRow),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+            ) {
+                answers(Modifier.widthIn(min = QuickAnswerMinWidth))
             }
         } else {
             Column(Modifier.fillMaxWidth().alpha(alpha), verticalArrangement = Arrangement.spacedBy(0.dp)) {

@@ -6,8 +6,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,11 +18,13 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.herdroid.WoolooMobileApp
 import dev.herdroid.connection.ConnectionDeps
@@ -76,6 +78,7 @@ class QuickAnswersResizeTest {
     private val shell = FoldingShell()
     private lateinit var connection: HerdrConnection
     private var height by mutableStateOf(851.dp)
+    private var width by mutableStateOf(393.dp)
     private var fontScale by mutableStateOf(1f)
 
     @After fun tearDown() { if (::connection.isInitialized) connection.shutdown() }
@@ -114,7 +117,7 @@ class QuickAnswersResizeTest {
             mapOf(profile.id to connection)
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                Box(Modifier.fillMaxWidth().height(height)) {
+                Box(Modifier.requiredWidth(width).height(height)) {
                     TerminalScreen(profile.id, "p1", {}, {}, { _, _ -> }, {})
                 }
             }
@@ -169,7 +172,7 @@ class QuickAnswersResizeTest {
 
     @Test fun aPermissionPromptSettlesWithTheKeyboardOpen() {
         show(BashPrompt)
-        height = 440.dp
+        height = 480.dp
         settle()
         assertEquals("the keyboard resizes once: $sizes", 2, sizes.size)
         assertSteady(BashPrompt)
@@ -266,7 +269,7 @@ class QuickAnswersResizeTest {
 
     @Test fun aPromptThatDoesNotFitShowsWhatItAsksAndTapsLandOnTheRowDrawnThere() {
         show(BashPrompt)
-        height = 440.dp
+        height = 480.dp
         settle()
         assertEquals("starts at its rule", drawnRow("────"), rowAt(6f))
         assertVisible("Bash command")
@@ -301,19 +304,19 @@ class QuickAnswersResizeTest {
 
     @Test fun aPromptWithoutAKnownStartShowsItsLastRows() {
         show(Prompt(BashPrompt.header.drop(1), BashPrompt.labels))
-        height = 440.dp
+        height = 480.dp
         settle()
         assertEquals("esc to cancel", shell.drawn.lastIndex, lastVisibleRow())
     }
 
     @Test fun dragsReachBothEndsAndNeverScrollThePaneMeanwhile() {
         show(BashPrompt)
-        height = 440.dp
+        height = 480.dp
         settle()
         val before = sizes.size
         val start = rowAt(6f)
         assertTrue(start > 0)
-        touch(100f, 40f)
+        touch(100f, 80f)
         assertTrue(rowAt(6f) > start)
         touch(200f, 0f)
         assertEquals("the last rows", shell.drawn.lastIndex, lastVisibleRow())
@@ -327,7 +330,7 @@ class QuickAnswersResizeTest {
 
     @Test fun aRedrawKeepsThePositionAndAnotherPromptStartsAtItsOwn() {
         show(BashPrompt)
-        height = 440.dp
+        height = 480.dp
         settle()
         val start = rowAt(6f)
         shell.prompt = BashPrompt
@@ -351,6 +354,115 @@ class QuickAnswersResizeTest {
         assertEquals(start, rowAt(6f))
     }
 
+    /** A phone on its side: 13 or 14 rows. */
+    private fun landscape(to: Dp = 380.dp) {
+        width = 800.dp
+        height = to
+        settle()
+        assertTrue("${terminal().currentGrid()}", terminal().currentGrid().second in 13..14)
+    }
+
+    private fun assertOneRowReachingEveryAnswer(prompt: Prompt) {
+        val size = sizes.size
+        val tops = compose.onAllNodes(answerNode).fetchSemanticsNodes().map { it.positionInRoot.y }
+        assertEquals(prompt.labels.size, tops.size)
+        assertEquals("one row", 1, tops.toSet().size)
+        assertTrue("${covered}px of ${terminal().height}", covered <= 54)
+        prompt.labels.forEachIndexed { i, label ->
+            shell.input.clear()
+            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
+            settle(200)
+            assertEquals(label, listOf("${i + 1}"), shell.input.toList())
+            // Another question ends the hold after an answer.
+            shell.prompt = Prompt(prompt.header, listOf("Red", "Blue"), above = prompt.above)
+            settle(200)
+            shell.prompt = prompt
+            settle(200)
+        }
+        assertEquals("$sizes", size, sizes.size)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideTheCommandShowsAboveOneRowOfAnswers() {
+        val prompt = Prompt(BashPrompt.header, LongLabels, above = 0)
+        show(prompt)
+        landscape()
+        assertEquals(drawnRow("────"), rowAt(6f))
+        assertVisible("touch made-by-agent")
+        assertSteady(prompt)
+        assertOneRowReachingEveryAnswer(prompt)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideTheCommandShowsWithThePromptsTopDropped() {
+        // Claude Code drops the rule and title to fit, so the start isn't known.
+        val dropped = Prompt(BashPrompt.header.drop(3), LongLabels)
+        show(dropped)
+        landscape()
+        assertVisible("touch made-by-agent")
+        assertEquals("esc to cancel", shell.drawn.lastIndex, lastVisibleRow())
+        assertSteady(dropped)
+        assertOneRowReachingEveryAnswer(dropped)
+    }
+
+    @Test fun turningThePhoneAndBackResizesOncePerTurn() {
+        show(BashPrompt)
+        val upright = covered
+        val before = sizes.size
+        landscape()
+        assertTrue(covered < upright)
+        width = 393.dp
+        height = 851.dp
+        settle()
+        assertEquals("stacked again", upright, covered)
+        assertEquals("$sizes", before + 2, sizes.size)
+        assertSteady(BashPrompt)
+    }
+
+    @Test fun uprightTheAnswersStayStacked() {
+        show(BashPrompt)
+        // What they took before the single row existed.
+        assertEquals(196, covered)
+    }
+
+    @Test fun manyAnswersLeaveTenRowsAndAreAllReachable() {
+        val many = Prompt(BashPrompt.header.takeLast(1), List(8) { "Answer number ${it + 1} that is too long to share a row" })
+        show(many)
+        for (rows in listOf(18, 22, 30)) {
+            var tries = 0
+            while (terminal().currentGrid().second != rows && tries++ < 60) {
+                height += if (terminal().currentGrid().second < rows) 10.dp else (-10).dp
+                settle(300)
+            }
+            settle()
+            assertEquals(rows, terminal().currentGrid().second)
+            val rowHeight = (0 until terminal().height).count { rowAt(it.toFloat()) == rowAt(60f) }
+            val left = (terminal().height - covered) / rowHeight.toFloat()
+            assertTrue("$left of $rows rows left", left >= 10)
+            many.labels.forEach { compose.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h420dp-land")
+    fun onItsSideAtLargeTextTheAnswersAreStillOneRow() {
+        fontScale = 2f
+        // Few enough for the pane not to fold them away.
+        val short = Prompt(listOf(" Do you want to proceed?"), BashPrompt.labels.drop(1), above = 0)
+        show(short)
+        width = 800.dp
+        height = 400.dp
+        settle()
+        val before = sizes.size
+        val answers = compose.onAllNodes(answerNode).fetchSemanticsNodes()
+        assertEquals("${terminal().currentGrid()}", short.labels.size, answers.size)
+        assertEquals(1, answers.map { it.positionInRoot.y }.toSet().size)
+        short.labels.forEach { compose.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+        assertEquals(before, sizes.size)
+    }
+
     @Test fun atLargeTextTheAnswersLeavePartOfTheTerminalAndScroll() {
         fontScale = 2f
         show(BashPrompt)
@@ -358,7 +470,7 @@ class QuickAnswersResizeTest {
         settle()
         val view = terminal()
         val share = covered / view.height.toFloat()
-        assertTrue("the answers are capped at two thirds: $share", share in 0.6f..0.67f)
+        assertTrue("the answers are capped: $share", share in 0.5f..0.67f)
         assertVisible("touch made-by-agent")
         assertSteady(BashPrompt)
         compose.onNodeWithText("No").performScrollTo().performClick()
@@ -366,7 +478,7 @@ class QuickAnswersResizeTest {
         assertEquals(listOf("4"), shell.input.toList())
     }
 
-    class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList())
+    class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4)
 
     private companion object {
         val BashPrompt = Prompt(
@@ -374,6 +486,9 @@ class QuickAnswersResizeTest {
                 "╌".repeat(40), " Do you want to proceed?"),
             listOf("Yes", "Yes, and always allow access", "Yes, and switch to auto mode", "No"),
         )
+        /** Too wide together for a phone on its side. */
+        val LongLabels = listOf("Yes", "Yes, and allow access to /home/tester and touch /home/tester/made-by-agent commands",
+            "Yes, and switch to auto mode · auto mode handles these prompts for you", "No")
         val LongQuestion = Prompt(
             listOf("─".repeat(40), " Split", "", " How do you want me to split the work?"),
             listOf("Three pull requests", "One with three commits", "Connection layer first", "Behind a flag", "Type something else"),
@@ -433,7 +548,7 @@ class QuickAnswersResizeTest {
             val (cols, rows) = size
             val channel = channel ?: return
             val lines = ArrayList<String>()
-            lines += List(4) { "> work on it $it" }
+            lines += List(prompt?.above ?: 4) { "> work on it $it" }
             prompt?.let { p ->
                 val items = p.labels.mapIndexed { i, label ->
                     listOf((if (i == 0) " ❯ " else "   ") + "${i + 1}. $label") + p.description.takeIf { i < p.labels.lastIndex }.orEmpty()
