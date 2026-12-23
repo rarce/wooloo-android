@@ -8,10 +8,16 @@ import dev.herdroid.terminal.SpecialKey
 
 /**
  * One numbered choice of the agent's active prompt; [number] is the key that selects it. [checked]
- * is the state of a multi-select checkbox item ("[ ]", "[✔]"), and null for an ordinary item.
+ * is the state of a multi-select checkbox item ("[ ]", "[✔]"), and null for an ordinary item. [partial]
+ * when the row under the label may be more of it and there is no telling.
  */
 @Immutable
-data class PromptOption(val number: Int, val label: String, val focused: Boolean = false, val checked: Boolean? = null) {
+data class PromptOption(
+    val number: Int, val label: String, val focused: Boolean = false, val checked: Boolean? = null, val partial: Boolean = false,
+) {
+    /** The [label] to show, which never looks complete when it may not be: what it grants could be in the rest. */
+    val shownLabel: String get() = if (partial) "$label …" else label
+
     /** Whether choosing it grants a standing permission ("Yes, and don't ask again"); see [isStandingGrant]. */
     val grantsStanding: Boolean get() = isStandingGrant(label)
 }
@@ -91,7 +97,15 @@ data class PromptOptions(
     val question: Any get() = options.map { it.label } to advance?.label
 
     /** Whether [other] has the same answers in the same state. The [excerpt] only illustrates them. */
-    fun sameAnswers(other: PromptOptions): Boolean = options == other.options && advance == other.advance
+    fun sameAnswers(other: PromptOptions): Boolean = advance == other.advance && options.size == other.options.size &&
+        options.zip(other.options).all { (a, b) -> a.focused == b.focused && a.checked == b.checked && a.sameLabel(b) }
+
+    /** Whether [other] can be the same [question], also when one was read while a wrapped label was half drawn. */
+    fun sameQuestion(other: PromptOptions): Boolean = advance?.label == other.advance?.label && options.size == other.options.size &&
+        options.zip(other.options).all { (a, b) -> a.sameLabel(b) }
+
+    private fun PromptOption.sameLabel(other: PromptOption) = number == other.number &&
+        (label.startsWith(other.label) || other.label.startsWith(label))
 }
 
 /** Shown for a blocked agent whose prompt couldn't be read from the screen. */
@@ -146,9 +160,14 @@ internal fun parsePromptOptions(rows: Sequence<String>): List<PromptOption> = pa
  */
 internal fun parsePrompt(rows: Sequence<String>): PromptOptions = readPrompt(rows.toList()).first
 
-/** [parsePrompt] of the screen's [rows], and where that prompt is on it; null without one. */
-internal fun readPrompt(rows: List<String>): Pair<PromptOptions, PromptPlace?> {
-    val located = locatePrompt(rows.asSequence())
+/**
+ * [parsePrompt] of the screen's [rows], and where that prompt is on it; null without one. [columns] is
+ * the screen's width and [color] what tells the color of the cell at a row and column, when known.
+ */
+internal fun readPrompt(
+    rows: List<String>, columns: Int? = null, color: ((row: Int, column: Int) -> Any)? = null,
+): Pair<PromptOptions, PromptPlace?> {
+    val located = locatePrompt(rows.asSequence(), screenColumns = columns, color = color)
     val prompt = located.prompt.copy(excerpt = excerptAbove(rows, located.firstRow))
     if (prompt.options.isEmpty()) return prompt to null
     val start = if (prompt.options.first().number == 1) promptStart(rows, located.firstRow) else null
@@ -218,13 +237,15 @@ private class LocatedPrompt(
 )
 
 /** [unwrapped]: the terminal's own line wraps are already joined, so a row can be wider than the screen. */
-private fun locatePrompt(rows: Sequence<String>, unwrapped: Boolean = false): LocatedPrompt {
+private fun locatePrompt(
+    rows: Sequence<String>, unwrapped: Boolean = false, screenColumns: Int? = null, color: ((Int, Int) -> Any)? = null,
+): LocatedPrompt {
     val raw = rows.toList()
     val lines = raw.map(::unboxed)
-    // The screen's width, from the rules Claude draws across it (and the demo too). Without one the
-    // width is unknown and no label is joined. A row inside a box ends at its border.
+    // What the program wraps to: the rules Claude draws across the screen (and the demo too), or else
+    // the screen's width. A row inside a box ends at its border.
     val columns = raw.filter { row -> row.isNotBlank() && row.trim().all { it in RULE_CHARS } }
-        .maxOfOrNull { it.trimEnd().length }
+        .maxOfOrNull { it.trimEnd().length } ?: screenColumns
     fun limit(row: Int): Int? {
         val text = raw[row].trimEnd()
         return if (text.endsWith("│")) text.length - 2 else columns
@@ -246,6 +267,8 @@ private fun locatePrompt(rows: Sequence<String>, unwrapped: Boolean = false): Lo
     var runIndent = 0
     // Where the run's last item's text starts, after "N. " (its "[" for a checkbox).
     var labelColumn = 0
+    // Whether the run answers Claude's "Do you want to …?", whose options have no descriptions.
+    var permission = false
     var runEnd = -1
     var runStart = -1
     var runFromTop = false
@@ -272,12 +295,26 @@ private fun locatePrompt(rows: Sequence<String>, unwrapped: Boolean = false): Lo
     for ((row, body) in lines.withIndex()) {
         val trimmed = body.trimStart()
         val match = promptItem.matchEntire(trimmed)
-        if (match == null && wrapFrom >= 0 && isWrapOf(lines[wrapFrom], limit(wrapFrom), body, setOf(0, labelColumn, textColumn), unwrapped)) {
+        if (wrapFrom >= 0 && trimmed.isNotEmpty()) {
+            val previous = lines[wrapFrom]
+            val indent = body.length - trimmed.length
+            // There, whatever is under a label is more of it, even "2. …" or "&& …" from a command.
+            val wrap = when {
+                permission && indent >= labelColumn && !trimmed.all { it in RULE_CHARS } -> true
+                match != null -> false
+                // A description has its own color, and starts where a wrapped label goes on.
+                indent > 0 && color != null && color(wrapFrom, columnsOf(previous.trimEnd()) - 1) != color(row, indent) -> false
+                else -> isWrapOf(previous, limit(wrapFrom), body, setOf(0, labelColumn, textColumn), unwrapped,
+                    sameColor = color != null)
+            }
             val item = run.last()
-            run[run.lastIndex] = item.copy(label = item.label + " " + trimmed)
-            joined += row
-            wrapFrom = row
-            continue
+            if (wrap == true) {
+                run[run.lastIndex] = item.copy(label = item.label + " " + trimmed)
+                joined += row
+                wrapFrom = row
+                continue
+            }
+            if (wrap == null) run[run.lastIndex] = item.copy(partial = true)
         }
         wrapFrom = -1
         if (match == null) {
@@ -319,6 +356,7 @@ private fun locatePrompt(rows: Sequence<String>, unwrapped: Boolean = false): Lo
             underLastItem = true
             labelColumn = body.length - trimmed.length + match.groups[3]!!.range.first
             textColumn = labelColumn + (box?.range?.last?.plus(1) ?: 0)
+            if (run.size == 1) permission = asksPermission(lines, row)
             wrapFrom = row
         }
         seenItem = true
@@ -362,20 +400,41 @@ private fun excerptAbove(raw: List<String>, first: Int): List<String> {
  * Whether [next] carries on [previous]'s text, wrapped at [limit] columns: it starts at one of the
  * label's [columns] (column 0 when the terminal wrapped it, the label's column when the program did),
  * isn't an item, and its first word wouldn't have fit at the end of [previous]. A description, hint or
- * footer under a short item is its own row; a rule or a "Next" row is never a continuation.
+ * footer under a short item is its own row; a rule or a "Next" row is never a continuation. Null when it
+ * can't be told: the word would have fit, but the row is known to have the label's color ([sameColor]).
  */
-private fun isWrapOf(previous: String, limit: Int?, next: String, columns: Set<Int>, unwrapped: Boolean): Boolean {
-    if (limit == null) return false
+private fun isWrapOf(
+    previous: String, limit: Int?, next: String, columns: Set<Int>, unwrapped: Boolean, sameColor: Boolean,
+): Boolean? {
     val text = next.trimStart()
-    if (text.isEmpty() || (next.length - text.length) !in columns) return false
+    val indent = next.length - text.length
+    if (text.isEmpty() || indent !in columns || text.all { it in RULE_CHARS }) return false
     if (advanceItem.matchEntire(text) != null) return false
+    val unsure = if (sameColor && indent > 0) null else false
+    if (limit == null) return unsure
     val word = text.substringBefore(' ')
-    if (word.none { it.isLetterOrDigit() }) return false
+    if (word.none { it.isLetterOrDigit() }) return unsure
     val length = previous.trimEnd().length
     // Of a joined row, only what was its last row on screen counts.
     val end = if (unwrapped && length > limit) (length - 1) % limit + 1 else length
-    return end + 1 + word.length > limit
+    return if (end + 1 + word.length > limit - (if (indent > 0) FORM_MARGIN else 0)) true else unsure
 }
+
+/** The columns Claude leaves free at the right of its question forms. */
+private const val FORM_MARGIN = 2
+/**
+ * Whether the item at [row] answers Claude's "Do you want to …?", right above it and possibly wrapped.
+ * Its question forms are indented further, or start at the edge.
+ */
+private fun asksPermission(lines: List<String>, row: Int): Boolean {
+    val asked = (row - 1 downTo 0).asSequence().map(lines::get).dropWhile { it.isBlank() }
+        .takeWhile { it.isNotBlank() && indentOf(it) == 1 }.take(3).toList().asReversed().map { it.trim() }
+    val from = asked.indexOfLast { it.startsWith("Do you want to ") }
+    return from >= 0 && permissionQuestion.matches(asked.drop(from).joinToString(" "))
+}
+
+/** How many columns [text] takes. */
+private fun columnsOf(text: String) = text.codePoints().map(CharWidth::of).sum()
 
 /** [line] without trailing spaces and box borders; a leading border counts as indentation. */
 private fun unboxed(line: String): String {
@@ -430,7 +489,7 @@ internal fun parseScreenPrompt(text: String, screenRows: Int): ScreenPrompt? {
     val rows = raw.map { it.replace('\u00a0', ' ') }
     val located = locatePrompt(rows.asSequence(), unwrapped = true)
     val options = located.prompt.options
-    if (options.firstOrNull()?.number != 1) return null
+    if (options.firstOrNull()?.number != 1 || options.any { it.partial }) return null
     val top = (located.firstRow - 1 downTo 0).firstOrNull { isScreenRule(rows[it]) } ?: return null
     val width = rows[top].length
     if (rows.any { isScreenRule(it) && it.length > width }) return null
@@ -462,8 +521,7 @@ private fun indentOf(row: String) = row.length - row.trimStart().length
 
 /** How many rows a joined [row] takes on a screen [width] wide. */
 private fun screenRowsOf(row: String, width: Int): Int {
-    val cells = row.codePoints().map(CharWidth::of).sum()
-    return maxOf(1, (cells + width - 1) / width)
+    return maxOf(1, (columnsOf(row) + width - 1) / width)
 }
 
 /** A known title, what is to be approved (indented under it), then "Do you want to …?". */

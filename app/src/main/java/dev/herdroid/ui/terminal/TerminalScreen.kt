@@ -1017,7 +1017,7 @@ internal fun paneRectIn(layout: PaneLayoutSnapshot?, paneId: String): PaneLayout
  * it grants a standing permission.
  */
 internal fun PromptOption.asQuickReply(input: String = number.toString()) =
-    QuickReply(if (label.isEmpty()) "$number" else "$number $label", input, quiet = grantsStanding)
+    QuickReply(if (label.isEmpty()) "$number" else "$number $shownLabel", input, quiet = grantsStanding)
 
 /**
  * The composer's chips for [prompt]: the same answers, in the same order, as the terminal's
@@ -1266,7 +1266,7 @@ internal fun QuickAnswers(
             val reserved = QuickAnswerPadding * 2 + markerWidth + numberWidth + 6.dp + (if (option.checked != null) 22.dp else 0.dp)
             val width = with(density) { (slot - reserved).roundToPx() }
             width > 0 && !measurer.measure(
-                option.label, bold, maxLines = sharedLines,
+                option.shownLabel, bold, maxLines = sharedLines,
                 constraints = Constraints(maxWidth = width),
             ).hasVisualOverflow
         } && (advance == null || advanceInput == null || with(density) {
@@ -1366,7 +1366,7 @@ internal fun QuickAnswers(
                     )
                     if (option.label.isNotEmpty()) {
                         Text(
-                            option.label,
+                            option.shownLabel,
                             style = labelStyle,
                             fontWeight = when {
                                 marked -> FontWeight.Bold
@@ -1374,9 +1374,9 @@ internal fun QuickAnswers(
                                 else -> FontWeight.Medium
                             },
                             color = color,
-                            // Side by side they fit in two lines (checked above); stacked, a long
-                            // label at large text gets the lines it needs, within reason.
-                            maxLines = if (scrolling) 1 else if (inRow) 2 else 4,
+                            // Side by side they fit in two lines (checked above). Stacked, a label gets
+                            // every line it needs: what is left out could be part of what it grants.
+                            maxLines = if (scrolling) 1 else if (inRow) 2 else Int.MAX_VALUE,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = if (inRow) TextAlign.Center else TextAlign.Start,
                             // A scrolling row has no width to share out.
@@ -1482,8 +1482,7 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
     }
 
     private fun untilAnotherQuestion(current: PromptOptions) {
-        val question = current.question
-        hold(AdvancePendingMillis) { it.options.isNotEmpty() && it.question != question }
+        hold(AdvancePendingMillis) { it.options.isNotEmpty() && !it.sameQuestion(current) }
     }
 
     /** A Next on [current], unless held. Whether it went out. */
