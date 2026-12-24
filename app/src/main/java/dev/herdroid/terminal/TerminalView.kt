@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.graphics.withTranslation
 import dev.herdroid.R
@@ -150,14 +151,48 @@ class TerminalView(
             restoreInputFocus()
         }
 
+    /**
+     * The keyboard mode wanted; [editorMode] is the mode the keyboard was given. Changing it means a new
+     * keyboard session, and whatever the keyboard sends to the old one is dropped: the rest of a batch,
+     * a word still being composed, or calls already on their way. So the change waits until no batch is
+     * open, nothing is being composed and the keyboard has been quiet for [MODE_QUIET_MS].
+     */
     var inputMode = TerminalInputMode.PROSE
         set(value) {
             if (field == value) return
             field = value
-            inputConnection?.closeConnection()
-            inputConnection = null
-            if (inputEnabled && hasFocus()) restartInput()
+            scheduleInputMode(0)
         }
+    internal var editorMode = TerminalInputMode.PROSE
+        private set
+
+    /** When the keyboard last called the input connection, by [SystemClock.uptimeMillis]. */
+    private var lastImeCall = 0L
+    private val applyInputMode = Runnable { applyInputMode() }
+
+    private fun scheduleInputMode(delayMs: Long) {
+        removeCallbacks(applyInputMode)
+        if (editorMode != inputMode) postDelayed(applyInputMode, delayMs)
+    }
+
+    private fun applyInputMode() {
+        // A detached or disabled view gets the mode with its next keyboard session.
+        if (editorMode == inputMode || !isAttachedToWindow || !inputEnabled) return
+        val connection = inputConnection
+        if (connection != null && !connection.isClosed) {
+            // A batch or a composition ends with a keyboard call, which schedules this again.
+            if (connection.inBatch || BaseInputConnection.getComposingSpanStart(imeText) >= 0) return
+            val quietFor = SystemClock.uptimeMillis() - lastImeCall
+            if (quietFor < MODE_QUIET_MS) {
+                scheduleInputMode(MODE_QUIET_MS - quietFor)
+                return
+            }
+        }
+        editorMode = inputMode
+        connection?.closeConnection()
+        inputConnection = null
+        if (hasFocus()) restartInput()
+    }
 
     // Enabled only by the resumed, live pane, with no dialog or composer open.
     var retainInputFocus = false
@@ -292,6 +327,8 @@ class TerminalView(
         removeCallbacks(flingRunnable)
         scroller.forceFinished(true)
         inputConnection?.closeConnection()
+        // After closing: closing finishes the composition, which schedules the mode check again.
+        removeCallbacks(applyInputMode)
         hardwareModifiers = 0
         bitmaps.release()
         bitmapsGeneration = -1L
@@ -765,7 +802,9 @@ class TerminalView(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!inputEnabled) return null
-        val variation = when (inputMode) {
+        // A new session starts without a composition, so the mode wanted applies now.
+        editorMode = inputMode
+        val variation = when (editorMode) {
             // Gboard's URL keyboard favors literal input while keeping the voice key available.
             TerminalInputMode.COMMAND -> InputType.TYPE_TEXT_VARIATION_URI
             TerminalInputMode.PROSE -> InputType.TYPE_TEXT_VARIATION_NORMAL
@@ -949,13 +988,35 @@ class TerminalView(
         private var closed = false
         val isClosed get() = closed
         private var extractedToken: Int? = null
+        private var batchDepth = 0
+        val inBatch get() = batchDepth > 0
 
         override fun closeConnection() {
             closed = true
+            batchDepth = 0
             super.closeConnection()
         }
 
+        /** Every call from the keyboard keeps a pending mode change waiting a little longer. */
+        private fun called() {
+            lastImeCall = SystemClock.uptimeMillis()
+            scheduleInputMode(MODE_QUIET_MS)
+        }
+
+        override fun beginBatchEdit(): Boolean {
+            called()
+            if (!closed) batchDepth++
+            return super.beginBatchEdit()
+        }
+
+        override fun endBatchEdit(): Boolean {
+            called()
+            batchDepth = max(0, batchDepth - 1)
+            return super.endBatchEdit()
+        }
+
         private fun edit(operation: () -> Boolean): Boolean {
+            called()
             if (closed || !inputEnabled) return false
             val controlInput = breaksContext
             val result = operation()
@@ -980,6 +1041,7 @@ class TerminalView(
         ) = edit { super.replaceText(start, end, text, newCursorPosition, textAttribute) }
 
         override fun finishComposingText(): Boolean {
+            called()
             if (closed) return false
             return super.finishComposingText().also { notifySelection() }
         }
@@ -988,6 +1050,7 @@ class TerminalView(
 
         // Re-composing a committed word (backspace into it) must reach the IME's selection state.
         override fun setComposingRegion(start: Int, end: Int): Boolean {
+            called()
             if (closed || !inputEnabled) return false
             return super.setComposingRegion(start, end).also { notifySelection() }
         }
@@ -1013,6 +1076,7 @@ class TerminalView(
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            called()
             if (closed || !inputEnabled || beforeLength < 0 || afterLength < 0) return false
             if (editable.isEmpty()) {
                 // An empty local context does not mean the remote prompt is empty.
@@ -1024,12 +1088,14 @@ class TerminalView(
         }
 
         override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+            called()
             if (closed || !inputEnabled || beforeLength < 0 || afterLength < 0) return false
             if (editable.isEmpty()) return deleteSurroundingText(beforeLength, afterLength)
             return edit { super.deleteSurroundingTextInCodePoints(beforeLength, afterLength) }
         }
 
         override fun sendKeyEvent(event: KeyEvent): Boolean {
+            called()
             if (closed || !inputEnabled) return false
             // IMEs send some edits as key events (Gboard: backspace with no known text, digits).
             // Plain ones stay inside the context instead of restarting the IME and losing the word.
@@ -1107,6 +1173,7 @@ class TerminalView(
         }
 
         override fun performEditorAction(actionCode: Int): Boolean {
+            called()
             if (closed || !inputEnabled) return false
             sendSpecial(SpecialKey.ENTER)
             return true
@@ -1117,6 +1184,13 @@ class TerminalView(
         const val MIN_FONT_SP = 6f
         const val MAX_FONT_SP = 28f
         private const val ADOPT_PASTE_MAX = 200
+        /**
+         * How long the keyboard must have been quiet before a mode change restarts it. A key typed while
+         * the keyboard restarts is lost: measured with Gboard on an emulator, a key resumed 700 to 800 ms
+         * after the last one was lost in most cases with a 750 ms wait. Typing seldom pauses for 2 s and
+         * then goes on within the restart, so that loss is rare; it remains possible.
+         */
+        internal const val MODE_QUIET_MS = 2_000L
         private const val MIN_COLS = 20
         private const val MIN_ROWS = 6
     }

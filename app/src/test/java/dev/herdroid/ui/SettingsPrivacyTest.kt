@@ -90,7 +90,7 @@ class SettingsPrivacyTest {
                 WoolooMobileTheme { SettingsScreen(onBack = {}, onOpenDemo = {}, onOpenHelp = {}) }
             }
         }
-        listOf("Command", "Prose").forEach { mode ->
+        InputSettingLabels.map { it.second }.forEach { mode ->
             compose.onNodeWithText(mode, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(mode, useUnmergedTree = true).fetchSemanticsNode()

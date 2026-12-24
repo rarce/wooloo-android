@@ -52,6 +52,8 @@ class TerminalViewInputTest {
         view.requestFocus()
     }
 
+    private fun quiet() = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(TerminalView.MODE_QUIET_MS + 100))
+
     @After fun tearDown() { activityController.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle() }
 
     @Test fun accessibleScreenContainsOutputAndOffersReadActionWithoutSendingInput() {
@@ -95,9 +97,11 @@ class TerminalViewInputTest {
 
         view.inputMode = TerminalInputMode.COMMAND
         view.inputMode = TerminalInputMode.COMMAND
+        // Once the keyboard has been quiet for a moment.
+        quiet()
         assertEquals(restarts + 1, view.inputRestarts)
-        assertFalse(prose.commitText("late", 1))
         val commandInfo = EditorInfo()
+        assertFalse(prose.commitText("late", 1))
         val command = requireNotNull(view.onCreateInputConnection(commandInfo))
         val expectedType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -106,6 +110,7 @@ class TerminalViewInputTest {
         command.commitText(" status", 1)
 
         view.inputMode = TerminalInputMode.PROSE
+        quiet()
         val proseInfo = EditorInfo()
         requireNotNull(view.onCreateInputConnection(proseInfo))
         assertEquals(restarts + 2, view.inputRestarts)

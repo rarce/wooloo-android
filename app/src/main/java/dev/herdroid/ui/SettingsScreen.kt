@@ -9,9 +9,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -26,10 +29,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -60,7 +61,7 @@ import androidx.compose.ui.unit.dp
 import dev.herdroid.BuildConfig
 import dev.herdroid.R
 import dev.herdroid.app
-import dev.herdroid.data.TerminalInputMode
+import dev.herdroid.data.TerminalInputSetting
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.ui.components.ReadableWidth
@@ -103,7 +104,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit, onO
     val keepScreenOn by prefs.keepScreenOn.collectAsState()
     val haptics by prefs.haptics.collectAsState()
     val statusSymbols by prefs.statusSymbols.collectAsState()
-    val inputMode by prefs.terminalInputMode.collectAsState()
+    val inputSetting by prefs.terminalInputSetting.collectAsState()
 
     Scaffold(
         topBar = {
@@ -150,19 +151,26 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit, onO
                     headlineContent = { Text("Terminal input mode") },
                     supportingContent = {
                         Column {
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                val modes = listOf(TerminalInputMode.COMMAND to "Command", TerminalInputMode.PROSE to "Prose")
-                                modes.forEachIndexed { index, (mode, label) ->
-                                    SegmentedButton(
-                                        selected = inputMode == mode,
-                                        onClick = { prefs.setTerminalInputMode(mode) },
-                                        shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                                        // With large text the label needs the check mark's room.
-                                        icon = { if (LocalDensity.current.fontScale <= 1.3f) SegmentedButtonDefaults.Icon(inputMode == mode) },
-                                    ) { Text(label) }
+                            // One choice per row: three segments don't fit at large text on a phone.
+                            Column(Modifier.selectableGroup()) {
+                                InputSettingLabels.forEach { (setting, label) ->
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                                            selected = inputSetting == setting,
+                                            role = Role.RadioButton,
+                                            onClick = { prefs.setTerminalInputSetting(setting) },
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        RadioButton(selected = inputSetting == setting, onClick = null)
+                                        Text(label, color = MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.bodyLarge)
+                                    }
                                 }
                             }
-                            Text("Use Command for shell commands and Prose for writing or dictation.")
+                            Text("Automatic uses Command in shells and other programs, and Prose with agents. " +
+                                "The Cmd/Prose key changes one pane until the app restarts.")
                         }
                     },
                 )
@@ -292,6 +300,14 @@ private fun SettingsGroup(title: String, rows: @Composable ColumnScope.() -> Uni
 @Composable
 private fun SettingsDivider() =
     HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+
+/** Rows lie on their group's surface. */
+/** The terminal input mode's choices, in the order Settings lists them. */
+internal val InputSettingLabels = listOf(
+    TerminalInputSetting.AUTOMATIC to "Automatic",
+    TerminalInputSetting.COMMAND to "Always Command",
+    TerminalInputSetting.PROSE to "Always Prose",
+)
 
 /** Rows lie on their group's surface. */
 @Composable

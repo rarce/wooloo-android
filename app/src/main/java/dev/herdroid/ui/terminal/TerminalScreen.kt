@@ -147,6 +147,7 @@ import androidx.core.view.WindowCompat
 import dev.herdroid.app
 import dev.herdroid.connection.AgentAlert
 import dev.herdroid.connection.ConnectionStatus
+import dev.herdroid.data.UiPreferences
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.PaneLayoutRect
@@ -262,9 +263,19 @@ private fun TerminalScreenContent(
     val fontSize by app.preferences.fontSize.collectAsState()
     val keepScreenOn by app.preferences.keepScreenOn.collectAsState()
     val haptics by app.preferences.haptics.collectAsState()
-    val inputMode by app.preferences.terminalInputMode.collectAsState()
+    val inputSetting by app.preferences.terminalInputSetting.collectAsState()
+    val chosenInputModes by app.preferences.paneInputModes.collectAsState()
     val pane = snapshot?.pane(paneId)
     val agent = snapshot?.agentFor(paneId)
+    // Known once the snapshot lists the pane: both herdrs list an agent's pane among the agents,
+    // from when it starts until it ends. Until then the last kind seen for this pane holds, also
+    // across a recreation that comes back without a snapshot. A pane not listed yet, such as one
+    // just split off, starts unknown.
+    val paneIsAgent = pane?.let { agent != null }
+    var lastKnownAgent by rememberSaveable(paneId) { mutableStateOf<Boolean?>(null) }
+    SideEffect { if (paneIsAgent != null) lastKnownAgent = paneIsAgent }
+    val inputMode = paneInputMode(inputSetting, chosenInputModes[UiPreferences.paneKey(hostId, paneId)],
+        paneIsAgent ?: lastKnownAgent)
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
@@ -540,7 +551,8 @@ private fun TerminalScreenContent(
                 composerHighlighted = agent?.agentStatus == AgentStatus.BLOCKED,
                 inputMode = inputMode,
                 onInputModeChange = { mode ->
-                    app.preferences.setTerminalInputMode(mode)
+                    // This pane only, and only until the app's process ends: Settings keeps the default.
+                    app.preferences.setPaneInputMode(hostId, paneId, mode)
                     // Say what changed: only the keyboard's layout, never how keys reach the pane.
                     scope.launch {
                         snackbar.currentSnackbarData?.dismiss()

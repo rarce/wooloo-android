@@ -13,10 +13,12 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
@@ -26,10 +28,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.herdroid.WoolooMobileApp
-import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import dev.herdroid.update.AppUpdater
@@ -140,10 +142,12 @@ class SettingsGroupsTest {
         listOf("Terminal", "Agent status", "Help", "About").forEach { compose.onNode(isHeading(it)).performScrollTo().assertIsDisplayed() }
 
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress)).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Command", useUnmergedTree = true).performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(TerminalInputMode.COMMAND, prefs.terminalInputMode.value) }
-        compose.onNodeWithText("Prose", useUnmergedTree = true).performScrollTo().performClick()
-        compose.runOnIdle { assertEquals(TerminalInputMode.PROSE, prefs.terminalInputMode.value) }
+        // From the far end back, so each tap changes the setting.
+        InputSettingLabels.reversed().forEach { (setting, label) ->
+            compose.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)).performScrollTo().assertIsDisplayed()
+                .performClick().assertIsSelected()
+            compose.runOnIdle { assertEquals(setting, prefs.terminalInputSetting.value) }
+        }
 
         mapOf(
             "Keep screen on in terminal" to { prefs.keepScreenOn.value },
@@ -165,6 +169,21 @@ class SettingsGroupsTest {
         compose.onNodeWithText("Licenses").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Close").performClick()
         compose.onNodeWithText("Close").assertDoesNotExist()
+    }
+
+    /** Each input mode choice reads on one line at 200% on a small phone, none cut or broken. */
+    @Config(qualifiers = "w360dp-h640dp")
+    @Test fun eachInputModeChoiceStaysOnOneLineAtLargeTextOnASmallPhone() {
+        settings(fontScale = 2f)
+        InputSettingLabels.forEach { (_, label) ->
+            val node = compose.onNodeWithText(label, useUnmergedTree = true).performScrollTo()
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertEquals("$label on one line", 1, layouts.single().lineCount)
+            val shown = node.getBoundsInRoot()
+            val whole = node.getUnclippedBoundsInRoot()
+            assertEquals("$label shown whole", whole.right.value, shown.right.value, 0.5f)
+        }
     }
 
     /** A pressed row's ripple is drawn inside its group's rounded corners, never over the ground. */
