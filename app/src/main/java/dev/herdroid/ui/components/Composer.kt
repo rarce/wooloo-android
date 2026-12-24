@@ -254,7 +254,7 @@ internal fun ComposerSheet(
         }
     }
     // Decided once, on open: a prompt answered or appearing later doesn't pop the keyboard up.
-    val focusOnOpen = remember { !shellWatching && !(isAgent && (answers.isNotEmpty() || readingPrompt)) }
+    val focusOnOpen = remember { composerTakesKeyboard(isAgent, watchOnly, answers, readingPrompt) }
     // The answers are the last question's, kept in their place.
     val readingAgain = readingPrompt && answers.isNotEmpty()
     // Of what is in view of the question, and of the notices.
@@ -505,6 +505,13 @@ internal fun ComposerSheet(
 internal fun composerKeyboard(isAgent: Boolean): KeyboardOptions =
     if (isAgent) KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
     else KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false)
+
+/**
+ * Whether [ComposerSheet] focuses its field when it opens, taking the keyboard: not for a watched shell, which can't
+ * run what is typed, nor over an agent's prompt, whose answers are what it opened for.
+ */
+internal fun composerTakesKeyboard(isAgent: Boolean, watchOnly: Boolean, answers: List<QuickReply>, readingPrompt: Boolean = false) =
+    !(watchOnly && !isAgent) && !(isAgent && (answers.isNotEmpty() || readingPrompt))
 
 /** An outlined multi-line field on [TextFieldState], which keyboard image insertion requires. */
 @OptIn(ExperimentalMaterial3Api::class)

@@ -111,6 +111,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -125,6 +126,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -167,7 +169,9 @@ import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.ShellQuickReplies
 import dev.herdroid.ui.components.checkStillOpen
 import dev.herdroid.ui.components.draftKey
+import dev.herdroid.ui.components.composerTakesKeyboard
 import dev.herdroid.ui.components.rememberOpenPanes
+import dev.herdroid.ui.components.rememberOpenWithoutKeyboard
 import dev.herdroid.ui.components.showMessageFailed
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
@@ -187,6 +191,7 @@ import dev.herdroid.ui.theme.WoolooMobileTheme
 import dev.herdroid.ui.theme.LocalStatusColors
 import dev.herdroid.ui.theme.Mono
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -312,9 +317,25 @@ private fun TerminalScreenContent(
     var longPress by remember { mutableStateOf<PressedText?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
+    // A sheet whose opening met the keyboard closing could be left off the screen, its window still in the way: this
+    // closes the keyboard first and opens once it is down. Meanwhile the pane takes no keys, so none can answer for the
+    // user.
+    var keyboardBack by remember { mutableStateOf(false) }
+    val hideKeyboard = { keyboardBack = true; terminalView?.hideKeyboard(); Unit }
+    val openComposer = rememberOpenWithoutKeyboard(hide = hideKeyboard) { composer = true }
+    // Closed for the sheet, the keyboard comes back once it has gone, as it did when the sheet's window took it.
+    val window = LocalWindowInfo.current
+    val sheetUp = composer || openComposer.waiting
+    LaunchedEffect(keyboardBack, sheetUp) {
+        if (!keyboardBack || sheetUp) return@LaunchedEffect
+        snapshotFlow { window.isWindowFocused }.first { it }
+        keyboardBack = false
+        terminalView?.showKeyboard()
+    }
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
         controller.state is PaneState.Live && !controller.readOnly &&
-        !composer && !readingTerminal && !menu && longPress == null && !renaming && !closing && prompt == null
+        !composer && !readingTerminal && !menu && longPress == null && !renaming && !closing && prompt == null &&
+        !openComposer.waiting
 
     // Keep the screen awake while watching a pane, if enabled.
     DisposableEffect(keepScreenOn) {
@@ -549,7 +570,12 @@ private fun TerminalScreenContent(
                         ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
                     if (imeVisible) view.hideKeyboard() else view.showKeyboard()
                 },
-                onComposer = { composer = true },
+                onComposer = {
+                    // Taking the keyboard over to its own field, it opens at once; over a question, once it is down.
+                    val offered = if (detectOptions) controller.promptOptions else PromptOptions()
+                    if (composerTakesKeyboard(agent != null, controller.readOnly, composerAnswers(offered, claudeAgent))) composer = true
+                    else openComposer()
+                },
                 composerHighlighted = agent?.agentStatus == AgentStatus.BLOCKED,
                 inputMode = inputMode,
                 onInputModeChange = { mode ->

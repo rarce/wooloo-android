@@ -7,6 +7,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,36 +48,46 @@ internal fun FinishOpening(state: SheetState) {
 private const val STOPPED_MS = 100L
 
 /**
- * An action that runs [open] once the keyboard is down, closing it first if it is up. A sheet whose opening meets the
- * keyboard closing could be left off the screen with its window still in the way (Material 1.3.2), or sized for a
- * keyboard that had gone. Without a keyboard on the screen it opens at once; if the keyboard is still there after
+ * An action that runs [open] once the keyboard is down, closing it first ([hide]) if it is up. A sheet whose opening
+ * meets the keyboard closing could be left off the screen with its window still in the way (Material 1.3.2), or sized
+ * for a keyboard that had gone. Without a keyboard on the screen it opens at once; if the keyboard is still there after
  * [KEYBOARD_GONE_MS], it opens anyway. Calls during the wait open it once, and leaving the composition opens nothing.
  */
 @Composable
-internal fun rememberOpenWithoutKeyboard(open: () -> Unit): () -> Unit {
+internal fun rememberOpenWithoutKeyboard(hide: (() -> Unit)? = null, open: () -> Unit): KeyboardWait {
     val keyboardDown by rememberUpdatedState(WindowInsets.ime.getBottom(LocalDensity.current) == 0)
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
+    val hiding by rememberUpdatedState(hide ?: { focus.clearFocus(); keyboard?.hide() })
     val opening by rememberUpdatedState(open)
-    var waiting by remember { mutableStateOf(false) }
-    if (waiting) {
+    val wait = remember { KeyboardWait() }
+    if (wait.waiting) {
         LaunchedEffect(Unit) {
             withTimeoutOrNull(KEYBOARD_GONE_MS) { snapshotFlow { keyboardDown }.first { it } }
-            waiting = false
+            wait.waiting = false
             opening()
         }
     }
-    return {
+    wait.start = {
         when {
-            waiting -> Unit
+            wait.waiting -> Unit
             keyboardDown -> opening()
             else -> {
-                focus.clearFocus()
-                keyboard?.hide()
-                waiting = true
+                hiding()
+                wait.waiting = true
             }
         }
     }
+    return wait
+}
+
+/** See [rememberOpenWithoutKeyboard]: calling it opens, and [waiting] is true while it waits for the keyboard. */
+@Stable
+internal class KeyboardWait : () -> Unit {
+    var waiting by mutableStateOf(false)
+        internal set
+    internal var start: () -> Unit = {}
+    override fun invoke() = start()
 }
 
 internal const val KEYBOARD_GONE_MS = 600L
