@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.heading
 import androidx.compose.material3.SnackbarDuration
@@ -102,6 +103,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -258,211 +260,220 @@ internal fun ComposerSheet(
         // bar: its top edge and drag handle stay below it and its bottom still meets the keyboard.
         modifier = Modifier.statusBarsPadding(),
     ) {
-        SnackbarHost(snackbar)
         SheetSystemBarsFollowTheme()
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .navigationBarsPadding()
-                .imePadding(),
-        ) {
-            // Pinned: the title and the agent's state stay in view while the rest scrolls.
-            Row(
-                Modifier.padding(bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (agentStatus != null) StatusPill(agentStatus, agentStatus.name.lowercase())
-            }
+        Box {
             Column(
                 Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .navigationBarsPadding()
+                    .imePadding(),
             ) {
-                @Composable
-                fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier, allowed: (QuickReply) -> Boolean = { true }) {
-                    // Wrapped, never scrolled sideways: every answer (and "No, and tell Claude…") stays in
-                    // view, its whole label wrapping (a chip is as wide as the sheet at most), never cut short.
-                    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        replies.forEach { reply ->
-                            // With the prompt this callback was for, so it can tell that it changed.
-                            val click = rememberPressedClick { onQuickReply(reply) }
-                            AssistChip(
-                                modifier = click.modifier,
-                                enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
-                                onClick = click,
-                                label = {
-                                    Text(reply.label, fontWeight = if (reply.quiet) FontWeight.Normal else null,
-                                        modifier = Modifier.padding(vertical = 4.dp))
-                                },
-                                // A standing grant reads as the lesser answer, as in the terminal's bar.
-                                colors = if (reply.quiet) AssistChipDefaults.assistChipColors(
-                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ) else AssistChipDefaults.assistChipColors(),
+                // Pinned: the title and the agent's state stay in view while the rest scrolls.
+                Row(
+                    Modifier.padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    if (agentStatus != null) StatusPill(agentStatus, agentStatus.name.lowercase())
+                }
+                Column(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    @Composable
+                    fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier, allowed: (QuickReply) -> Boolean = { true }) {
+                        // Wrapped, never scrolled sideways: every answer (and "No, and tell Claude…") stays in
+                        // view, its whole label wrapping (a chip is as wide as the sheet at most), never cut short.
+                        FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            replies.forEach { reply ->
+                                // With the prompt this callback was for, so it can tell that it changed.
+                                val click = rememberPressedClick { onQuickReply(reply) }
+                                AssistChip(
+                                    modifier = click.modifier,
+                                    enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
+                                    onClick = click,
+                                    label = {
+                                        Text(reply.label, fontWeight = if (reply.quiet) FontWeight.Normal else null,
+                                            modifier = Modifier.padding(vertical = 4.dp))
+                                    },
+                                    // A standing grant reads as the lesser answer, as in the terminal's bar.
+                                    colors = if (reply.quiet) AssistChipDefaults.assistChipColors(
+                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ) else AssistChipDefaults.assistChipColors(),
+                                )
+                            }
+                        }
+                    }
+                    if (isAgent) {
+                        // The answers as their own group, in the terminal bar's order; the raw keys (y and n
+                        // among them) after a label, so neither reads as part of the other.
+                        if (answers.isNotEmpty() || readingPrompt || onOpenTerminal != null) Column(
+                            Modifier.semantics { isTraversalGroup = true },
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (answers.isNotEmpty()) {
+                                // The sheet covers the prompt: what it asks comes with its answers.
+                                question?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                if (terminalExcerpt.isNotEmpty()) TerminalPromptExcerpt(terminalExcerpt)
+                                replies(answers)
+                            } else if (readingPrompt) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text("Reading the agent's question…", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            } else if (onOpenTerminal != null) {
+                                Text(if (maybeAsking) "The pane may be showing a question." else "The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
+                                OutlinedButton(onClick = onOpenTerminal, enabled = !sending && !draft.paneClosed) { Text("Open terminal to answer") }
+                            }
+                        }
+                        val unseenPrompt = readingPrompt || (onOpenTerminal != null && !maybeAsking)
+                        Column(Modifier.semantics { isTraversalGroup = true }) {
+                            Text(
+                                "Keys",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            replies(agentKeyReplies(answers)) { !(unseenPrompt || checkingPane) || it.input in CancelInputs }
+                            if (unseenPrompt) Text(
+                                "Enter, y, n and ⇧Tab are off: they could answer a question you can't see here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        replies(ShellQuickReplies)
+                    }
+                    if (watchOnly) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Watching only, take control to send keys.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            // Only a live pane can be taken over, as in the watching bar.
+                            if (canTakeControl) TextButton(onClick = onTakeControl, enabled = !sending) { Text("Take control") }
+                        }
+                    } else {
+                        // In the same room, for the buttons above not to move.
+                        Box {
+                            Text(
+                                "Quick keys send immediately to the pane.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = if (checkingPane) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier,
+                            )
+                            if (checkingPane) Text(
+                                "Checking the pane…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
                     }
-                }
-                if (isAgent) {
-                    // The answers as their own group, in the terminal bar's order; the raw keys (y and n
-                    // among them) after a label, so neither reads as part of the other.
-                    if (answers.isNotEmpty() || readingPrompt || onOpenTerminal != null) Column(
-                        Modifier.semantics { isTraversalGroup = true },
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (answers.isNotEmpty()) {
-                            // The sheet covers the prompt: what it asks comes with its answers.
-                            question?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                            if (terminalExcerpt.isNotEmpty()) TerminalPromptExcerpt(terminalExcerpt)
-                            replies(answers)
-                        } else if (readingPrompt) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Text("Reading the agent's question…", style = MaterialTheme.typography.bodyMedium)
+                    if (images.isNotEmpty() || draft.preparing > 0) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(images, key = { it.path }) { file ->
+                                AttachmentThumbnail(file, enabled = !sending, onRemove = { images -= file; file.delete() })
                             }
-                        } else if (onOpenTerminal != null) {
-                            Text(if (maybeAsking) "The pane may be showing a question." else "The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
-                            OutlinedButton(onClick = onOpenTerminal, enabled = !sending && !draft.paneClosed) { Text("Open terminal to answer") }
-                        }
-                    }
-                    val unseenPrompt = readingPrompt || (onOpenTerminal != null && !maybeAsking)
-                    Column(Modifier.semantics { isTraversalGroup = true }) {
-                        Text(
-                            "Keys",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                        replies(agentKeyReplies(answers)) { !(unseenPrompt || checkingPane) || it.input in CancelInputs }
-                        if (unseenPrompt) Text(
-                            "Enter, y, n and ⇧Tab are off: they could answer a question you can't see here.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ) else if (checkingPane) Text(
-                            "Checking the pane…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
-                } else {
-                    replies(ShellQuickReplies)
-                }
-                if (watchOnly) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Watching only, take control to send keys.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        // Only a live pane can be taken over, as in the watching bar.
-                        if (canTakeControl) TextButton(onClick = onTakeControl, enabled = !sending) { Text("Take control") }
-                    }
-                } else {
-                    Text(
-                        "Quick keys send immediately to the pane.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (images.isNotEmpty() || draft.preparing > 0) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(images, key = { it.path }) { file ->
-                            AttachmentThumbnail(file, enabled = !sending, onRemove = { images -= file; file.delete() })
-                        }
-                        if (draft.preparing > 0) item {
-                            Box(Modifier.size(THUMB_SIZE), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                            }
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ComposerField(
-                        state = text,
-                        focus = focus,
-                        placeholder = if (isAgent) "Ask or instruct the agent…" else "Command to run…",
-                        onAttach = {
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        attachEnabled = !sending && !shellWatching && !draft.paneClosed && images.size + draft.preparing < MAX_IMAGES,
-                        isAgent = isAgent,
-                        enabled = !sending,
-                        // A watched shell can't run what is typed: don't pop the keyboard up for it.
-                        // Nor over a prompt's answers, which are what the sheet opened for.
-                        autoFocus = focusOnOpen,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp, max = 220.dp)
-                            .focusRequester(focus)
-                            .contentReceiver(receiver),
-                    )
-                    FilledIconButton(
-                        enabled = canSend,
-                        onClick = send@ {
-                            if (draft.sending || draft.paneClosed) return@send
-                            draft.sendStarted()
-                            sendError = null
-                            val message = text.text.toString()
-                            val attachments = images.toList()
-                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                // To the end even if the screen goes away: a message that was
-                                // delivered must not come back as a draft and be sent again.
-                                val failure = withContext(NonCancellable) {
-                                    // Once, here: after it the draft can already be in another send.
-                                    val error = try {
-                                        onSend(message, attachments, draft.uploads).getOrThrow()
-                                        text.clearText()
-                                        images.clear()
-                                        null
-                                    } catch (e: CancellationException) { throw e }
-                                    catch (e: Exception) { e.message ?: "Couldn't send the message" }
-                                    finally { draft.sendEnded() }
-                                    if (error == null) withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
-                                    else if (!this@launch.isActive) onFailedAfterClose(error, draft.paneClosed)
-                                    error
+                            if (draft.preparing > 0) item {
+                                Box(Modifier.size(THUMB_SIZE), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                                 }
-                                if (failure != null) sendError = failure
-                                // Only this sheet: by now another one may be open.
-                                else if (isActive) onDismiss()
                             }
-                        },
-                    ) {
-                        if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.AutoMirrored.Outlined.Send, "Send")
+                        }
                     }
-                }
-                if (draft.paneClosed) Text(
-                    "This pane closed, so nothing more can be sent to it. Copy what you need: it goes away with this sheet.",
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error,
-                )
-                sendError?.let {
-                    // Under a long question it can be below the sheet's edge.
-                    val inView = remember { BringIntoViewRequester() }
-                    LaunchedEffect(it) { inView.bringIntoView() }
-                    Text(it, Modifier.bringIntoViewRequester(inView).semantics { liveRegion = LiveRegionMode.Polite },
-                        color = MaterialTheme.colorScheme.error)
-                }
-                // One helper line is enough: for an agent, the placeholder already says what the field is for.
-                val helper = when {
-                    shellWatching -> "Watching only: take control to run commands here."
-                    images.isNotEmpty() -> "Images are sent to this machine with your message."
-                    isAgent -> null
-                    else -> "Runs in this pane when you send."
-                }
-                if (helper != null) {
-                    Text(
-                        helper,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 12.dp),
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ComposerField(
+                            state = text,
+                            focus = focus,
+                            placeholder = if (isAgent) "Ask or instruct the agent…" else "Command to run…",
+                            onAttach = {
+                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            attachEnabled = !sending && !shellWatching && !draft.paneClosed && images.size + draft.preparing < MAX_IMAGES,
+                            isAgent = isAgent,
+                            enabled = !sending,
+                            // A watched shell can't run what is typed: don't pop the keyboard up for it.
+                            // Nor over a prompt's answers, which are what the sheet opened for.
+                            autoFocus = focusOnOpen,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 56.dp, max = 220.dp)
+                                .focusRequester(focus)
+                                .contentReceiver(receiver),
+                        )
+                        FilledIconButton(
+                            enabled = canSend,
+                            onClick = send@ {
+                                if (draft.sending || draft.paneClosed) return@send
+                                draft.sendStarted()
+                                sendError = null
+                                val message = text.text.toString()
+                                val attachments = images.toList()
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    // To the end even if the screen goes away: a message that was
+                                    // delivered must not come back as a draft and be sent again.
+                                    val failure = withContext(NonCancellable) {
+                                        // Once, here: after it the draft can already be in another send.
+                                        val error = try {
+                                            onSend(message, attachments, draft.uploads).getOrThrow()
+                                            text.clearText()
+                                            images.clear()
+                                            null
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { e.message ?: "Couldn't send the message" }
+                                        finally { draft.sendEnded() }
+                                        if (error == null) withContext(Dispatchers.IO) { attachments.forEach { it.delete() } }
+                                        else if (!this@launch.isActive) onFailedAfterClose(error, draft.paneClosed)
+                                        error
+                                    }
+                                    if (failure != null) sendError = failure
+                                    // Only this sheet: by now another one may be open.
+                                    else if (isActive) onDismiss()
+                                }
+                            },
+                        ) {
+                            if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                            else Icon(Icons.AutoMirrored.Outlined.Send, "Send")
+                        }
+                    }
+                    if (draft.paneClosed) Text(
+                        "This pane closed, so nothing more can be sent to it. Copy what you need: it goes away with this sheet.",
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error,
                     )
+                    sendError?.let {
+                        // Under a long question it can be below the sheet's edge.
+                        val inView = remember { BringIntoViewRequester() }
+                        LaunchedEffect(it) { inView.bringIntoView() }
+                        Text(it, Modifier.bringIntoViewRequester(inView).semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    // One helper line is enough: for an agent, the placeholder already says what the field is for.
+                    val helper = when {
+                        shellWatching -> "Watching only: take control to run commands here."
+                        images.isNotEmpty() -> "Images are sent to this machine with your message."
+                        isAgent -> null
+                        else -> "Runs in this pane when you send."
+                    }
+                    if (helper != null) {
+                        Text(
+                            helper,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
                 }
             }
+            // Over the sheet, not in it: its bottom stays, so a notice that took its own room would move every
+            // button as it comes and goes, and a tap would land on another answer.
+            Box(Modifier.matchParentSize()) { SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter)) }
         }
     }
 }
