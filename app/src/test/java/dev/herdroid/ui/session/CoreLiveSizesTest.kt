@@ -5,6 +5,7 @@ import dev.herdroid.herdr.CoreSession
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
 import dev.herdroid.terminal.TerminalModel
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,6 +13,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -19,6 +21,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
@@ -104,19 +107,32 @@ class CoreLiveSizesTest {
 
     private class Live(val server: StallingServer, val model: TerminalModel, val sizes: CoreLiveSizes, val scope: CoroutineScope)
 
-    /** Attaches at 20×8 to a server at [cols] × [rows], with the view's grid [grid] by the time it is ready. */
+    /**
+     * Attaches at 20×8 to a server at [cols] × [rows], with the view's grid [grid] by the time it is ready. Nothing may
+     * reach the uncaught exception handler, not even as the server closes under a read at the end: that ends the attach
+     * before the cancel, the order that leaked an EOFException into a later test in CI.
+     */
     private fun live(cols: Int = 20, rows: Int = 8, grid: Pair<Int, Int> = 20 to 8, test: suspend Live.() -> Unit) = runBlocking {
         val server = StallingServer(cols, rows)
         val model = TerminalModel()
         val sizes = CoreLiveSizes(model, observe = false) { error(it) }
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val uncaught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> uncaught += e })
+        val attaching = scope.launch {
+            // As CoreLiveTerminal does: a stream that ends is shown, not thrown.
+            try {
+                sizes.attach(CoreSession(server, "default"), "t1", 20, 8, { grid }) {}
+            } catch (_: IOException) {
+            }
+        }
         try {
-            scope.launch { sizes.attach(CoreSession(server, "default"), "t1", 20, 8, { grid }) {} }
             Live(server, model, sizes, scope).test()
         } finally {
             server.close()
+            withTimeout(3_000) { attaching.join() }
             scope.cancel()
         }
+        assertEquals("uncaught", emptyList<Throwable>(), uncaught.toList())
     }
 
     private val screen = (1..8).joinToString("\r\n") { "r$it" }
@@ -155,33 +171,44 @@ class CoreLiveSizesTest {
         until("ready") { sizes.attachment != null }
         // The server's size first, then the grid the view has by now, once it is sent.
         until("the grid's size") { model.rows() == 5 }
-        assertEquals(listOf("20x5"), server.received())
+        // Applied right before it is written: the server can get it a moment later.
+        until("sent") { server.received() == listOf("20x5") }
         assertEquals(20, synchronized(model.lock) { model.emulator.cols })
     }
 
     /**
-     * A size asked for as the stream closes: it closes all the same, and nothing changes the screen afterwards. Whether
-     * that size reached the screen is a race with the close, as in CoreTerminalStream: it is applied right before it is
-     * written, and closing cancels the writer.
+     * A size asked for as the stream closes: it closes all the same, and nothing changes the screen or reaches the server
+     * afterwards. What the stalled writer still sends is a race with the close, as in CoreTerminalStream: closing cancels
+     * the writer, and a size is applied right before it is written.
      */
     @Test(timeout = 10_000)
-    fun aSizeAskedForRightBeforeClosingEndsCleanly() = live {
+    fun aSizeAskedForRightBeforeClosingEndsCleanly() = closing(closeFirst = false)
+
+    /** The same with the close handled before the writer can go on: nothing it held is sent. */
+    @Test(timeout = 10_000)
+    fun aSizeAskedForAsTheCloseIsHandledEndsCleanly() = closing(closeFirst = true)
+
+    private fun closing(closeFirst: Boolean) = live {
         val attachment = drawn()
         server.stall()
         attachment.type("a")
         assertTrue(server.stalled.await(3, TimeUnit.SECONDS))
         sizes.gridChanged(20, 4)
         server.end()
-        server.release()
+        if (!closeFirst) server.release()
         until("closed") { sizes.attachment == null }
+        if (closeFirst) server.release()
+        val sent = server.received()
+        assertTrue("in order, at most once: $sent", sent in listOf(emptyList(), listOf("a"), listOf("a", "20x4")))
         val rows = model.rows()
+        assertEquals("the size reached the screen if and only if it may have been sent", if ("20x4" in sent) 4 else rows, rows)
         assertTrue("rows $rows", rows == 4 || rows == 8)
         if (rows == 8) assertEquals(screen.replace("\r", ""), model.screenText())
-        if ("20x4" in server.received()) assertEquals(4, rows)
+        if (closeFirst) assertEquals("nothing held was sent", emptyList<String>(), sent)
         // Closed: the view's grid no longer goes anywhere.
         sizes.gridChanged(20, 2)
         delay(100)
         assertEquals(rows, model.rows())
-        assertEquals(listOf("a"), server.received().filter { it != "20x4" })
+        assertEquals("nothing sent after closing", sent, server.received())
     }
 }
