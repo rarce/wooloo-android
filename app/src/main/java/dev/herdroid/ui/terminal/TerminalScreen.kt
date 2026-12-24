@@ -529,6 +529,7 @@ private fun TerminalScreenContent(
             if (controller.state == PaneState.Live && controller.readOnly) {
                 WatchingBar(controller.controlMoved, onTakeControl = { controller.takeControl() })
             }
+            val takesKeys = controller.state == PaneState.Live && !controller.readOnly
             ExtraKeysBar(
                 modifiers = controller.modifiers,
                 haptics = haptics,
@@ -559,9 +560,11 @@ private fun TerminalScreenContent(
                         snackbar.showSnackbar(InputModeCopy.switched(mode), duration = SnackbarDuration.Short)
                     }
                 },
-                inputEnabled = !controller.readOnly,
-                // A watched pane can't open the keyboard, only hide one left open from before.
-                keyboardEnabled = !controller.readOnly || WindowInsets.isImeVisible,
+                inputEnabled = takesKeys,
+                // A pane that takes no keys can't open the keyboard, only hide one left open from before.
+                keyboardEnabled = takesKeys || WindowInsets.isImeVisible,
+                opening = !controller.readOnly &&
+                    (controller.state == PaneState.WaitingForLayout || controller.state == PaneState.Opening),
             )
         }
     }

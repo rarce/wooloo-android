@@ -45,7 +45,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +84,7 @@ import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.terminal.ModifierState
 import dev.herdroid.terminal.SpecialKey
 import dev.herdroid.ui.theme.Mono
+import kotlinx.coroutines.delay
 
 /**
  * The keys a phone keyboard lacks. Ctrl/Alt/Shift are sticky (tap = next key, double-tap = lock),
@@ -90,8 +94,11 @@ import dev.herdroid.ui.theme.Mono
  * keyboard and composer keys: on a screen narrower than nine 48 dp keys (432 dp) those nine share its
  * width, down to 40 dp each (360 dp), still 48 dp tall. The rest scroll after Enter.
  *
- * Without [inputEnabled] (watching a pane) the keys that write to it are disabled; the row still
- * scrolls and the composer still opens. [keyboardEnabled] is the keyboard toggle's own state.
+ * Without [inputEnabled] (watching a pane, or one that isn't live) the keys that write to it are disabled,
+ * which also ends a held key's repeats and lets go of Ctrl, Alt and Shift; the row still scrolls and the
+ * composer still opens. While the pane is only [opening], the keys that were on keep their look for
+ * [OPENING_LOOK_MS]: otherwise the bar would blink at every pane switch. [keyboardEnabled] is the keyboard
+ * toggle's own state.
  */
 @Composable
 fun ExtraKeysBar(
@@ -109,7 +116,14 @@ fun ExtraKeysBar(
     onModifier: () -> Unit = {},
     inputEnabled: Boolean = true,
     keyboardEnabled: Boolean = true,
+    opening: Boolean = false,
 ) {
+    LaunchedEffect(modifiers, inputEnabled) { if (!inputEnabled) modifiers.release() }
+    var lookedOn by remember { mutableStateOf(true) }
+    LaunchedEffect(inputEnabled, opening) {
+        if (!inputEnabled && opening && lookedOn) delay(OPENING_LOOK_MS)
+        lookedOn = inputEnabled
+    }
     var ctrl by remember(modifiers) { mutableStateOf(modifiers.ctrl) }
     var alt by remember(modifiers) { mutableStateOf(modifiers.alt) }
     var shift by remember(modifiers) { mutableStateOf(modifiers.shift) }
@@ -129,6 +143,7 @@ fun ExtraKeysBar(
     val haptic = LocalHapticFeedback.current
     fun buzz() { if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
+    CompositionLocalProvider(LocalKeepsLook provides (!inputEnabled && opening && lookedOn)) {
     BoxWithConstraints(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
     val key = guaranteedKeyWidth(constraints.maxWidth, LocalDensity.current)
     Row(
@@ -219,7 +234,21 @@ fun ExtraKeysBar(
         )
     }
     }
+    }
 }
+
+/** So that none of them applies by surprise to the first key once the pane takes keys again. */
+private fun ModifierState.release() {
+    ctrl = false; alt = false; shift = false
+    ctrlLocked = false; altLocked = false; shiftLocked = false
+    onChange?.invoke()
+}
+
+/** Whether disabled keys don't show it yet. */
+private val LocalKeepsLook = compositionLocalOf { false }
+
+/** Longer than a pane takes to open on an ordinary connection. */
+internal const val OPENING_LOOK_MS = 600L
 
 /** esc, tab, four arrows and Enter: the keys in view without scrolling. */
 private const val SCROLLING_GUARANTEED_KEYS = 7
@@ -437,7 +466,7 @@ private fun KeyCap(background: Color, minWidth: Dp, enabled: Boolean, content: @
         // Inset inside the touch box, which stays whole.
         Modifier.padding(horizontal = KeyCapInset)
             .sizeIn(minWidth = minWidth, minHeight = 38.dp)
-            .alpha(if (enabled) 1f else DISABLED_ALPHA)
+            .alpha(if (enabled || LocalKeepsLook.current) 1f else DISABLED_ALPHA)
             .clip(RoundedCornerShape(10.dp))
             .background(background),
         contentAlignment = Alignment.Center,
