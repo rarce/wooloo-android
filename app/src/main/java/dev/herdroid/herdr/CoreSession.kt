@@ -336,14 +336,17 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         }
     }.conflate()
 
+    /** [onResize] gets each size of [CoreAttachment.resize] right before it is written: see [CoreAttachment.run]. */
     suspend fun attach(
         terminal: String, cols: Int, rows: Int, observe: Boolean,
         onSize: (Int, Int) -> Unit, onData: (ByteArray) -> Unit, onReady: (CoreAttachment) -> Unit,
+        onResize: (Int, Int) -> Unit = { _, _ -> },
     ) {
         val wire = ssh.exec(RemoteCommand.coreConnect(session))
         try {
             val attachment = CoreAttachment(wire, observe)
-            attachment.run(terminal, cols, rows, { c, r -> onSize(c, r) }, { b -> onData(b) }, { onReady(attachment) })
+            attachment.run(terminal, cols, rows, { c, r -> onSize(c, r) }, { b -> onData(b) }, { onReady(attachment) },
+                { c, r -> onResize(c, r) })
         } finally {
             wire.closeBounded()
         }
