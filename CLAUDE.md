@@ -44,7 +44,8 @@ lint/format tooling configured beyond `kotlin.code.style=official`. Dependencies
 ### Protocol layer (`herdr/`, `ssh/`)
 
 - `SshSession` wraps one sshj transport (TOFU host keys, key/password/keyboard-interactive auth) and hands out
-  exec channels. Everything else multiplexes over it.
+  exec channels. Everything else multiplexes over it. Its sockets set `TCP_NODELAY`
+  (`NoDelaySocketFactory`): without it a key already checked against the screen can wait about 200 ms and answer a newer question.
 - `HostProfile.transport` is `SSH` (TCP) or `CLOUDFLARE`: then `CloudflareTunnelSocketFactory` gives sshj a
   `CloudflareTunnelSocket`, an OkHttp WebSocket to `wss://<hostname>/` whose binary messages are the raw SSH
   stream (what `cloudflared access ssh` does). The port is ignored (known hosts use 443). Optional Cloudflare
