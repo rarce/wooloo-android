@@ -59,6 +59,7 @@ import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.DirListing
 import dev.herdroid.ui.components.rememberFocusOnceWindowFocused
+import dev.herdroid.ui.components.rememberOpenWithoutKeyboard
 import dev.herdroid.ui.components.TextEntryDialog
 import dev.herdroid.ui.theme.Mono
 
@@ -108,6 +109,8 @@ internal fun NewSpaceDialog(
         content = {
             // In the dialog, which is composed apart from the screen: out there the window is the screen's.
             Column(rememberFocusOnceWindowFocused(focus), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The browser opens once the keyboard is down: its window then never sees the keyboard leave.
+                val browse = rememberOpenWithoutKeyboard { browsing = true }
                 OutlinedTextField(
                     value = dir,
                     onValueChange = { choose(it) },
@@ -116,7 +119,7 @@ internal fun NewSpaceDialog(
                     singleLine = true,
                     keyboardOptions = DirectoryKeyboard,
                     trailingIcon = {
-                        IconButton(onClick = { browsing = true }, enabled = status == ConnectionStatus.Connected) {
+                        IconButton(onClick = browse, enabled = status == ConnectionStatus.Connected) {
                             Icon(Icons.Outlined.FolderOpen, "Browse directories")
                         }
                     },

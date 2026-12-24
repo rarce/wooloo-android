@@ -17,6 +17,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,6 +50,7 @@ import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.ConfirmDialog
 import dev.herdroid.ui.components.DiscardClosedPaneDrafts
 import dev.herdroid.ui.components.FieldSpec
+import dev.herdroid.ui.components.FinishOpening
 import dev.herdroid.ui.components.FormDialog
 import dev.herdroid.ui.components.ImageAttachments
 import dev.herdroid.ui.components.PromptChangedException
@@ -319,7 +321,10 @@ private fun PaneActionsSheet(
     onSplit: (String) -> Unit,
     onClose: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Its split rows come and go with the layout's readability, which can change while it opens.
+    val sheetState = rememberModalBottomSheetState()
+    FinishOpening(sheetState)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Text(
                 pane.displayTitle,
