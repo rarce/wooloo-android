@@ -69,8 +69,9 @@ class CloudflareTunnelSocketFactory(
         /** sshj's port for a tunnel; the WebSocket always goes to 443. Also keys known hosts. */
         const val TUNNEL_PORT = 443
 
-        private val sharedClient: OkHttpClient by lazy {
+        internal val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .socketFactory(NoDelaySocketFactory)
                 // Cloudflare drops idle WebSockets; pings keep a quiet session open.
                 .pingInterval(20, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -157,7 +158,7 @@ class CloudflareTunnelSocket internal constructor(
 
     override fun getSoTimeout(): Int = timeoutMs
 
-    // sshj tunes these on real sockets; they mean nothing for a WebSocket.
+    // For real sockets; they mean nothing for a WebSocket, whose own socket is the client's.
     override fun setTcpNoDelay(on: Boolean) = Unit
     override fun getTcpNoDelay(): Boolean = true
     override fun setKeepAlive(on: Boolean) = Unit

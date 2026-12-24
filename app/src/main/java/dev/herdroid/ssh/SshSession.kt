@@ -114,7 +114,7 @@ class SshSession(
 
     private fun connectBlocking(credential: SshCredential) {
         client.connectTimeout = CONNECT_TIMEOUT_MS
-        tunnel?.let { client.socketFactory = CloudflareTunnelSocketFactory(it) }
+        client.socketFactory = tunnel?.let { CloudflareTunnelSocketFactory(it) } ?: NoDelaySocketFactory
         client.addHostKeyVerifier(object : HostKeyVerifier {
             override fun verify(hostname: String, port: Int, key: PublicKey): Boolean {
                 val fingerprint = fingerprintOf(key)

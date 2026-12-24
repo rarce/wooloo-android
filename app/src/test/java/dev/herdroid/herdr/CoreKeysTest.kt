@@ -215,6 +215,25 @@ class CoreKeysTest {
         runCatching { press(input, answers) }
     }
 
+    /** As typed by a person (0), except what a question known to be up takes for sure (6). */
+    @Test(timeout = 20_000) fun whatEachKeyGoesInAs(): Unit = runBlocking {
+        val asked = asking("npm test")
+        suspend fun kind(key: QuickReply, blocked: Boolean): String {
+            val prompt = PanePrompt({ 50 }) { Result.success(asked) }
+            if (blocked) prompt.refresh()
+            val hc = Hc(screen = if (blocked) asked else "$ ", status = if (blocked) """{"state":"blocked"}""" else null)
+            assertTrue(prompt.send(key, prompt.state as? PanePrompt.State.Shown, { blocked }, claude = true) { use ->
+                runCatching { CoreSession(hc, "mobile").keys("t1") { use(it.asPaneKeys()).getOrThrow() } }
+            }.isSuccess)
+            return hc.log.single { it.endsWith(" ${key.input}") }.substringBefore(" ")
+        }
+        for (key in AgentKeyReplies) {
+            assertEquals(key.label, "0", kind(key, blocked = false))
+            assertEquals(key.label, if (key.input in CancelInputs) "0" else "6", kind(key, blocked = true))
+        }
+        assertEquals("6", kind(QuickReply("1 Yes", "1"), blocked = true))
+    }
+
     @Test(timeout = 20_000) fun withoutAFreshTurnTheAttachsCounts(): Unit = runBlocking {
         suspend fun turn(hc: Hc) = CoreSession(hc, "mobile").keys("t1") { it.look(50).turn }
         assertEquals(9L, turn(Hc(turnNow = null)))
