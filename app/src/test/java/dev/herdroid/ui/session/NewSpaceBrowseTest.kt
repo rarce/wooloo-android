@@ -1,5 +1,11 @@
 package dev.herdroid.ui.session
 
+import android.content.Context
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.test.core.app.ApplicationProvider
+import org.robolectric.Shadows.shadowOf
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -137,5 +143,20 @@ class NewSpaceBrowseTest {
         frames(90)
         compose.onNode(hasSetTextAction() and hasText("~/src/api")).assertExists()
         assertEquals("the field, and the browser's place", 2, compose.onAllNodesWithText("~/src/api").fetchSemanticsNodes().size)
+    }
+
+    /** It asks for the keyboard to go, and doesn't only wait for that: the field gives up its focus too. */
+    @Test fun itClosesTheKeyboardItWaitsFor() {
+        val field = hasSetTextAction() and hasText("Directory")
+        compose.onNode(field).performClick()
+        compose.waitForIdle()
+        val imm = ApplicationProvider.getApplicationContext<Context>().getSystemService(InputMethodManager::class.java)
+        assertEquals(true, shadowOf(imm).isSoftInputVisible)
+        compose.onNode(field).assertIsFocused()
+        keyboard(300)
+        browse()
+        frames(2)
+        assertEquals("the keyboard was asked to go", false, shadowOf(imm).isSoftInputVisible)
+        compose.onNode(field).assertIsNotFocused()
     }
 }

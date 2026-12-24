@@ -1,5 +1,6 @@
 package dev.herdroid.ui.components
 
+import android.os.Build
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -14,9 +15,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -58,7 +61,7 @@ internal fun rememberOpenWithoutKeyboard(hide: (() -> Unit)? = null, open: () ->
     val keyboardDown by rememberUpdatedState(WindowInsets.ime.getBottom(LocalDensity.current) == 0)
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    val hiding by rememberUpdatedState(hide ?: { focus.clearFocus(); keyboard?.hide() })
+    val hiding by rememberUpdatedState(hide ?: { closeKeyboard(focus, keyboard) })
     val opening by rememberUpdatedState(open)
     val wait = remember { KeyboardWait() }
     if (wait.waiting) {
@@ -82,6 +85,15 @@ internal fun rememberOpenWithoutKeyboard(hide: (() -> Unit)? = null, open: () ->
 }
 
 /** See [rememberOpenWithoutKeyboard]: calling it opens, and [waiting] is true while it waits for the keyboard. */
+/**
+ * Closes the keyboard, and takes the focus from its field so that the field doesn't raise it again. Not before Android
+ * 9: a cleared focus goes back to the first field there, which raises the keyboard again.
+ */
+internal fun closeKeyboard(focus: FocusManager, keyboard: SoftwareKeyboardController?, sdk: Int = Build.VERSION.SDK_INT) {
+    if (sdk >= Build.VERSION_CODES.P) focus.clearFocus()
+    keyboard?.hide()
+}
+
 @Stable
 internal class KeyboardWait : () -> Unit {
     var waiting by mutableStateOf(false)
