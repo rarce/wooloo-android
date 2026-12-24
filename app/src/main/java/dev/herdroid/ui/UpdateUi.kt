@@ -14,6 +14,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemColors
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -31,17 +33,23 @@ import dev.herdroid.update.UpdateState
 
 /** Settings rows of a build that updates itself: automatic checks, and one row that checks, installs or retries depending on state. */
 @Composable
-fun UpdateSettings(updater: AppUpdater) {
+fun UpdateSettings(
+    updater: AppUpdater,
+    colors: ListItemColors = ListItemDefaults.colors(),
+    divider: @Composable () -> Unit = {},
+) {
     val state by updater.state.collectAsState()
     val autoCheck by updater.autoCheck.collectAsState()
     val lastCheckedAt by updater.lastCheckedAt.collectAsState()
 
     ListItem(
+        colors = colors,
         modifier = Modifier.toggleable(autoCheck, role = Role.Switch, onValueChange = updater::setAutoCheck),
         headlineContent = { Text("Check for updates automatically") },
         supportingContent = { Text("Once a day, from GitHub releases") },
         trailingContent = { Switch(autoCheck, onCheckedChange = null) },
     )
+    divider()
     val action: (() -> Unit)? = when (val s = state) {
         is UpdateState.Available -> { { updater.startInstall(s.release) } }
         is UpdateState.Failed -> s.release?.let { release -> { updater.startInstall(release) } } ?: updater::checkNow
@@ -51,6 +59,7 @@ fun UpdateSettings(updater: AppUpdater) {
         UpdateState.Idle, UpdateState.UpToDate -> updater::checkNow
     }
     ListItem(
+        colors = colors,
         modifier = if (action != null) Modifier.clickable(onClick = action) else Modifier,
         headlineContent = {
             Text(

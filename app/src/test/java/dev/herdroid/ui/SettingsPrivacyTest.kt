@@ -66,7 +66,7 @@ class SettingsPrivacyTest {
 
     @Test fun settingsAreGroupedUnderHeadings() {
         compose.setContent { WoolooMobileTheme { SettingsScreen(onBack = {}, onOpenDemo = {}, onOpenHelp = {}) } }
-        listOf("Terminal", "Alerts", "Help", "About").forEach { compose.onNode(isHeading(it)).performScrollTo().assertIsDisplayed() }
+        listOf("Terminal", "Agent status", "Help", "About").forEach { compose.onNode(isHeading(it)).performScrollTo().assertIsDisplayed() }
         // This build doesn't update itself.
         compose.onNode(isHeading("Updates")).assertDoesNotExist()
         compose.onNodeWithText("Demo machine").performScrollTo().assertIsDisplayed()
@@ -80,7 +80,8 @@ class SettingsPrivacyTest {
             }
         }
         val row = compose.onNodeWithText("Key haptics").getUnclippedBoundsInRoot()
-        assertEquals(640f, (row.right - row.left).value, 1f)
+        // The 640 dp readable column, less the group's 16 dp inset on each side.
+        assertEquals(608f, (row.right - row.left).value, 1f)
     }
 
     @Test fun largeTextKeepsEveryRowReachableAndTheModesWhole() {

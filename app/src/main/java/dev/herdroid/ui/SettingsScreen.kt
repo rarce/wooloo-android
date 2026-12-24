@@ -1,37 +1,30 @@
 package dev.herdroid.ui
 
-import dev.herdroid.ui.components.alertsBlockedColor
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.heading
-import dev.herdroid.ui.components.ReadableWidth
-import dev.herdroid.ui.components.openNotificationSettings
-import dev.herdroid.ui.components.rememberAlertsAllowed
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -40,32 +33,46 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.herdroid.BuildConfig
 import dev.herdroid.R
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import dev.herdroid.app
 import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.terminal.TerminalView
+import dev.herdroid.ui.components.ReadableWidth
 import dev.herdroid.ui.components.StatusDot
+import dev.herdroid.ui.components.alertsBlockedColor
+import dev.herdroid.ui.components.openNotificationSettings
+import dev.herdroid.ui.components.rememberAlertsAllowed
 import dev.herdroid.ui.theme.LocalStatusIndicators
 import dev.herdroid.ui.theme.StatusIndicators
-import dev.herdroid.ui.theme.Mono
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,133 +118,181 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit, onO
         ReadableWidth(Modifier.padding(padding).fillMaxSize(), minimum = 0.dp) { gutter -> Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = gutter).padding(bottom = 24.dp),
         ) {
-            SettingsHeading("Terminal")
-            ListItem(
-                headlineContent = { Text("Terminal text size") },
-                supportingContent = {
-                    Column {
-                        val sizeLabel = "${"%.1f".format(fontSize)} sp"
-                        Text("$sizeLabel — pinch the terminal to adjust too")
-                        Slider(
-                            modifier = Modifier.semantics {
-                                contentDescription = "Terminal text size"
-                                stateDescription = sizeLabel
-                            },
-                            value = fontSize,
-                            onValueChange = { prefs.setFontSize(it) },
-                            valueRange = TerminalView.MIN_FONT_SP..TerminalView.MAX_FONT_SP,
-                        )
-                        Text(
-                            "┌─ wooloo ─┐ agents: 3 ✓",
-                            fontFamily = Mono,
-                            fontSize = MaterialTheme.typography.bodySmall.fontSize * (fontSize / 12f),
-                        )
-                    }
-                },
-            )
-            ListItem(
-                headlineContent = { Text("Terminal input mode") },
-                supportingContent = {
-                    Column {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            val modes = listOf(TerminalInputMode.COMMAND to "Command", TerminalInputMode.PROSE to "Prose")
-                            modes.forEachIndexed { index, (mode, label) ->
-                                SegmentedButton(
-                                    selected = inputMode == mode,
-                                    onClick = { prefs.setTerminalInputMode(mode) },
-                                    shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                                    // With large text the label needs the check mark's room.
-                                    icon = { if (LocalDensity.current.fontScale <= 1.3f) SegmentedButtonDefaults.Icon(inputMode == mode) },
-                                ) { Text(label) }
-                            }
+            SettingsGroup("Terminal") {
+                ListItem(
+                    colors = settingsItemColors(),
+                    headlineContent = { Text("Terminal text size") },
+                    supportingContent = {
+                        Column {
+                            val sizeLabel = "${"%.1f".format(fontSize)} sp"
+                            Text("$sizeLabel — pinch the terminal to adjust too")
+                            Slider(
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Terminal text size"
+                                    stateDescription = sizeLabel
+                                },
+                                value = fontSize,
+                                onValueChange = { prefs.setFontSize(it) },
+                                valueRange = TerminalView.MIN_FONT_SP..TerminalView.MAX_FONT_SP,
+                            )
+                            Text(
+                                "┌─ wooloo ─┐ agents: 3 ✓",
+                                // The terminal canvas draws in the system mono, so the preview does too.
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = MaterialTheme.typography.bodySmall.fontSize * (fontSize / 12f),
+                            )
                         }
-                        Text("Use Command for shell commands and Prose for writing or dictation.")
-                    }
-                },
-            )
-            ListItem(
-                modifier = Modifier.toggleable(keepScreenOn, role = Role.Switch, onValueChange = prefs::setKeepScreenOn),
-                headlineContent = { Text("Keep screen on in terminal") },
-                supportingContent = { Text("Handy while watching an agent work") },
-                trailingContent = { Switch(keepScreenOn, onCheckedChange = null) },
-            )
-            ListItem(
-                modifier = Modifier.toggleable(statusSymbols, role = Role.Switch, onValueChange = prefs::setStatusSymbols),
-                headlineContent = { Text("Distinct status symbols") },
-                supportingContent = {
-                    Column {
-                        Text("Use a different shape for each state, alongside its color")
-                        CompositionLocalProvider(
-                            LocalStatusIndicators provides if (statusSymbols) StatusIndicators.SYMBOLS else StatusIndicators.DOTS
-                        ) {
-                            Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                                AgentStatus.entries.forEach { status ->
-                                    StatusDot(status, size = 9.dp)
-                                    Text(status.name.lowercase(), style = MaterialTheme.typography.labelSmall)
-                                    Spacer(Modifier.width(6.dp))
+                    },
+                )
+                SettingsDivider()
+                ListItem(
+                    colors = settingsItemColors(),
+                    headlineContent = { Text("Terminal input mode") },
+                    supportingContent = {
+                        Column {
+                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                                val modes = listOf(TerminalInputMode.COMMAND to "Command", TerminalInputMode.PROSE to "Prose")
+                                modes.forEachIndexed { index, (mode, label) ->
+                                    SegmentedButton(
+                                        selected = inputMode == mode,
+                                        onClick = { prefs.setTerminalInputMode(mode) },
+                                        shape = SegmentedButtonDefaults.itemShape(index, modes.size),
+                                        // With large text the label needs the check mark's room.
+                                        icon = { if (LocalDensity.current.fontScale <= 1.3f) SegmentedButtonDefaults.Icon(inputMode == mode) },
+                                    ) { Text(label) }
+                                }
+                            }
+                            Text("Use Command for shell commands and Prose for writing or dictation.")
+                        }
+                    },
+                )
+                SettingsDivider()
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.toggleable(keepScreenOn, role = Role.Switch, onValueChange = prefs::setKeepScreenOn),
+                    headlineContent = { Text("Keep screen on in terminal") },
+                    supportingContent = { Text("Handy while watching an agent work") },
+                    trailingContent = { Switch(keepScreenOn, onCheckedChange = null) },
+                )
+                SettingsDivider()
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.toggleable(haptics, role = Role.Switch, onValueChange = prefs::setHaptics),
+                    headlineContent = { Text("Key haptics") },
+                    trailingContent = { Switch(haptics, onCheckedChange = null) },
+                )
+            }
+            SettingsGroup("Agent status") {
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.toggleable(statusSymbols, role = Role.Switch, onValueChange = prefs::setStatusSymbols),
+                    headlineContent = { Text("Distinct status symbols") },
+                    supportingContent = {
+                        Column {
+                            Text("Use a different shape for each state, alongside its color")
+                            CompositionLocalProvider(
+                                LocalStatusIndicators provides if (statusSymbols) StatusIndicators.SYMBOLS else StatusIndicators.DOTS
+                            ) {
+                                // Wraps rather than scrolls, so every state stays in sight at any width and text size.
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    AgentStatus.entries.forEach { status ->
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            StatusDot(status, size = 9.dp)
+                                            Text(status.name.lowercase(), style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                },
-                trailingContent = { Switch(statusSymbols, onCheckedChange = null) },
-            )
-            ListItem(
-                modifier = Modifier.toggleable(haptics, role = Role.Switch, onValueChange = prefs::setHaptics),
-                headlineContent = { Text("Key haptics") },
-                trailingContent = { Switch(haptics, onCheckedChange = null) },
-            )
-            SettingsHeading("Alerts")
-            ListItem(
-                modifier = Modifier.clickable { context.openNotificationSettings() },
-                headlineContent = { Text("Notifications") },
-                supportingContent = {
-                    if (rememberAlertsAllowed()) Text("Enable or disable agent alerts in Android settings")
-                    else Text("Off: Android is blocking agent alerts. Tap to open Android settings.", color = alertsBlockedColor(prefs))
-                },
-            )
-            SettingsHeading("Help")
-            ListItem(
-                modifier = Modifier.clickable(onClick = onOpenHelp),
-                headlineContent = { Text("How it works") },
-                supportingContent = { Text("Machines, spaces, agent states, keys and quotas. Available offline.") },
-            )
-            ListItem(
-                modifier = Modifier.clickable {
-                    scope.launch {
-                        runCatching { withContext(Dispatchers.IO) { context.app.hosts.demo() } }.onSuccess { onOpenDemo(it.id) }
-                    }
-                },
-                headlineContent = { Text("Demo machine") },
-                supportingContent = { Text("Try the app with a simulated herdr session that runs on this phone") },
-            )
-            if (context.app.updater.enabled) {
-                SettingsHeading("Updates")
-                UpdateSettings(context.app.updater)
+                    },
+                    trailingContent = { Switch(statusSymbols, onCheckedChange = null) },
+                )
+                SettingsDivider()
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.clickable { context.openNotificationSettings() },
+                    headlineContent = { Text("Notifications") },
+                    supportingContent = {
+                        if (rememberAlertsAllowed()) Text("Enable or disable agent alerts in Android settings")
+                        else Text("Off: Android is blocking agent alerts. Tap to open Android settings.", color = alertsBlockedColor(prefs))
+                    },
+                )
             }
-            SettingsHeading("About")
-            ListItem(
-                headlineContent = { Text("${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}") },
-                supportingContent = { Text("Watch your agents, reply to them and open their terminals over SSH.") },
-            )
-            ListItem(
-                modifier = Modifier.clickable { document = "Privacy" to "legal/privacy.txt" },
-                headlineContent = { Text("Privacy") },
-                supportingContent = { Text("Read offline") },
-            )
-            ListItem(
-                modifier = Modifier.clickable { licenses = true },
-                headlineContent = { Text("Licenses") },
-                supportingContent = { Text("The app's license and third-party notices. Read offline.") },
-            )
+            SettingsGroup("Help") {
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.clickable(onClick = onOpenHelp),
+                    headlineContent = { Text("How it works") },
+                    supportingContent = { Text("Machines, spaces, agent states, keys and quotas. Available offline.") },
+                )
+                SettingsDivider()
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.clickable {
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { context.app.hosts.demo() } }.onSuccess { onOpenDemo(it.id) }
+                        }
+                    },
+                    headlineContent = { Text("Demo machine") },
+                    supportingContent = { Text("Try the app with a simulated herdr session that runs on this phone") },
+                )
+            }
+            if (context.app.updater.enabled) {
+                SettingsGroup("Updates") { UpdateSettings(context.app.updater, settingsItemColors()) { SettingsDivider() } }
+            }
+            SettingsGroup("About") {
+                ListItem(
+                    colors = settingsItemColors(),
+                    headlineContent = { Text("${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}") },
+                    supportingContent = { Text("Watch your agents, reply to them and open their terminals over SSH.") },
+                )
+                SettingsDivider()
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.clickable { document = "Privacy" to "legal/privacy.txt" },
+                    headlineContent = { Text("Privacy") },
+                    supportingContent = { Text("Read offline") },
+                )
+                SettingsDivider()
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.clickable { licenses = true },
+                    headlineContent = { Text("Licenses") },
+                    supportingContent = { Text("The app's license and third-party notices. Read offline.") },
+                )
+            }
         } }
     }
 }
 
 @Composable
-private fun SettingsHeading(text: String) = Text(
+private fun SettingsHeading(text: String, inset: Dp) = Text(
     text,
-    Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
+    Modifier.padding(start = inset, end = inset, top = 20.dp, bottom = 8.dp).semantics { heading() },
     color = MaterialTheme.colorScheme.primary,
     style = MaterialTheme.typography.titleSmall,
 )
+
+/** A heading over its rows, which share one rounded surface as the app's other grouped lists do. */
+@Composable
+private fun SettingsGroup(title: String, rows: @Composable ColumnScope.() -> Unit) {
+    // With large text the rows need the room: "Command" broke onto two lines at 200% on a 360 dp phone.
+    val inset = if (LocalDensity.current.fontScale > 1.3f) 8.dp else 16.dp
+    SettingsHeading(title, inset + 4.dp)
+    Column(
+        Modifier.padding(horizontal = inset).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+        content = rows,
+    )
+}
+
+@Composable
+private fun SettingsDivider() =
+    HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+
+/** Rows lie on their group's surface. */
+@Composable
+internal fun settingsItemColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
