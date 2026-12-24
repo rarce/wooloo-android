@@ -401,9 +401,8 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
                 } ?: throw IOException("timed out")
             }
             return use(object : CoreKeys {
-                override val turn = keys.turn
-                override suspend fun read(lines: Int) = notSent("the pane can't be read") {
-                    withTimeoutOrNull(KEYS_LIMIT_MS) { keys.read(lines) } ?: throw IOException("timed out")
+                override suspend fun look(lines: Int) = notSent("the pane can't be read") {
+                    withTimeoutOrNull(KEYS_LIMIT_MS) { keys.look(lines) } ?: throw IOException("timed out")
                 }
                 // To its end, also if the screen that asked goes away: a key half way may be pressed or not.
                 override suspend fun press(input: String, answers: Boolean) = withContext(NonCancellable) {

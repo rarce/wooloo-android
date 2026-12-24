@@ -1,6 +1,7 @@
 package dev.herdroid.ui.session
 
 import dev.herdroid.connection.PaneKeys
+import dev.herdroid.connection.PaneLook
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
@@ -286,7 +287,7 @@ class PanePromptTest {
             val prompt = PanePrompt({ 50 }, { seen }) { Result.success(asking("npm test")) }
             prompt.refresh()
             return prompt.send(yes, prompt.state as PanePrompt.State.Shown, { true }) { use ->
-                use(PaneKeys({ Result.success(asking(there)) }, seq) { input, _ -> sent += input; Result.success(Unit) })
+                use(PaneKeys({ Result.success(PaneLook(asking(there), seq)) }) { input, _ -> sent += input; Result.success(Unit) })
             }
         }
         assertTrue(tap("rm a", 4).exceptionOrNull() is PromptChangedException)
@@ -348,6 +349,53 @@ class PanePromptTest {
         screen = Result.success(asking("npm run lint"))
         refresh.join()
         assertEquals(question("npm run lint"), shown?.question)
+    }
+
+    /** For its answers to stay in place, until the read tells. */
+    @Test fun theLastPromptIsKeptWhileItIsReadAgainAndNoLonger() = runTest {
+        val reads = mutableListOf<CompletableDeferred<Result<String>>>()
+        val prompt = PanePrompt({ 50 }) { CompletableDeferred<Result<String>>().also(reads::add).await() }
+        suspend fun next(read: Result<String>) { testScheduler.runCurrent(); reads.last().complete(read); testScheduler.runCurrent() }
+        var refresh = launch { prompt.refresh() }
+        testScheduler.runCurrent()
+        assertEquals("nothing was shown", null, prompt.old)
+        next(Result.success(asking("npm test")))
+        val first = prompt.state as PanePrompt.State.Shown
+        // Read again, and given up for another read, as when the connection changes.
+        for (again in 1..2) {
+            refresh.cancel()
+            refresh = launch { prompt.refresh() }
+            testScheduler.runCurrent()
+            assertEquals(PanePrompt.State.Reading, prompt.state)
+            assertTrue(prompt.old === first)
+        }
+        next(Result.success(asking("rm a")))
+        assertEquals(question("rm a"), (prompt.state as PanePrompt.State.Shown).screen.question)
+        assertEquals(null, prompt.old)
+        // A pane that can't be read tells nothing of it, at the first try.
+        refresh = launch { prompt.refresh() }
+        testScheduler.runCurrent()
+        assertTrue(prompt.old != null)
+        next(Result.failure(IOException("offline")))
+        assertEquals(null, prompt.old)
+        assertEquals(PanePrompt.State.Reading, prompt.state)
+        testScheduler.advanceTimeBy(500)
+        next(Result.success(asking("npm test")))
+        assertTrue(prompt.state is PanePrompt.State.Shown)
+        // Nor is it the last one's once the agent went on, before or during the read.
+        for (during in listOf(false, true)) {
+            if (!during) prompt.forget()
+            refresh = launch { prompt.refresh() }
+            testScheduler.runCurrent()
+            assertEquals(during, prompt.old != null)
+            if (during) prompt.forget()
+            assertEquals(null, prompt.old)
+            next(Result.success(asking("npm test")))
+        }
+        val tap = async { prompt.send(yes, prompt.state as PanePrompt.State.Shown, { true }, open = pressing { Result.success(Unit) }) }
+        next(Result.success(asking("npm test")))
+        assertTrue(tap.await().isSuccess)
+        assertTrue("just answered", prompt.state == PanePrompt.State.Reading && prompt.old != null)
     }
 
     @Test fun aFailedDeliveryKeepsThePrompt() = runTest {

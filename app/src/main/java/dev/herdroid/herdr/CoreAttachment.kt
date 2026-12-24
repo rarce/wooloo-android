@@ -22,12 +22,15 @@ import java.nio.ByteOrder
 
 internal class CoreAttachRejectedException(message: String) : IOException(message)
 
+/**
+ * The end of a terminal's output, as `terminal.read`, and what Core knew of it then: its `turn`, and whether it
+ * said it was blocked, then or when it was attached.
+ */
+internal class CoreLook(val text: String, val turn: Long?, val blocked: Boolean)
+
 /** A terminal attached only to press keys in it, once. */
 internal interface CoreKeys {
-    /** How often its status had changed when it was attached. */
-    val turn: Long?
-    /** The end of its output, as `terminal.read`. */
-    suspend fun read(lines: Int): String
+    suspend fun look(lines: Int): CoreLook
     /**
      * Returns once Core has the keys that a terminal reads as [input]. [answers]: a prompt known to be up takes
      * them, so they leave nothing in an input line.
@@ -99,9 +102,14 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         put("params", params)
     }.toString()
 
-    private fun result(bytes: ByteArray, id: Int): JsonObject {
-        val reply = herdrJson.parseToJsonElement(bytes.decodeToString()).jsonObject
-        require(reply["id"]?.jsonPrimitive?.int == id) { "Unexpected Core reply" }
+    private fun message(frame: ByteArray): JsonObject = herdrJson.parseToJsonElement(frame.decodeToString()).jsonObject
+
+    private fun JsonObject.answers(id: Int) = (this["id"] as? JsonPrimitive)?.intOrNull == id
+
+    private fun result(bytes: ByteArray, id: Int): JsonObject =
+        message(bytes).also { require(it.answers(id)) { "Unexpected Core reply" } }.let(::result)
+
+    private fun result(reply: JsonObject): JsonObject {
         reply["error"]?.let {
             throw CoreAttachRejectedException(it.jsonObject["message"]?.jsonPrimitive?.content ?: "Core attach failed")
         }
@@ -154,22 +162,39 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         val info = open(terminal, 0, 0, resumed = true)
         var nextId = 3
         return object : CoreKeys {
-            override val turn = (info["turn"] as? JsonPrimitive)?.longOrNull
-
             /** What the terminal draws is only taken in, for Core to go on to its replies. */
             private suspend fun next(): Frame = read().also {
                 if (it.channel == stream && it.kind == 0) write(Frame(stream, 1, little(4).putInt(it.bytes.size).array()))
             }
 
-            override suspend fun read(lines: Int): String {
-                val id = nextId++
-                write(Frame(0, 0, request(id, "terminal.read", buildJsonObject { put("terminal", terminal); put("lines", lines) }).toByteArray()))
-                while (true) {
+            /**
+             * The turn is asked for right behind the text, without waiting for that: the attach's can be a round
+             * trip older, and miss a question that reads the same as the one before. Core works on both at once,
+             * so either reply can come first.
+             */
+            override suspend fun look(lines: Int): CoreLook {
+                val read = nextId++
+                val get = nextId++
+                write(Frame(0, 0, request(read, "terminal.read", buildJsonObject { put("terminal", terminal); put("lines", lines) }).toByteArray()))
+                write(Frame(0, 0, request(get, "terminal.get", buildJsonObject { put("terminal", terminal) }).toByteArray()))
+                var text: String? = null
+                var now: JsonObject? = null
+                while (text == null || now == null) {
                     val frame = next()
                     if (frame.channel == stream && frame.kind == 2) throw IOException("the terminal closed")
-                    if (frame.channel == 0) return result(frame.bytes, id).getValue("text").jsonPrimitive.content
+                    if (frame.channel != 0) continue
+                    val reply = message(frame.bytes)
+                    if (reply.answers(read)) text = result(reply).getValue("text").jsonPrimitive.content
+                    // Refused, it leaves what the attach told.
+                    else if (reply.answers(get)) now = reply["result"] as? JsonObject ?: JsonObject(emptyMap())
                 }
+                return CoreLook(text, now.turn() ?: info.turn(), now.blocked() || info.blocked())
             }
+
+            private fun JsonObject.turn() = (this["turn"] as? JsonPrimitive)?.longOrNull
+
+            private fun JsonObject.blocked() =
+                ((this["status"] as? JsonObject)?.get("state") as? JsonPrimitive)?.contentOrNull == "blocked"
 
             override suspend fun press(input: String, answers: Boolean) {
                 // Core takes a digit that a person types for a draft, and holds the next message up to a minute.

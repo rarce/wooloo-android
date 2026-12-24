@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpRect
@@ -47,6 +48,7 @@ class ComposerNoticeTest {
     private val drafts = ComposerDrafts()
     private val key = DraftKey("host", null, "pane")
     private var checking by mutableStateOf(false)
+    private var offered by mutableStateOf(answers)
 
     private fun open(fontScale: Float = 1f) {
         // The sheet is its own window, with the configuration's density: scale the font there.
@@ -55,7 +57,7 @@ class ComposerNoticeTest {
             WoolooMobileTheme {
                 scope = rememberCoroutineScope()
                 ComposerSheet("Message reviewer", AgentStatus.BLOCKED, true, onDismiss = {}, onQuickReply = { sent += it.label },
-                    onSend = { _, _, _ -> Result.success(Unit) }, answers = answers.map { QuickReply(it, it.take(1)) },
+                    onSend = { _, _, _ -> Result.success(Unit) }, answers = offered.map { QuickReply(it, it.take(1)) },
                     question = "Do you want to proceed?", drafts = drafts, draftKey = key, checkingPane = checking, snackbar = snackbar)
             }
         }
@@ -110,20 +112,26 @@ class ComposerNoticeTest {
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
     }
 
-    /** The buttons can still move for something else, such as a draft that grows. */
-    @Test fun aPressBeforeTheButtonsMovedIsNeverAnotherAnswer() {
+    /** The buttons can still move for something else, such as a draft that grows, or become another question's. */
+    @Test fun aPressBeforeTheButtonsChangedIsNeverAnotherAnswer() {
         open()
         val draft = compose.runOnIdle { drafts.of(key, null).text }
         var overAnother = 0
-        for (pressed in buttons) for (lines in 1..4) {
-            compose.runOnIdle { draft.clearText(); sent.clear() }
+        for (pressed in buttons) for (lines in 0..4) for (next in listOf(answers, answers.reversed(), listOf("1 Delete it", "2 Delete everything"))) {
+            compose.runOnIdle { draft.clearText(); sent.clear(); offered = answers }
             val at = places().getValue(pressed).let { (it.top + it.bottom) / 2 to (it.left + it.right) / 2 }
             compose.onNodeWithText(pressed).performTouchInput { down(center) }
-            compose.runOnIdle { draft.setTextAndPlaceCursorAtEnd("line\n".repeat(lines)) }
+            compose.runOnIdle { draft.setTextAndPlaceCursorAtEnd("line\n".repeat(lines)); offered = next }
             compose.waitForIdle()
-            overAnother += places().count { (label, it) -> label != pressed && at.first in it.top..it.bottom && at.second in it.left..it.right }
-            compose.onNodeWithText(pressed).performTouchInput { up() }
-            compose.runOnIdle { assertTrue("$pressed, $lines lines, sent $sent", sent.all { it == pressed }) }
+            for (label in (next + buttons).distinct()) compose.onAllNodesWithText(label).fetchSemanticsNodes().forEach { node ->
+                val it = with(compose.density) { node.boundsInRoot.run { DpRect(left.toDp(), top.toDp(), right.toDp(), bottom.toDp()) } }
+                if (label != pressed && at.first in it.top..it.bottom && at.second in it.left..it.right) overAnother++
+            }
+            compose.onNodeWithText("Esc").performTouchInput { up() }
+            compose.runOnIdle {
+                assertTrue("$pressed, $lines lines, then $next: sent $sent", sent.all { it == pressed })
+                if (lines == 0 && next == answers) assertEquals(listOf(pressed), sent)
+            }
         }
         assertTrue("another answer came under the finger", overAnother > 0)
     }

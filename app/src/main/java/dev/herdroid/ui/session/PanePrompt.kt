@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.herdroid.connection.PaneKeys
+import dev.herdroid.connection.PaneLook
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.KeysNotSentException
 import dev.herdroid.ui.components.AgentKeyReplies
@@ -46,6 +47,14 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         private set
 
     /**
+     * While it is [State.Reading], the prompt it showed until then, for its answers to stay where they are, though
+     * they can't be given: gone, they would move everything else. None once the agent didn't wait in between, or
+     * the pane can't be read.
+     */
+    var old by mutableStateOf<State.Shown?>(null)
+        private set
+
+    /**
      * The pane may show a prompt that the agent's status didn't tell of: the one in [state], if it is known.
      * Otherwise the next key looks again, as it may be gone or never have been one.
      */
@@ -62,18 +71,19 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     private val lock = Mutex()
     // The prompt just answered, which the pane may still show for a moment.
     private var answered: ScreenPrompt? = null
+    // The agent went on after the prompt in [state].
+    private var over = false
 
     /** Reads the prompt, giving the pane a moment to draw it. */
     suspend fun refresh() {
         // What it is about to show can be what that key would answer.
         abandonCheck()
-        state = State.Reading
-        found = false
+        reread()
         lock.withLock {
             var screen: ScreenPrompt? = null
             val at = turn()
             for (attempt in 1..READS) {
-                screen = readScreen().getOrNull()
+                screen = readScreen().onFailure { old = null }.getOrNull()?.prompt
                 if (screen != null && screen != answered) break
                 if (attempt < READS) delay(READ_INTERVAL_MS)
             }
@@ -83,13 +93,25 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     }
 
     /** The agent's status changed and tells of no prompt: one [found] before is over. */
-    fun forget() { found = false }
+    fun forget() {
+        found = false
+        over = true
+        old = null
+    }
+
+    private fun reread() {
+        if (over) old = null else (state as? State.Shown)?.let { old = it }
+        over = false
+        state = State.Reading
+        found = false
+    }
 
     /**
      * Presses [reply] in the pane that [open] gives. With a prompt [shown] to the user, only if the pane still shows
      * that one: otherwise nothing is sent, and [state] has the new one. The keys that cancel always
      * go. The others, without a prompt shown, only if the agent isn't [blocked] on one, nor its pane
-     * may show one its status doesn't tell of yet: then it is [found]. [claude]: its prompts are Claude Code's.
+     * may show one its status doesn't tell of yet: then it is [found]. Nor if the server says that it is blocked
+     * before the app heard. [claude]: its prompts are Claude Code's.
      *
      * Opening and reading take time, and what the user saw can be over by the end: everything is checked right
      * before the key, whatever was checked earlier.
@@ -110,11 +132,12 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             if (shown == null || state !== shown) return@withLock Result.failure(PromptChangedException())
             suspend fun ifStill(keys: PaneKeys?): Result<Unit> {
                 val at = turn()
-                val current = readScreen(keys).getOrElse { return Result.failure(it) }
+                val look = readScreen(keys).getOrElse { return Result.failure(it) }
+                val current = look.prompt
                 // Being read anew: asked meanwhile, maybe in the same words.
                 if (state !== shown) return Result.failure(PromptChangedException())
                 // The status tells of another prompt before the state does, and the server before that.
-                val sameTurn = turn() == shown.turn && (keys?.seq == null || shown.turn == null || keys.seq == shown.turn.seq)
+                val sameTurn = turn() == shown.turn && (look.seq == null || shown.turn == null || look.seq == shown.turn.seq)
                 if (keys != null && sameTurn && current == shown.screen) return keys.press(reply.input, blocked())
                 show(current, at)
                 return Result.failure(PromptChangedException())
@@ -123,8 +146,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             if (turn() != shown.turn) return@withLock ifStill(null)
             open { ifStill(it) }.onSuccess {
                 answered = shown.screen
-                state = State.Reading
-                found = false
+                reread()
             }
         }
     }
@@ -155,15 +177,15 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     private suspend fun findUnseen(keys: PaneKeys, own: Any, blocked: () -> Boolean, claude: Boolean): Exception? {
         val rows = screenRows()
         val at = turn()
-        val text = withTimeoutOrNull(CHECK_LIMIT_MS) { (keys.read ?: read)(rows.takeIf { it > 0 } ?: UNKNOWN_SCREEN_ROWS) }
+        val read = withTimeoutOrNull(CHECK_LIMIT_MS) { look(keys, rows.takeIf { it > 0 } ?: UNKNOWN_SCREEN_ROWS) }
         // The status can be ahead of what was read.
         if (blocked()) return UnseenPromptException.Waiting()
         if (check !== own) return UncheckedReplyException("something else came first.")
-        if (text == null) return UncheckedReplyException("the pane couldn't be read in time.")
-        val screen = text.getOrElse { return if (it is KeysNotSentException) it else UncheckedReplyException("the pane couldn't be read (${it.message}).") }
+        if (read == null) return UncheckedReplyException("the pane couldn't be read in time.")
+        val look = read.getOrElse { return if (it is KeysNotSentException) it else UncheckedReplyException("the pane couldn't be read (${it.message}).") }
         found = false
-        if (!mayShowPrompt(screen, claude)) return null
-        val known = if (rows > 0) parseScreenPrompt(screen, rows) else null
+        if (!mayShowPrompt(look.text, claude)) return if (look.blocked) UnseenPromptException.Waiting() else null
+        val known = if (rows > 0) parseScreenPrompt(look.text, rows) else null
         show(known, at)
         found = true
         return if (known != null) UnseenPromptException.Found() else UnseenPromptException.Possible()
@@ -175,14 +197,20 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         checking = false
     }
 
-    private suspend fun readScreen(keys: PaneKeys? = null): Result<ScreenPrompt?> {
+    private class Look(val prompt: ScreenPrompt?, val seq: Long?)
+
+    private suspend fun readScreen(keys: PaneKeys? = null): Result<Look> {
         val rows = screenRows()
-        if (rows <= 0) return Result.success(null)
-        return (keys?.read ?: read)(rows).map { parseScreenPrompt(it, rows) }
+        if (rows <= 0) return Result.success(Look(null, null))
+        return look(keys, rows).map { Look(parseScreenPrompt(it.text, rows), it.seq) }
     }
+
+    private suspend fun look(keys: PaneKeys?, rows: Int): Result<PaneLook> = keys?.look?.invoke(rows) ?: read(rows).map { PaneLook(it) }
 
     private fun show(screen: ScreenPrompt?, turn: Turn?) {
         state = if (screen == null) State.Unrecognized else State.Shown(screen, turn)
+        old = null
+        over = false
     }
 
     private companion object {

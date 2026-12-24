@@ -178,6 +178,8 @@ internal fun SessionOverlays(
         DisposableEffect(prompt) { onDispose { prompt.abandonCheck() } }
         val state = prompt.state.takeIf { blocked || prompt.found }
         val shown = state as? PanePrompt.State.Shown
+        // While it is read again, what was asked stays in place, turned off.
+        val drawn = shown ?: prompt.old.takeIf { state == PanePrompt.State.Reading }
         val claude = isClaudeAgent(agent.agent, agent.displayAgent, pane?.agentName)
         val snackbar = remember(agent.paneId) { SnackbarHostState() }
         DisposableEffect(snackbar) {
@@ -190,8 +192,8 @@ internal fun SessionOverlays(
             title = "Message ${agent.displayName}",
             agentStatus = agent.agentStatus,
             isAgent = true,
-            question = shown?.screen?.question,
-            answers = shown?.let {
+            question = drawn?.screen?.question,
+            answers = drawn?.let {
                 paneAnswers(it.screen.prompt, claude)
             }.orEmpty(),
             readingPrompt = state == PanePrompt.State.Reading,
