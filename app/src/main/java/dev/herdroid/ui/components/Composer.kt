@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -438,7 +440,13 @@ internal fun ComposerSheet(
                     "This pane closed, so nothing more can be sent to it. Copy what you need: it goes away with this sheet.",
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error,
                 )
-                sendError?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error) }
+                sendError?.let {
+                    // Under a long question it can be below the sheet's edge.
+                    val inView = remember { BringIntoViewRequester() }
+                    LaunchedEffect(it) { inView.bringIntoView() }
+                    Text(it, Modifier.bringIntoViewRequester(inView).semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error)
+                }
                 // One helper line is enough: for an agent, the placeholder already says what the field is for.
                 val helper = when {
                     shellWatching -> "Watching only: take control to run commands here."

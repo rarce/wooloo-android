@@ -22,6 +22,19 @@ import java.nio.ByteOrder
 
 internal class CoreAttachRejectedException(message: String) : IOException(message)
 
+/** A terminal attached only to press keys in it, once. */
+internal interface CoreKeys {
+    /** How often its status had changed when it was attached. */
+    val turn: Long?
+    /** The end of its output, as `terminal.read`. */
+    suspend fun read(lines: Int): String
+    /**
+     * Returns once Core has the keys that a terminal reads as [input]. [answers]: a prompt known to be up takes
+     * them, so they leave nothing in an input line.
+     */
+    suspend fun press(input: String, answers: Boolean)
+}
+
 /** One framed terminal stream per SSH exec. Disposing the exec also releases its viewer. */
 class CoreAttachment internal constructor(private val wire: CommandChannel, val observing: Boolean) {
     private val input = DataInputStream(wire.stdout.buffered())
@@ -95,6 +108,86 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         return reply.getValue("result").jsonObject
     }
 
+    /** Attaches, and returns the terminal. [resumed]: its size stays the other viewers' until this one is active. */
+    private suspend fun open(terminal: String, cols: Int, rows: Int, resumed: Boolean = false): JsonObject {
+        val hello = wire.channelIo {
+            output.write((request(1, "hello", buildJsonObject { put("generation", 1); put("framed", true) }) + "\n").toByteArray())
+            output.flush()
+            val line = ByteArrayOutputStream()
+            while (line.size() < 65536) {
+                val byte = input.readUnsignedByte()
+                if (byte == 10) break
+                line.write(byte)
+            }
+            result(line.toByteArray(), 1)
+        }
+        require(hello["framed"]?.jsonPrimitive?.boolean == true && hello["generation"]?.jsonPrimitive?.int == 1)
+        val params = buildJsonObject {
+            put("terminal", terminal)
+            put("cols", cols)
+            put("rows", rows)
+            put("history", 0)
+            put("observe", observing)
+            if (resumed) put("resumed", true)
+            if (observing && hello["features"]?.jsonArray?.any { it.jsonPrimitive.content == "resize_notifications" } == true) {
+                put("resize_notifications", true)
+            }
+        }
+        write(Frame(0, 0, request(2, "terminal.attach", params).toByteArray()))
+        val frame = read()
+        require(frame.channel == 0 && frame.kind == 0)
+        val reply = result(frame.bytes, 2)
+        stream = reply.getValue("channel").jsonPrimitive.int
+        require(stream != 0)
+        reportsResize = reply["resize_notifications"]?.jsonPrimitive?.booleanOrNull == true
+        automaticInput = hello["features"]?.jsonArray?.any { it.jsonPrimitive.content == "automatic_input" } == true &&
+            reply["automatic_input"]?.jsonPrimitive?.booleanOrNull == true
+        return reply.getValue("terminal").jsonObject
+    }
+
+    /**
+     * Attaches only to press keys: at no size, which leaves the terminal's as it is, without a repaint
+     * for anyone. Unlike `terminal.keys`, which waits until nobody typed for 3 s and then presses into
+     * whatever is up by then, what is pressed here goes in at once.
+     */
+    internal suspend fun openKeys(terminal: String): CoreKeys {
+        val info = open(terminal, 0, 0, resumed = true)
+        var nextId = 3
+        return object : CoreKeys {
+            override val turn = (info["turn"] as? JsonPrimitive)?.longOrNull
+
+            /** What the terminal draws is only taken in, for Core to go on to its replies. */
+            private suspend fun next(): Frame = read().also {
+                if (it.channel == stream && it.kind == 0) write(Frame(stream, 1, little(4).putInt(it.bytes.size).array()))
+            }
+
+            override suspend fun read(lines: Int): String {
+                val id = nextId++
+                write(Frame(0, 0, request(id, "terminal.read", buildJsonObject { put("terminal", terminal); put("lines", lines) }).toByteArray()))
+                while (true) {
+                    val frame = next()
+                    if (frame.channel == stream && frame.kind == 2) throw IOException("the terminal closed")
+                    if (frame.channel == 0) return result(frame.bytes, id).getValue("text").jsonPrimitive.content
+                }
+            }
+
+            override suspend fun press(input: String, answers: Boolean) {
+                // Core takes a digit that a person types for a draft, and holds the next message up to a minute.
+                // An answer is none, so it goes like a query's reply, which counts for nothing.
+                write(Frame(stream, if (answers && automaticInput) 6 else 0, input.toByteArray()))
+                // A channel that closes before Core took the keys loses them: wait for its reply to this.
+                write(Frame(stream, 2, byteArrayOf()))
+                while (true) {
+                    val frame = next()
+                    if (frame.channel != stream || frame.kind != 2) continue
+                    // With a reason it is the terminal that ended, maybe before the keys.
+                    if (frame.bytes.isNotEmpty()) throw IOException("the terminal closed")
+                    return
+                }
+            }
+        }
+    }
+
     /**
      * [onResize] gets each size of [resize] right before it is written, so nothing drawn for it can come
      * earlier. Not one that a newer size replaced while the writer was busy: the server never sees it.
@@ -105,38 +198,7 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         onResize: suspend (Int, Int) -> Unit = { _, _ -> },
     ) = coroutineScope {
         withTimeoutOrNull(10_000) {
-            val hello = wire.channelIo {
-                output.write((request(1, "hello", buildJsonObject { put("generation", 1); put("framed", true) }) + "\n").toByteArray())
-                output.flush()
-                val line = ByteArrayOutputStream()
-                while (line.size() < 65536) {
-                    val byte = input.readUnsignedByte()
-                    if (byte == 10) break
-                    line.write(byte)
-                }
-                result(line.toByteArray(), 1)
-            }
-            require(hello["framed"]?.jsonPrimitive?.boolean == true && hello["generation"]?.jsonPrimitive?.int == 1)
-            val params = buildJsonObject {
-                put("terminal", terminal)
-                put("cols", cols)
-                put("rows", rows)
-                put("history", 0)
-                put("observe", observing)
-                if (observing && hello["features"]?.jsonArray?.any { it.jsonPrimitive.content == "resize_notifications" } == true) {
-                    put("resize_notifications", true)
-                }
-            }
-            write(Frame(0, 0, request(2, "terminal.attach", params).toByteArray()))
-            val frame = read()
-            require(frame.channel == 0 && frame.kind == 0)
-            val reply = result(frame.bytes, 2)
-            stream = reply.getValue("channel").jsonPrimitive.int
-            require(stream != 0)
-            reportsResize = reply["resize_notifications"]?.jsonPrimitive?.booleanOrNull == true
-            automaticInput = hello["features"]?.jsonArray?.any { it.jsonPrimitive.content == "automatic_input" } == true &&
-                reply["automatic_input"]?.jsonPrimitive?.booleanOrNull == true
-            val info = reply.getValue("terminal").jsonObject
+            val info = open(terminal, cols, rows)
             onSize(info.getValue("cols").jsonPrimitive.int, info.getValue("rows").jsonPrimitive.int)
         } ?: throw IOException("Core terminal handshake timed out")
         val writer = launch {

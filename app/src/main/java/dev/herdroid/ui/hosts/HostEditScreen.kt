@@ -1,5 +1,6 @@
 package dev.herdroid.ui.hosts
 
+import dev.herdroid.ui.components.RecoverLostKeyboard
 import dev.herdroid.ui.components.alertsBlockedColor
 import dev.herdroid.ui.components.openNotificationSettings
 import dev.herdroid.ui.components.rememberAlertsAllowed
@@ -106,7 +107,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HostEditScreen(
     hostId: String?,
@@ -114,6 +114,16 @@ fun HostEditScreen(
     onImportKey: () -> Unit,
     link: String? = null,
     onScanQr: (() -> Unit)? = null,
+) = RecoverLostKeyboard { HostEditForm(hostId, onDone, onImportKey, link, onScanQr) }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HostEditForm(
+    hostId: String?,
+    onDone: (savedId: String?, connect: Boolean) -> Unit,
+    onImportKey: () -> Unit,
+    link: String?,
+    onScanQr: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val app = context.app

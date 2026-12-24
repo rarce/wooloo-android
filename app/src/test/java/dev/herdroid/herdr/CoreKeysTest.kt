@@ -1,0 +1,188 @@
+package dev.herdroid.herdr
+
+import dev.herdroid.ssh.CommandChannel
+import dev.herdroid.ssh.RemoteShell
+import dev.herdroid.connection.PaneKeys
+import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.ui.components.PromptChangedException
+import dev.herdroid.ui.components.QuickReply
+import dev.herdroid.ui.session.PanePrompt
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.IOException
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+
+class CoreKeysTest {
+    /** `hc connect`, as far as attaching for keys goes. Logs each request and frame it gets. */
+    private class Hc(
+        val automatic: Boolean = true, val refuse: String? = null, val closing: ByteArray? = byteArrayOf(), val hold: CountDownLatch? = null, val screen: String = "the screen", val turn: Int = 9, val on: (String) -> Unit = {},
+    ) : RemoteShell {
+        val log = CopyOnWriteArrayList<String>()
+        @Volatile var closed = false
+        override val isConnected = true
+        override fun close() = Unit
+
+        override suspend fun exec(command: String): CommandChannel {
+            val toApp = PipedOutputStream()
+            val fromApp = PipedInputStream(1 shl 16)
+            val channel = object : CommandChannel {
+                override val stdout = PipedInputStream(toApp, 1 shl 16)
+                override val stdin = PipedOutputStream(fromApp)
+                override val stderr = byteArrayOf().inputStream()
+                override val isOpen get() = !closed
+                override fun close() { closed = true; toApp.close() }
+            }
+            Thread { try { serve(DataInputStream(fromApp), DataOutputStream(toApp)) } catch (_: IOException) { } finally { runCatching { toApp.close() } } }
+                .apply { isDaemon = true }.start()
+            return channel
+        }
+
+        private fun DataOutputStream.frame(channel: Int, kind: Int, bytes: ByteArray) {
+            writeInt(Integer.reverseBytes(channel)); writeByte(kind); writeInt(Integer.reverseBytes(bytes.size)); write(bytes); flush()
+        }
+
+        private fun serve(input: DataInputStream, output: DataOutputStream) {
+            while (input.readUnsignedByte() != 10) { }
+            output.writeBytes("""{"id":1,"result":{"generation":1,"framed":true,"features":[${if (automatic) "\"automatic_input\"" else ""}]}}""" + "\n")
+            output.flush()
+            while (true) {
+                val channel = Integer.reverseBytes(input.readInt())
+                val kind = input.readUnsignedByte()
+                val bytes = ByteArray(Integer.reverseBytes(input.readInt())).also(input::readFully)
+                if (channel != 0) {
+                    log += "$kind ${if (kind == 1) "credit" else bytes.decodeToString()}"
+                    if (kind == 2) { hold?.await(); output.frame(5, 2, closing ?: throw EOFException()) }
+                    continue
+                }
+                val request = bytes.decodeToString()
+                log += request.substringAfter("\"method\":")
+                on(request.substringAfter("terminal.").substringBefore("\""))
+                if ("terminal.attach" in request) {
+                    if (refuse != null) { output.frame(0, 0, """{"id":2,"error":{"message":"$refuse"}}""".toByteArray()); continue }
+                    output.frame(0, 0, """{"id":2,"result":{"channel":5,"automatic_input":$automatic,"terminal":{"cols":80,"rows":24,"turn":$turn}}}""".toByteArray())
+                    output.frame(5, 0, "the first paint".toByteArray())
+                } else output.frame(0, 0, buildJsonObject { put("id", 3); putJsonObject("result") { put("text", screen) } }.toString().toByteArray())
+            }
+        }
+    }
+
+    private suspend fun Hc.press(input: String, answers: Boolean = true) = CoreSession(this, "mobile").keys("t1") { it.press(input, answers) }
+
+    @Test(timeout = 20_000) fun aLastLookThenTheKeysThenCoreHasThem(): Unit = runBlocking {
+        val hc = Hc()
+        CoreSession(hc, "mobile").keys("t1") {
+            assertEquals(9L, it.turn)
+            assertEquals("the screen", it.read(50))
+            it.press("\u001b[B\u001b[B\r", answers = true)
+        }
+        assertEquals(listOf(
+            // No size: the terminal keeps its own.
+            """"terminal.attach","params":{"terminal":"t1","cols":0,"rows":0,"history":0,"observe":false,"resumed":true}}""",
+            """"terminal.read","params":{"terminal":"t1","lines":50}}""",
+            "1 credit", "6 \u001b[B\u001b[B\r", "2 ",
+        ), hc.log.toList())
+        assertTrue(hc.closed)
+    }
+
+    /** Never through terminal.send, which pastes and presses Enter, nor terminal.keys, which can press them later. */
+    @Test(timeout = 20_000) fun everyKeyGoesAsItIsAndOnce(): Unit = runBlocking {
+        for (input in AgentKeyReplies.map { it.input } + "1") {
+            for ((automatic, answers) in listOf(true to true, true to false, false to true)) {
+                val kind = if (automatic && answers) 6 else 0
+                val hc = Hc(automatic)
+                hc.press(input, answers)
+                assertEquals(listOf("$kind $input", "2 "), hc.log.filter { it != "1 credit" }.drop(1))
+            }
+        }
+    }
+
+    @Test(timeout = 20_000) fun withoutAnAttachNothingIsPressedAndItSaysSo(): Unit = runBlocking {
+        val gone = Hc(refuse = "t1 has finished")
+        var used = false
+        val refused = runCatching { CoreSession(gone, "mobile").keys("t1") { used = true } }.exceptionOrNull()
+        assertTrue("$refused", refused is KeysNotSentException && "t1 has finished" in refused.message!!)
+        val offline = object : RemoteShell {
+            override val isConnected = false
+            override fun close() = Unit
+            override suspend fun exec(command: String): CommandChannel = throw IOException("offline")
+        }
+        val failed = runCatching { CoreSession(offline, "mobile").keys("t1") { used = true } }.exceptionOrNull()
+        assertTrue("$failed", failed is KeysNotSentException && failed.message!!.startsWith("Not sent: "))
+        assertTrue(!used && gone.closed)
+    }
+
+    @Test(timeout = 20_000) fun withoutCoresReplyTheKeysAreUnconfirmed(): Unit = runBlocking {
+        // Cut off, or the terminal ended by itself.
+        for (closing in listOf(null, """{"reason":"exited"}""".toByteArray())) {
+            val hc = Hc(closing = closing)
+            assertTrue(runCatching { hc.press("1") }.exceptionOrNull() is KeysUnconfirmedException)
+            assertEquals("once", 1, hc.log.count { it == "6 1" })
+        }
+    }
+
+    /** The screen can go away right after the tap: a channel closed before Core took the key would lose it. */
+    @Test(timeout = 20_000) fun aKeyOnItsWayIsNotCutOff(): Unit = runBlocking {
+        val hold = CountDownLatch(1)
+        val hc = Hc(hold = hold)
+        val done = CompletableDeferred<Boolean>()
+        val tap = CoroutineScope(Dispatchers.IO).launch {
+            CoreSession(hc, "mobile").keys("t1") { it.press("1", answers = true); done.complete(!hc.closed) }
+        }
+        while ("2 " !in hc.log) Thread.sleep(2)
+        tap.cancel()
+        Thread.sleep(50)
+        assertTrue("still open", !hc.closed)
+        hold.countDown()
+        tap.join()
+        assertTrue(hc.closed)
+    }
+
+    /** Synthetic. */
+    private fun asking(command: String) = "${"─".repeat(60)}\n Bash command\n   $command\n Do you want to proceed?\n" +
+        " ❯ 1. Yes\n   2. No\n\n Esc to cancel"
+
+    /** Another question can come at any step, and each way to know of it is enough. */
+    @Test(timeout = 20_000) fun aChangeAtAnyStepBeforeTheKeysHoldsThem(): Unit = runBlocking {
+        val asked = asking("npm test")
+        suspend fun tap(screen: String = asked, turn: Int = 9, changesOn: String? = null): Pair<Result<Unit>, List<String>> {
+            var seq = 9L
+            val prompt = PanePrompt({ 50 }, { PanePrompt.Turn(AgentStatus.BLOCKED, seq) }) { Result.success(asked) }
+            prompt.refresh()
+            val shown = prompt.state as PanePrompt.State.Shown
+            if (changesOn == "tap") seq++
+            val hc = Hc(screen = screen, turn = turn, on = { if (it == changesOn) seq++ })
+            val result = prompt.send(QuickReply("1 Yes", "1"), shown, { true }, claude = true) { use ->
+                runCatching {
+                    CoreSession(hc, "mobile").keys("t1") { keys ->
+                        use(PaneKeys({ lines -> runCatching { keys.read(lines) } }, keys.turn) { input, answers -> runCatching { keys.press(input, answers) } }).getOrThrow()
+                    }
+                }
+            }
+            return result to hc.log.filter { it != "1 credit" }.map { it.substringAfter("terminal.").substringBefore("\"") }
+        }
+        assertEquals(listOf("attach", "read", "6 1", "2 "), tap().also { assertTrue(it.first.isSuccess) }.second)
+        val held = mapOf(
+            "before the tap" to tap(changesOn = "tap"), "while attaching" to tap(changesOn = "attach"), "while reading" to tap(changesOn = "read"),
+            "known to the server" to tap(turn = 10), "on the screen" to tap(screen = asking("rm a")),
+        )
+        for ((step, tapped) in held) {
+            assertTrue(step, tapped.first.exceptionOrNull() is PromptChangedException)
+            assertTrue("$step: ${tapped.second}", tapped.second.all { it == "attach" || it == "read" })
+        }
+    }
+}

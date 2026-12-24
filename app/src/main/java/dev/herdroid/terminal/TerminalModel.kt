@@ -20,13 +20,14 @@ data class PromptAsks(val text: String, val cut: Boolean = false, val turn: Int 
 
 /**
  * Something the user left as it is for one prompt, such as a scroll position: another prompt gets a new
- * one from [create]. Frames can catch the screen half redrawn, reading as another prompt or none, so the
- * one before is back if its prompt is within [HALF_DRAWN_MILLIS].
+ * one from [create]. Frames can catch the screen half redrawn, several in a row, reading as other prompts or
+ * none, so one left less than [HALF_DRAWN_MILLIS] ago is back with its prompt.
  */
 class PerPrompt<T>(private val now: () -> Long = SystemClock::uptimeMillis, private val create: () -> T) {
+    private class Left<T>(val asks: PromptAsks, val value: T, val at: Long)
+
     private var asks: PromptAsks? = null
-    private var before: Pair<PromptAsks, T>? = null
-    private var changedAt = 0L
+    private val left = ArrayDeque<Left<T>>()
     var value: T = create()
         private set
 
@@ -35,16 +36,18 @@ class PerPrompt<T>(private val now: () -> Long = SystemClock::uptimeMillis, priv
         val last = asks
         if (next == null || next == last) return value
         if (last != null && !last.isSame(next)) {
-            val back = before?.takeIf { it.first.isSame(next) && now() - changedAt < HALF_DRAWN_MILLIS }?.second
-            before = last to value
-            changedAt = now()
-            value = back ?: create()
+            val time = now()
+            left.removeAll { time - it.at >= HALF_DRAWN_MILLIS }
+            val back = left.lastOrNull { it.asks.isSame(next) }
+            if (back != null) left.remove(back)
+            left += Left(last, value, time)
+            value = if (back != null) back.value else create()
         }
         asks = next
         return value
     }
 
-    fun clear() { asks = null; before = null; value = create() }
+    fun clear() { asks = null; left.clear(); value = create() }
 
     private companion object { const val HALF_DRAWN_MILLIS = 250L }
 }
