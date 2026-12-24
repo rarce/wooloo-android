@@ -4,10 +4,14 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.security.MessageDigest
 import java.util.Locale
 
 enum class TerminalInputMode { COMMAND, PROSE }
+
+/** The Settings choice: [AUTOMATIC] gives agents Prose and every other pane Command. */
+enum class TerminalInputSetting { AUTOMATIC, COMMAND, PROSE }
 
 /** Small per-device UI preferences. */
 class UiPreferences(private val prefs: SharedPreferences) {
@@ -20,12 +24,21 @@ class UiPreferences(private val prefs: SharedPreferences) {
     private val _haptics = MutableStateFlow(prefs.getBoolean(KEY_HAPTICS, true))
     val haptics: StateFlow<Boolean> = _haptics.asStateFlow()
 
-    private val _terminalInputMode = MutableStateFlow(
+    // Earlier versions saved COMMAND or PROSE only once chosen, under the same key and names, so a
+    // saved mode stays "always" that mode and nothing saved means Automatic.
+    private val _terminalInputSetting = MutableStateFlow(
         prefs.getString(KEY_TERMINAL_INPUT_MODE, null).let { saved ->
-            TerminalInputMode.entries.firstOrNull { it.name == saved } ?: TerminalInputMode.PROSE
+            TerminalInputSetting.entries.firstOrNull { it.name == saved } ?: TerminalInputSetting.AUTOMATIC
         },
     )
-    val terminalInputMode: StateFlow<TerminalInputMode> = _terminalInputMode.asStateFlow()
+    val terminalInputSetting: StateFlow<TerminalInputSetting> = _terminalInputSetting.asStateFlow()
+
+    /**
+     * Modes chosen with the extra keys' key, by [paneKey]. Kept only in memory: they last until the
+     * app's process ends and win over [terminalInputSetting] for their pane.
+     */
+    private val _paneInputModes = MutableStateFlow<Map<String, TerminalInputMode>>(emptyMap())
+    val paneInputModes: StateFlow<Map<String, TerminalInputMode>> = _paneInputModes.asStateFlow()
 
     /** Mirrors herdr's `ui.status_indicators = "symbols"`: tell states apart by shape too. */
     private val _statusSymbols = MutableStateFlow(prefs.getBoolean(KEY_STATUS_SYMBOLS, false))
@@ -63,10 +76,16 @@ class UiPreferences(private val prefs: SharedPreferences) {
         prefs.edit().putBoolean(KEY_HAPTICS, on).apply()
     }
 
-    fun setTerminalInputMode(mode: TerminalInputMode) {
-        prefs.edit().putString(KEY_TERMINAL_INPUT_MODE, mode.name).apply()
-        _terminalInputMode.value = mode
+    fun setTerminalInputSetting(setting: TerminalInputSetting) {
+        prefs.edit().putString(KEY_TERMINAL_INPUT_MODE, setting.name).apply()
+        _terminalInputSetting.value = setting
     }
+
+    fun setPaneInputMode(hostId: String, paneId: String, mode: TerminalInputMode) {
+        _paneInputModes.update { it + (paneKey(hostId, paneId) to mode) }
+    }
+
+    fun paneInputMode(hostId: String, paneId: String): TerminalInputMode? = _paneInputModes.value[paneKey(hostId, paneId)]
 
     fun setStatusSymbols(on: Boolean) {
         _statusSymbols.value = on
@@ -81,14 +100,17 @@ class UiPreferences(private val prefs: SharedPreferences) {
         _agentQuotaContexts.value = contexts
     }
 
-    private companion object {
-        const val KEY_FONT = "font_size"
-        const val KEY_SCREEN_ON = "keep_screen_on"
-        const val KEY_HAPTICS = "haptics"
-        const val KEY_TERMINAL_INPUT_MODE = "terminal_input_mode"
-        const val KEY_STATUS_SYMBOLS = "status_symbols"
-        const val KEY_ALERTS_OFFER_ANSWERED = "alerts_offer_answered"
-        const val KEY_AGENT_QUOTA_CONTEXTS = "agent_quota_contexts"
+    companion object {
+        /** Panes are only unique within their machine. */
+        fun paneKey(hostId: String, paneId: String) = "${hostId.length}:$hostId$paneId"
+
+        private const val KEY_FONT = "font_size"
+        private const val KEY_SCREEN_ON = "keep_screen_on"
+        private const val KEY_HAPTICS = "haptics"
+        private const val KEY_TERMINAL_INPUT_MODE = "terminal_input_mode"
+        private const val KEY_STATUS_SYMBOLS = "status_symbols"
+        private const val KEY_ALERTS_OFFER_ANSWERED = "alerts_offer_answered"
+        private const val KEY_AGENT_QUOTA_CONTEXTS = "agent_quota_contexts"
     }
 }
 

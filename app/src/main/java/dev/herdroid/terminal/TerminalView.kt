@@ -150,14 +150,31 @@ class TerminalView(
             restoreInputFocus()
         }
 
+    /**
+     * The keyboard mode wanted. A word being composed has already reached the pane, and restarting the
+     * keyboard under it would let the keyboard commit or correct it where the pane never sees it, so a
+     * change waits for the composition to end. [editorMode] is the mode the keyboard was given.
+     */
     var inputMode = TerminalInputMode.PROSE
         set(value) {
             if (field == value) return
             field = value
-            inputConnection?.closeConnection()
-            inputConnection = null
-            if (inputEnabled && hasFocus()) restartInput()
+            applyInputMode()
         }
+    internal var editorMode = TerminalInputMode.PROSE
+        private set
+
+    private fun applyInputMode() {
+        if (editorMode == inputMode) return
+        val connection = inputConnection
+        val composing = connection != null && !connection.isClosed && inputEnabled &&
+            BaseInputConnection.getComposingSpanStart(imeText) >= 0
+        if (composing) return
+        editorMode = inputMode
+        connection?.closeConnection()
+        inputConnection = null
+        if (inputEnabled && hasFocus()) restartInput()
+    }
 
     // Enabled only by the resumed, live pane, with no dialog or composer open.
     var retainInputFocus = false
@@ -765,7 +782,9 @@ class TerminalView(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!inputEnabled) return null
-        val variation = when (inputMode) {
+        // A new session starts without a composition, so the mode wanted applies now.
+        editorMode = inputMode
+        val variation = when (editorMode) {
             // Gboard's URL keyboard favors literal input while keeping the voice key available.
             TerminalInputMode.COMMAND -> InputType.TYPE_TEXT_VARIATION_URI
             TerminalInputMode.PROSE -> InputType.TYPE_TEXT_VARIATION_NORMAL
@@ -961,6 +980,7 @@ class TerminalView(
             val result = operation()
             synchronizeText()
             if (controlInput || editable.any { it == '\n' || it == '\r' }) resetInputContext()
+            else if (inputConnection === this) applyInputMode()
             return result
         }
 
@@ -981,7 +1001,7 @@ class TerminalView(
 
         override fun finishComposingText(): Boolean {
             if (closed) return false
-            return super.finishComposingText().also { notifySelection() }
+            return super.finishComposingText().also { notifySelection(); applyInputMode() }
         }
 
         override fun setSelection(start: Int, end: Int) = edit { super.setSelection(start, end) }
@@ -1010,6 +1030,7 @@ class TerminalView(
             sentCursor += text.length
             Selection.setSelection(editable, sentCursor)
             notifySelection()
+            applyInputMode()
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {

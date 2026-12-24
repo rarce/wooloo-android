@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Folder
@@ -50,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.herdroid.connection.ConnectionStatus
@@ -111,6 +114,7 @@ internal fun NewSpaceDialog(
                     label = { Text("Directory") },
                     placeholder = { Text("~/project (optional)") },
                     singleLine = true,
+                    keyboardOptions = DirectoryKeyboard,
                     trailingIcon = {
                         IconButton(onClick = { browsing = true }, enabled = status == ConnectionStatus.Connected) {
                             Icon(Icons.Outlined.FolderOpen, "Browse directories")
@@ -277,3 +281,10 @@ private fun Message(text: String) {
         modifier = Modifier.padding(24.dp),
     )
 }
+
+/** A path, typed as is: no corrections or capitals, on the keyboard for addresses with its / key. */
+internal val DirectoryKeyboard = KeyboardOptions(
+    capitalization = KeyboardCapitalization.None,
+    autoCorrectEnabled = false,
+    keyboardType = KeyboardType.Uri,
+)

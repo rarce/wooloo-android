@@ -113,6 +113,55 @@ class TerminalViewInputTest {
         assertEquals(listOf("git", " status"), output)
     }
 
+    @Test fun aModeChangeWaitsUntilTheWordBeingComposedIsCommitted() {
+        val prose = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        prose.setComposingText("gi", 1)
+        val restarts = view.inputRestarts
+
+        view.inputMode = TerminalInputMode.COMMAND
+        // Not yet: the keyboard keeps its session and its word.
+        assertEquals(restarts, view.inputRestarts)
+        assertEquals(TerminalInputMode.PROSE, view.editorMode)
+        assertTrue(prose.setComposingText("git", 1))
+        assertEquals(restarts, view.inputRestarts)
+
+        assertTrue(prose.commitText("git", 1))
+        assertEquals(restarts + 1, view.inputRestarts)
+        assertEquals(TerminalInputMode.COMMAND, view.editorMode)
+        assertFalse(prose.commitText("late", 1))
+        val info = EditorInfo()
+        val command = requireNotNull(view.onCreateInputConnection(info))
+        assertEquals(InputType.TYPE_TEXT_VARIATION_URI, info.inputType and InputType.TYPE_MASK_VARIATION)
+        assertEquals("git", command.getTextBeforeCursor(20, 0).toString())
+        command.commitText(" status", 1)
+        // Each letter reached the pane once, and nothing more.
+        assertEquals(listOf("gi", "t", " status"), output)
+    }
+
+    @Test fun aModeChangeAppliesWhenTheKeyboardFinishesItsComposition() {
+        val prose = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        prose.setComposingText("ls", 1)
+        val restarts = view.inputRestarts
+        view.inputMode = TerminalInputMode.COMMAND
+        assertEquals(restarts, view.inputRestarts)
+        assertTrue(prose.finishComposingText())
+        assertEquals(restarts + 1, view.inputRestarts)
+        assertEquals(TerminalInputMode.COMMAND, view.editorMode)
+        assertEquals(listOf("ls"), output)
+    }
+
+    @Test fun aModeChangeUndoneDuringTheCompositionNeverRestartsTheKeyboard() {
+        val prose = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+        prose.setComposingText("hol", 1)
+        val restarts = view.inputRestarts
+        view.inputMode = TerminalInputMode.COMMAND
+        view.inputMode = TerminalInputMode.PROSE
+        prose.commitText("hola", 1)
+        assertEquals(restarts, view.inputRestarts)
+        assertTrue(prose.commitText(" mundo", 1))
+        assertEquals(listOf("hol", "a", " mundo"), output)
+    }
+
     @Test fun emojiRevisionDoesNotSendAnOrphanSurrogate() {
         val connection = requireNotNull(view.onCreateInputConnection(EditorInfo()))
         connection.setComposingText("😀", 1)

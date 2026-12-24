@@ -268,7 +268,7 @@ private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) 
         Modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClickLabel = if (command) "Use prose mode" else "Use command mode") {
+            .clickable(role = Role.Button, onClickLabel = if (command) "Use prose mode in this pane" else "Use command mode in this pane") {
                 onSelect(if (command) TerminalInputMode.PROSE else TerminalInputMode.COMMAND)
             }
             .semantics {
@@ -546,14 +546,15 @@ private val ScrollFadeWidth = 28.dp
 /** What the input mode key changes, in a line for its toggle and a tooltip on long press. */
 internal object InputModeCopy {
     /** The long-press tooltip: what both modes do. */
-    const val TOOLTIP = "Changes only your keyboard's layout. Cmd: its layout for web addresses, " +
-        "handy for commands and paths. Prose: its normal layout, for writing and dictation. " +
-        "Keys reach the pane the same way in both."
+    const val TOOLTIP = "Changes only your keyboard's layout, in this pane, until the app restarts. " +
+        "Cmd: its layout for web addresses, handy for commands and paths. Prose: its normal layout, " +
+        "for writing and dictation. Keys reach the pane the same way in both. " +
+        "Settings chooses the mode panes start in."
 
     /** Said on switching to [mode]. */
     fun switched(mode: TerminalInputMode) = when (mode) {
-        TerminalInputMode.COMMAND -> "Cmd: keyboard layout for commands and paths"
-        TerminalInputMode.PROSE -> "Prose: normal keyboard layout, for writing and dictation"
+        TerminalInputMode.COMMAND -> "Cmd in this pane until the app restarts: keyboard layout for commands and paths"
+        TerminalInputMode.PROSE -> "Prose in this pane until the app restarts: normal keyboard layout, for writing and dictation"
     }
 }
 
