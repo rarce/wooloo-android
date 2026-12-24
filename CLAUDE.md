@@ -66,6 +66,8 @@ lint/format tooling configured beyond `kotlin.code.style=official`. Dependencies
 - `TerminalStream` runs `herdr terminal session control|observe <pane>`; herdr renders the pane server-side and
   streams NDJSON `terminal.frame` records (base64 ANSI). Input/resize/scroll/mouse/release go back as NDJSON on
   stdin. `TerminalEvent.Closed` reasons are parsed to detect "needs `--takeover`" / "was taken over".
+- `CoreSession` speaks to herdr-core machines. There, `terminal.send` is only for messages and commands: it pastes the
+  text, presses Enter, and is refused while the agent asks something. Keys and answers go through `terminal.keys`.
 - `Models.kt` holds the kotlinx.serialization models; decode with the shared lenient `herdrJson` instance.
 
 ### Connection layer (`connection/`)
