@@ -317,15 +317,17 @@ private fun TerminalScreenContent(
     var longPress by remember { mutableStateOf<PressedText?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
-    // A sheet whose opening met the keyboard closing could be left off the screen, its window still in the way: this
-    // closes the keyboard first and opens once it is down. Meanwhile the pane takes no keys, so none can answer for the
-    // user.
+    // A sheet whose opening met the keyboard closing could be left off the screen, its window still in the way: these
+    // close the keyboard first and open once it is down. Meanwhile the pane takes no keys, so none can answer for the
+    // user. The long press keeps what was under the finger when pressed.
     var keyboardBack by remember { mutableStateOf(false) }
     val hideKeyboard = { keyboardBack = true; terminalView?.hideKeyboard(); Unit }
     val openComposer = rememberOpenWithoutKeyboard(hide = hideKeyboard) { composer = true }
+    var pressed by remember { mutableStateOf<PressedText?>(null) }
+    val openLongPress = rememberOpenWithoutKeyboard(hide = hideKeyboard) { longPress = pressed }
     // Closed for the sheet, the keyboard comes back once it has gone, as it did when the sheet's window took it.
     val window = LocalWindowInfo.current
-    val sheetUp = composer || openComposer.waiting
+    val sheetUp = composer || longPress != null || openComposer.waiting || openLongPress.waiting
     LaunchedEffect(keyboardBack, sheetUp) {
         if (!keyboardBack || sheetUp) return@LaunchedEffect
         snapshotFlow { window.isWindowFocused }.first { it }
@@ -335,7 +337,7 @@ private fun TerminalScreenContent(
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
         controller.state is PaneState.Live && !controller.readOnly &&
         !composer && !readingTerminal && !menu && longPress == null && !renaming && !closing && prompt == null &&
-        !openComposer.waiting
+        !openComposer.waiting && !openLongPress.waiting
 
     // Keep the screen awake while watching a pane, if enabled.
     DisposableEffect(keepScreenOn) {
@@ -503,14 +505,18 @@ private fun TerminalScreenContent(
                                 controller.scroll(up, lines, column, row)
                             override fun onTap(column: Int, row: Int) {
                                 val link = controller.model.linkAt(column, row)
-                                if (link != null) longPress = PressedText(controller.model.rowText(row), link) else {
+                                if (link != null) {
+                                    pressed = PressedText(controller.model.rowText(row), link)
+                                    openLongPress()
+                                } else {
                                     answerLock.inputSent(controller.promptOptions) // a click can move the focus
                                     controller.tap(column, row)
                                 }
                             }
                             override fun onReadScreen() { readingTerminal = true }
                             override fun onLongPress(column: Int, row: Int) {
-                                longPress = PressedText(controller.model.rowText(row), controller.model.linkAt(column, row))
+                                pressed = PressedText(controller.model.rowText(row), controller.model.linkAt(column, row))
+                                openLongPress()
                             }
                             override fun onFontSizeChanged(sp: Float) = app.preferences.setFontSize(sp)
                         }

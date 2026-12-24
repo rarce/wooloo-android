@@ -1,5 +1,6 @@
 package dev.herdroid.ui.terminal
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.core.graphics.Insets
@@ -36,6 +38,7 @@ import dev.herdroid.terminal.TerminalView
 import dev.herdroid.ui.components.KEYBOARD_GONE_MS
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -202,5 +205,37 @@ class TerminalSheetKeyboardTest {
         frames(60)
         assertTrue(composerOpen())
         compose.onNode(hasSetTextAction() and SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)).assertExists()
+    }
+
+    @Test fun aLongPressOpensOnceTheKeyboardIsDownWithWhatWasPressed() {
+        screen(question = false, link = "https://pressed.example/")
+        keyboard(300)
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { terminal().listener!!.onLongPress(2, 1) }
+        frames(5)
+        assertEquals(0, compose.onAllNodesWithText("Copy line").fetchSemanticsNodes().size)
+        assertFalse(terminal().inputEnabled)
+        screen(question = false, link = "https://other.example/")
+        keyboard(0)
+        frames(60)
+        compose.onNodeWithText("https://pressed.example/").assertExists()
+        compose.onNodeWithText("Copy link").performClick()
+        frames(60)
+        val clip = (app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip!!.getItemAt(0).text
+        assertEquals("https://pressed.example/", clip.toString())
+        assertTrue("the terminal's keyboard is back", keyboardUp())
+    }
+
+    @Test fun aTapOnALinkWaitsTooWithItsLink() {
+        screen(question = false, link = "https://pressed.example/")
+        keyboard(300)
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { terminal().listener!!.onTap(2, 1) }
+        frames(5)
+        assertEquals(0, compose.onAllNodesWithText("Copy link").fetchSemanticsNodes().size)
+        screen(question = false, link = "https://other.example/")
+        keyboard(0)
+        frames(60)
+        compose.onNodeWithText("https://pressed.example/").assertExists()
     }
 }
