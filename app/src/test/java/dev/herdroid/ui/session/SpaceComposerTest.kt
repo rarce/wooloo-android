@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -323,5 +324,79 @@ class SpaceComposerTest {
         compose.onNodeWithText("1 Yes").performClick()
         // Not its notice, which waits for the one before.
         compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1") } }
+    }
+
+    private val chips = listOf("1 Yes", "2 No, and tell Claude what to do", "⏎ Enter", "Esc", "⇧Tab", "Ctrl‑C")
+    private val answering = chips - listOf("Esc", "Ctrl‑C")
+    private fun places() = chips.map { compose.onNodeWithText(it).getBoundsInRoot() }
+    private fun asksAgain(seq: Long) = compose.runOnIdle { ui.composeFor = agent.copy(stateChangeSeq = agent.stateChangeSeq + seq) }
+
+    private fun nothingMovesWhileReadingAgain(fontScale: Float) {
+        RuntimeEnvironment.setFontScale(fontScale)
+        var pane = CompletableDeferred(Result.success(asking("npm test")))
+        show { pane.await() }
+        waitForText("npm test")
+        val before = places()
+        pane = CompletableDeferred()
+        asksAgain(1)
+        waitForText("Reading the agent's question…")
+        assertEquals(before, places())
+        // Off for a screen reader too, which is told why.
+        answering.forEach { compose.onNodeWithText(it).assertIsNotEnabled() }
+        listOf("Esc", "Ctrl‑C").forEach { compose.onNodeWithText(it).assertIsEnabled() }
+        compose.onNode(hasText("Reading the agent's question…") and SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)).assertExists()
+        // A press that ends after it was read is none either: it began on the last question.
+        for (chip in answering) compose.onNodeWithText(chip).performTouchInput { down(center); up() }
+        compose.onNodeWithText("1 Yes").performTouchInput { down(center) }
+        compose.runOnIdle { pane.complete(Result.success(asking("npm test"))) }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Reading the agent's question…")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(before, places())
+        compose.onNodeWithText("1 Yes").performTouchInput { up() }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+        chips.forEach { compose.onNodeWithText(it).assertIsEnabled() }
+        compose.onNodeWithText("1 Yes").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1") } }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h900dp") fun nothingMovesWhileTheQuestionIsReadAgain() = nothingMovesWhileReadingAgain(1f)
+
+    @Test @Config(qualifiers = "w320dp-h1600dp") fun nothingMovesWhileTheQuestionIsReadAgainAtLargeText() = nothingMovesWhileReadingAgain(2f)
+
+    @Test fun aPressFromBeforeItIsReadAgainSendsNothing() {
+        var pane = CompletableDeferred(Result.success(asking("npm test")))
+        show { pane.await() }
+        waitForText("npm test")
+        for ((seq, chip) in answering.withIndex()) {
+            compose.onNodeWithText(chip).performTouchInput { down(center) }
+            pane = CompletableDeferred()
+            asksAgain(seq + 1L)
+            waitForText("Reading the agent's question…")
+            compose.onNodeWithText(chip).performTouchInput { up() }
+            compose.waitForIdle()
+            compose.runOnIdle { assertEquals(chip, emptyList<String>(), sent); pane.complete(Result.success(asking("npm test"))) }
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText("Reading the agent's question…")).fetchSemanticsNodes().isEmpty() }
+        }
+    }
+
+    @Test fun answersThatCannotBeReadAgainDoNotStay() {
+        var pane = CompletableDeferred(Result.success(asking("npm test")))
+        show { pane.await() }
+        waitForText("npm test")
+        pane = CompletableDeferred()
+        asksAgain(1)
+        waitForText("Reading the agent's question…")
+        compose.runOnIdle { pane.complete(Result.failure(IllegalStateException("offline"))) }
+        waitForText("Open terminal to answer")
+        assertNoNumberedAnswers()
+        // Another read brings them back.
+        pane = CompletableDeferred(Result.success(asking("npm run lint")))
+        asksAgain(2)
+        waitForText("npm run lint")
+        compose.onNodeWithText("1 Yes").assertIsEnabled()
+        // The agent goes on.
+        compose.runOnIdle { ui.composeFor = agent.copy(agentStatus = AgentStatus.WORKING, stateChangeSeq = agent.stateChangeSeq + 3) }
+        compose.waitForIdle()
+        assertNoNumberedAnswers()
     }
 }

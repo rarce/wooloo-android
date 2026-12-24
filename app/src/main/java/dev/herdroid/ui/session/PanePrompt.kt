@@ -47,6 +47,14 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         private set
 
     /**
+     * While it is [State.Reading], the prompt it showed until then, for its answers to stay where they are, though
+     * they can't be given: gone, they would move everything else. None once the agent didn't wait in between, or
+     * the pane can't be read.
+     */
+    var old by mutableStateOf<State.Shown?>(null)
+        private set
+
+    /**
      * The pane may show a prompt that the agent's status didn't tell of: the one in [state], if it is known.
      * Otherwise the next key looks again, as it may be gone or never have been one.
      */
@@ -63,18 +71,19 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     private val lock = Mutex()
     // The prompt just answered, which the pane may still show for a moment.
     private var answered: ScreenPrompt? = null
+    // The agent went on after the prompt in [state].
+    private var over = false
 
     /** Reads the prompt, giving the pane a moment to draw it. */
     suspend fun refresh() {
         // What it is about to show can be what that key would answer.
         abandonCheck()
-        state = State.Reading
-        found = false
+        reread()
         lock.withLock {
             var screen: ScreenPrompt? = null
             val at = turn()
             for (attempt in 1..READS) {
-                screen = readScreen().getOrNull()?.prompt
+                screen = readScreen().onFailure { old = null }.getOrNull()?.prompt
                 if (screen != null && screen != answered) break
                 if (attempt < READS) delay(READ_INTERVAL_MS)
             }
@@ -84,7 +93,18 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     }
 
     /** The agent's status changed and tells of no prompt: one [found] before is over. */
-    fun forget() { found = false }
+    fun forget() {
+        found = false
+        over = true
+        old = null
+    }
+
+    private fun reread() {
+        if (over) old = null else (state as? State.Shown)?.let { old = it }
+        over = false
+        state = State.Reading
+        found = false
+    }
 
     /**
      * Presses [reply] in the pane that [open] gives. With a prompt [shown] to the user, only if the pane still shows
@@ -126,8 +146,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             if (turn() != shown.turn) return@withLock ifStill(null)
             open { ifStill(it) }.onSuccess {
                 answered = shown.screen
-                state = State.Reading
-                found = false
+                reread()
             }
         }
     }
@@ -190,6 +209,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
 
     private fun show(screen: ScreenPrompt?, turn: Turn?) {
         state = if (screen == null) State.Unrecognized else State.Shown(screen, turn)
+        old = null
+        over = false
     }
 
     private companion object {

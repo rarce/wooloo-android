@@ -156,8 +156,9 @@ internal val CancelInputs = setOf("\u001b", "\u0003")
  *
  * What is written stays in [drafts] under [draftKey] until it is sent, however the sheet closes.
  * An agent's prompt shows as its [question] and [answers]; while it is being read ([readingPrompt])
- * or when it can't be ([onOpenTerminal], which leads to it), no answer is offered and only the keys
- * that cancel work: the others would answer it unseen.
+ * or when it can't be ([onOpenTerminal], which leads to it), no answer can be given and only the keys
+ * that cancel work: the others would answer it unseen. [answers] given while reading are the last
+ * question's, which stay where they are, turned off.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -249,6 +250,8 @@ internal fun ComposerSheet(
     }
     // Decided once, on open: a prompt answered or appearing later doesn't pop the keyboard up.
     val focusOnOpen = remember { !shellWatching && !(isAgent && (answers.isNotEmpty() || readingPrompt)) }
+    // The answers are the last question's, kept in their place.
+    val readingAgain = readingPrompt && answers.isNotEmpty()
     val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && draft.preparing == 0 && !sending && !shellWatching && !draft.paneClosed
 
     ModalBottomSheet(
@@ -319,11 +322,11 @@ internal fun ComposerSheet(
                                 // The sheet covers the prompt: what it asks comes with its answers.
                                 question?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                 if (terminalExcerpt.isNotEmpty()) TerminalPromptExcerpt(terminalExcerpt)
-                                replies(answers)
+                                replies(answers) { !readingPrompt }
                             } else if (readingPrompt) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    Text("Reading the agent's question…", style = MaterialTheme.typography.bodyMedium)
+                                    Text(READING, style = MaterialTheme.typography.bodyMedium)
                                 }
                             } else if (onOpenTerminal != null) {
                                 Text(if (maybeAsking) "The pane may be showing a question." else "The agent's question can't be shown here.", style = MaterialTheme.typography.bodyMedium)
@@ -339,7 +342,7 @@ internal fun ComposerSheet(
                                 modifier = Modifier.semantics { heading() },
                             )
                             replies(agentKeyReplies(answers)) { !(unseenPrompt || checkingPane) || it.input in CancelInputs }
-                            if (unseenPrompt) Text(
+                            if (unseenPrompt && !readingAgain) Text(
                                 "Enter, y, n and ⇧Tab are off: they could answer a question you can't see here.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -360,16 +363,17 @@ internal fun ComposerSheet(
                             if (canTakeControl) TextButton(onClick = onTakeControl, enabled = !sending) { Text("Take control") }
                         }
                     } else {
+                        val busy = if (checkingPane) "Checking the pane…" else if (readingAgain) READING else null
                         // In the same room, for the buttons above not to move.
                         Box {
                             Text(
                                 "Quick keys send immediately to the pane.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = if (checkingPane) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier,
+                                modifier = if (busy != null) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier,
                             )
-                            if (checkingPane) Text(
-                                "Checking the pane…",
+                            if (busy != null) Text(
+                                busy,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -570,6 +574,7 @@ internal fun AttachmentThumbnail(file: File, enabled: Boolean, onRemove: () -> U
 }
 
 private const val MAX_IMAGES = 5
+private const val READING = "Reading the agent's question…"
 private val THUMB_SIZE = 64.dp
 
 /**
