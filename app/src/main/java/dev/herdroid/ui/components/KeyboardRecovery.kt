@@ -30,9 +30,9 @@ import kotlinx.coroutines.launch
  *
  * A field asks when it starts taking text, so this is once each time, and over when it stops. A keyboard that
  * was seen since is never asked for again: the user closed it. Nor before Android 11, which can't tell whether
- * it is there. With keys attached, only once this process has seen it on the screen with them: otherwise it may
- * be turned off on purpose. Android's own setting for that doesn't tell: an emulator with keys read 0 there and
- * showed the keyboard all the same.
+ * it is there. With keys attached, only once this process has seen it on the screen with them, during the wait or
+ * after it while the field takes text: otherwise it may be turned off on purpose. Android's own setting for that
+ * doesn't tell: an emulator with keys read 0 there and showed the keyboard all the same.
  *
  * The wait is in real time, on the main thread: in a Compose test the composition's clock runs slower than that.
  */
@@ -58,22 +58,29 @@ internal fun RecoverLostKeyboard(visible: () -> Boolean?, content: @Composable (
     val window by rememberUpdatedState(LocalWindowInfo.current)
     val keys by rememberUpdatedState(LocalConfiguration.current.keyboard != Configuration.KEYBOARD_NOKEYS)
     val seen by rememberUpdatedState(visible)
+    suspend fun askAgainIfLost() {
+        repeat((KEYBOARD_WAIT_MS / KEYBOARD_POLL_MS).toInt()) {
+            val now = seen()
+            if (now == true && keys) shownWithKeys = true
+            if (now != false) return
+            delay(KEYBOARD_POLL_MS)
+        }
+        if (seen() != false || (keys && !shownWithKeys) || !window.isWindowFocused) return
+        Log.w("Keyboard", "It never came: asking again")
+        keyboard?.hide()
+        // At once, it stayed away in one of the cases seen.
+        delay(KEYBOARD_PAUSE_MS)
+        if (window.isWindowFocused) keyboard?.show()
+    }
     val interceptor = remember {
         PlatformTextInputInterceptor { request, next ->
             coroutineScope {
                 launch(Dispatchers.Main) {
-                    repeat((KEYBOARD_WAIT_MS / KEYBOARD_POLL_MS).toInt()) {
-                        val now = seen()
-                        if (now == true && keys) shownWithKeys = true
-                        if (now != false) return@launch
-                        delay(KEYBOARD_POLL_MS)
+                    askAgainIfLost()
+                    // Watching on, without asking again, so that a first keyboard slower than the wait counts too.
+                    while (keys && !shownWithKeys) {
+                        if (seen() == true) shownWithKeys = true else delay(KEYBOARD_WATCH_MS)
                     }
-                    if (seen() != false || (keys && !shownWithKeys) || !window.isWindowFocused) return@launch
-                    Log.w("Keyboard", "It never came: asking again")
-                    keyboard?.hide()
-                    // At once, it stayed away in one of the cases seen.
-                    delay(KEYBOARD_PAUSE_MS)
-                    if (window.isWindowFocused) keyboard?.show()
                 }
                 next.startInputMethod(request)
             }
@@ -91,4 +98,5 @@ internal fun RecoverLostKeyboard(visible: () -> Boolean?, content: @Composable (
  */
 internal const val KEYBOARD_WAIT_MS = 2_500L
 private const val KEYBOARD_POLL_MS = 50L
+private const val KEYBOARD_WATCH_MS = 250L
 internal const val KEYBOARD_PAUSE_MS = 300L

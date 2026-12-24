@@ -24,6 +24,7 @@ import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
@@ -44,7 +45,7 @@ class KeyboardRecoveryTest {
     private var first by mutableStateOf(TextFieldValue("some text", TextRange(2, 6)))
     private var second by mutableStateOf(TextFieldValue(""))
 
-    @Before fun notSeenWithKeys() { shownWithKeys = false }
+    @Before @After fun notSeenWithKeys() { shownWithKeys = false }
 
     private fun show(keys: Int = Configuration.KEYBOARD_NOKEYS) {
         compose.mainClock.autoAdvance = false
@@ -143,6 +144,21 @@ class KeyboardRecoveryTest {
         show(keys = Configuration.KEYBOARD_QWERTY)
         compose.runOnIdle { visible = true }
         focusOn("first")
+        focusOn("button")
+        compose.runOnIdle { visible = false }
+        focusOn("second")
+        after(KEYBOARD_WAIT_MS + KEYBOARD_PAUSE_MS + 200)
+        assertEquals(listOf("hide", "show"), asked())
+    }
+
+    /** A first keyboard slower than the wait, as on a slow machine, still counts for the next one. */
+    @Test fun withKeysSeenAfterTheWait() {
+        show(keys = Configuration.KEYBOARD_QWERTY)
+        focusOn("first")
+        after(KEYBOARD_WAIT_MS + 100)
+        compose.runOnIdle { visible = true }
+        after(500)
+        assertEquals("not asked again", emptyList<String>(), asked())
         focusOn("button")
         compose.runOnIdle { visible = false }
         focusOn("second")
