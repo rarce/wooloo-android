@@ -1,14 +1,19 @@
 package dev.herdroid.ui.terminal
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.isNotSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -31,9 +36,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The key bar of the terminal's screen, on the demo machine, as its connection goes and comes back. */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
 class KeysWhileOfflineTest {
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
@@ -46,7 +53,10 @@ class KeysWhileOfflineTest {
         connection = app.connections.connect(host)!!
         compose.waitUntil(20_000) { connection.status.value == ConnectionStatus.Connected && connection.snapshot.value != null }
         val snapshot = connection.snapshot.value!!
-        val pane = snapshot.panes.first { snapshot.agentFor(it.paneId) == null }.paneId
+        // With another pane in its space to switch to.
+        val pane = snapshot.panes.first { shell ->
+            snapshot.agentFor(shell.paneId) == null && snapshot.panes.count { it.workspaceId == shell.workspaceId } > 1
+        }.paneId
         compose.setContent { TerminalScreen(host, pane, {}, {}, { _, _ -> }, {}) }
         untilLive()
     }
@@ -123,5 +133,30 @@ class KeysWhileOfflineTest {
         hold()
         assertEquals(emptyList<String>(), sent)
         key("Left arrow").performTouchInput { up() }
+    }
+
+    /** The colors across the Enter key. */
+    private fun look(): List<Int> {
+        val bounds = key("Enter").fetchSemanticsNode().boundsInWindow
+        return compose.runOnUiThread {
+            val window = compose.activity.window.decorView
+            val bitmap = Bitmap.createBitmap(window.width, window.height, Bitmap.Config.ARGB_8888)
+            window.draw(Canvas(bitmap))
+            (bounds.left.toInt() until bounds.right.toInt()).map { bitmap.getPixel(it, bounds.center.y.toInt()) }
+        }
+    }
+
+    /** The other pane opens only as Android's clock goes on, which it does here in [untilLive]. */
+    @Test fun aPaneSwitchDoesNotMakeTheKeysBlink() {
+        val on = look()
+        val before = terminal()
+        compose.onAllNodes(isNotSelected() and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).onFirst().performClick()
+        compose.waitForIdle()
+        assertTrue("another pane", terminal() !== before)
+        key("Enter").assertIsNotEnabled()
+        assertEquals(on, look())
+        untilLive()
+        compose.waitForIdle()
+        key("Enter").assertIsEnabled()
     }
 }
