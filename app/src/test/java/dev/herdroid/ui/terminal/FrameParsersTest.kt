@@ -12,7 +12,7 @@ import java.io.File
  */
 class FrameParsersTest {
     private val multiSelect = File(javaClass.getResource("/prompts/claude-multiselect")!!.toURI()).list()!!.map { it.removeSuffix(".ndjson") }
-    private val screens = listOf("claude-labels", "claude-scrolled", "no-prompt").flatMap { capturedScreens(it).toList() } +
+    private val screens = listOf("claude-labels", "claude-scrolled", "claude-permissions", "no-prompt").flatMap { capturedScreens(it).toList() } +
         multiSelect.map { it to claudeMultiSelectScreen(it) }
 
     private fun read(rows: List<String>) {
@@ -33,7 +33,7 @@ class FrameParsersTest {
     /** Of a real prompt no part, nor the notice over it, may pass for the input box: a key would answer it. */
     @Test fun noPromptPassesForTheInputBox() {
         val prompts = screens.filter { (name, _) -> !name.startsWith("claude-") && !name.startsWith("shell-") && name != "23-single-after-submit" }
-        assertEquals(65 + 14 + 18, prompts.size)
+        assertEquals(65 + 14 + 27 + 18, prompts.size)
         for ((name, rows) in prompts) for (from in 0..rows.size) for (to in from..rows.size) {
             val part = rows.subList(from, to)
             assertFalse("$name, rows $from until $to:\n${part.joinToString("\n")}", endsInInputBox(part))
@@ -53,7 +53,7 @@ class FrameParsersTest {
     }
 
     @Test fun noScreenThrowsWhereverItIsCut() {
-        assertEquals(65 + 14 + 24 + 19, screens.size)
+        assertEquals(65 + 14 + 27 + 24 + 19, screens.size)
         for ((name, rows) in screens) readAll(rows, name)
     }
 
