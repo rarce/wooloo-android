@@ -180,35 +180,18 @@ class TerminalView(
         if (editorMode == inputMode || !isAttachedToWindow || !inputEnabled) return
         val connection = inputConnection
         if (connection != null && !connection.isClosed) {
+            // A batch or a composition ends with a keyboard call, which schedules this again.
+            if (connection.inBatch || BaseInputConnection.getComposingSpanStart(imeText) >= 0) return
             val quietFor = SystemClock.uptimeMillis() - lastImeCall
-            if (connection.inBatch || BaseInputConnection.getComposingSpanStart(imeText) >= 0 || quietFor < MODE_QUIET_MS) {
-                scheduleInputMode(max(MODE_QUIET_MS - quietFor, MODE_RECHECK_MS))
+            if (quietFor < MODE_QUIET_MS) {
+                scheduleInputMode(MODE_QUIET_MS - quietFor)
                 return
             }
         }
         editorMode = inputMode
-        if (hasFocus()) {
-            handOver = true
-            restartInput()
-        } else {
-            connection?.closeConnection()
-            inputConnection = null
-        }
-    }
-
-    /**
-     * After a mode change, the keyboard goes on sending to its old session until it takes up the new one,
-     * which can take a few keys on a slow phone. The old session keeps working until the new one is used
-     * or [MODE_HANDOVER_MS] passed, so those keys still arrive, once.
-     */
-    private var handOver = false
-    private var retiring: TerminalInputConnection? = null
-    private val retire = Runnable { retireOldSession() }
-
-    private fun retireOldSession() {
-        removeCallbacks(retire)
-        retiring?.closeConnection()
-        retiring = null
+        connection?.closeConnection()
+        inputConnection = null
+        if (hasFocus()) restartInput()
     }
 
     // Enabled only by the resumed, live pane, with no dialog or composer open.
@@ -343,7 +326,6 @@ class TerminalView(
         removeCallbacks(restoreFocus)
         removeCallbacks(flingRunnable)
         scroller.forceFinished(true)
-        retireOldSession()
         inputConnection?.closeConnection()
         hardwareModifiers = 0
         bitmaps.release()
@@ -828,15 +810,7 @@ class TerminalView(
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or variation or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
-        retireOldSession()
-        val previous = inputConnection
-        if (handOver && previous != null && !previous.isClosed) {
-            retiring = previous
-            postDelayed(retire, MODE_HANDOVER_MS)
-        } else {
-            previous?.closeConnection()
-        }
-        handOver = false
+        inputConnection?.closeConnection()
         // A new IME session starts without a composition, but with the text it can still edit.
         BaseInputConnection.removeComposingSpans(imeText)
         outAttrs.initialSelStart = Selection.getSelectionStart(imeText).coerceAtLeast(0)
@@ -1021,13 +995,10 @@ class TerminalView(
             super.closeConnection()
         }
 
-        /**
-         * Every call from the keyboard keeps a pending mode change waiting a little longer. The first one
-         * on a new session means the keyboard took it up: the old one is done.
-         */
+        /** Every call from the keyboard keeps a pending mode change waiting a little longer. */
         private fun called() {
             lastImeCall = SystemClock.uptimeMillis()
-            if (this === inputConnection && retiring != null) retireOldSession()
+            scheduleInputMode(MODE_QUIET_MS)
         }
 
         override fun beginBatchEdit(): Boolean {
@@ -1212,14 +1183,12 @@ class TerminalView(
         const val MAX_FONT_SP = 28f
         private const val ADOPT_PASTE_MAX = 200
         /**
-         * How long the keyboard must have been quiet before a mode change restarts it. Within a key's
-         * batch and the calls that follow it, the gaps are a few milliseconds; between the segments of
-         * continuous dictation they are a few hundred. 750 ms lets those pass and still switches soon
-         * after the typing stops.
+         * How long the keyboard must have been quiet before a mode change restarts it. A key typed while
+         * the keyboard restarts is lost: measured with Gboard on an emulator, a key resumed 700 to 800 ms
+         * after the last one was lost in most cases with a 750 ms wait. Typing seldom pauses for 2 s and
+         * then goes on within the restart, so that loss is rare; it remains possible.
          */
-        internal const val MODE_QUIET_MS = 750L
-        internal const val MODE_HANDOVER_MS = 1_500L
-        private const val MODE_RECHECK_MS = 50L
+        internal const val MODE_QUIET_MS = 2_000L
         private const val MIN_COLS = 20
         private const val MIN_ROWS = 6
     }

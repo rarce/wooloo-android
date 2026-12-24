@@ -12,6 +12,8 @@ import dev.herdroid.data.TerminalInputMode.COMMAND
 import dev.herdroid.data.TerminalInputMode.PROSE
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,6 +63,12 @@ class TerminalViewModeChangeTest {
     @After fun tearDown() { activityController.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle() }
 
     private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    /** Whether the mode change is scheduled to be checked again. */
+    private fun checkScheduled(): Boolean {
+        val check = TerminalView::class.java.getDeclaredField("applyInputMode").apply { isAccessible = true }.get(view)
+        return view.handler.hasCallbacks(check as Runnable)
+    }
 
     private var session: InputConnection? = null
     private var sessionRestarts = -1
@@ -193,6 +201,8 @@ class TerminalViewModeChangeTest {
         view.inputMode = COMMAND
         pass(TerminalView.MODE_QUIET_MS * 4)
         assertEquals(restarts, view.inputRestarts)
+        // Nothing is checked again until the keyboard ends the word.
+        assertFalse(checkScheduled())
         batch({ it.commitText("abc", 1) })
         pass(TerminalView.MODE_QUIET_MS)
         assertEquals(restarts + 1, view.inputRestarts)
@@ -206,54 +216,15 @@ class TerminalViewModeChangeTest {
         connection.beginBatchEdit()
         connection.beginBatchEdit()
         pass(TerminalView.MODE_QUIET_MS * 2)
+        assertFalse(checkScheduled())
         connection.endBatchEdit()
         pass(TerminalView.MODE_QUIET_MS * 2)
         assertEquals(restarts, view.inputRestarts)
+        assertFalse(checkScheduled())
         connection.endBatchEdit()
+        assertTrue(checkScheduled())
         pass(TerminalView.MODE_QUIET_MS + 100)
         assertEquals(restarts + 1, view.inputRestarts)
-    }
-
-    /**
-     * The framework hands the view a new session as soon as the keyboard restarts, but the keyboard goes on
-     * sending to the old one for a moment: those keys still count, once, until it uses the new one.
-     */
-    @Test fun keysSentToTheOldSessionDuringTheHandOverStillArriveOnce() {
-        val old = session()
-        old.commitText("fo", 1)
-        val restarts = view.inputRestarts
-        view.inputMode = COMMAND
-        pass(TerminalView.MODE_QUIET_MS + 100)
-        assertEquals(restarts + 1, view.inputRestarts)
-        val info = EditorInfo()
-        val new = requireNotNull(view.onCreateInputConnection(info))
-        assertEquals(InputType.TYPE_TEXT_VARIATION_URI, info.inputType and InputType.TYPE_MASK_VARIATION)
-        old.commitText("x", 1)
-        old.commitText("t", 1)
-        assertEquals("foxt", new.getTextBeforeCursor(20, 0).toString())
-        new.commitText("rot", 1)
-        // The keyboard took up the new session: the old one is done.
-        assertEquals(false, old.commitText("late", 1))
-        assertEquals("foxtrot", output.joinToString(""))
-    }
-
-    @Test fun anUnusedOldSessionEndsAfterTheHandOver() {
-        val old = session()
-        old.commitText("ok", 1)
-        view.inputMode = COMMAND
-        pass(TerminalView.MODE_QUIET_MS + 100)
-        requireNotNull(view.onCreateInputConnection(EditorInfo()))
-        pass(TerminalView.MODE_HANDOVER_MS + 100)
-        assertEquals(false, old.commitText("late", 1))
-        assertEquals("ok", output.joinToString(""))
-    }
-
-    /** Other restarts, such as after Enter, end the old session at once as before. */
-    @Test fun otherRestartsEndTheOldSessionAtOnce() {
-        val old = session()
-        old.commitText("ls\n", 1)
-        requireNotNull(view.onCreateInputConnection(EditorInfo()))
-        assertEquals(false, old.commitText("late", 1))
     }
 
     @Test fun aPendingChangeDoesNothingOnADetachedView() {

@@ -268,11 +268,11 @@ private fun TerminalScreenContent(
     val pane = snapshot?.pane(paneId)
     val agent = snapshot?.agentFor(paneId)
     // Known once the snapshot lists the pane: both herdrs list an agent's pane among the agents,
-    // from when it starts until it ends. Until then the last kind seen holds, also across a
-    // recreation that comes back without a snapshot. The pane only changes to one the snapshot
-    // listed, whose kind then replaces it.
+    // from when it starts until it ends. Until then the last kind seen for this pane holds, also
+    // across a recreation that comes back without a snapshot. A pane not listed yet, such as one
+    // just split off, starts unknown.
     val paneIsAgent = pane?.let { agent != null }
-    var lastKnownAgent by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var lastKnownAgent by rememberSaveable(paneId) { mutableStateOf<Boolean?>(null) }
     SideEffect { if (paneIsAgent != null) lastKnownAgent = paneIsAgent }
     val inputMode = paneInputMode(inputSetting, chosenInputModes[UiPreferences.paneKey(hostId, paneId)],
         paneIsAgent ?: lastKnownAgent)

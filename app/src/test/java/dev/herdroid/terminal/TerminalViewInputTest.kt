@@ -101,14 +101,13 @@ class TerminalViewInputTest {
         quiet()
         assertEquals(restarts + 1, view.inputRestarts)
         val commandInfo = EditorInfo()
+        assertFalse(prose.commitText("late", 1))
         val command = requireNotNull(view.onCreateInputConnection(commandInfo))
         val expectedType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         assertEquals(expectedType, commandInfo.inputType)
         assertEquals("git", command.getTextBeforeCursor(20, 0).toString())
         command.commitText(" status", 1)
-        // The keyboard uses its new session: the old one is done.
-        assertFalse(prose.commitText("late", 1))
 
         view.inputMode = TerminalInputMode.PROSE
         quiet()

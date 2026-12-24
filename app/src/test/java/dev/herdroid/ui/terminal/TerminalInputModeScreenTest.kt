@@ -7,6 +7,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,7 +23,9 @@ import dev.herdroid.data.TerminalInputMode.COMMAND
 import dev.herdroid.data.TerminalInputMode.PROSE
 import dev.herdroid.data.TerminalInputSetting
 import dev.herdroid.data.UiPreferences
+import dev.herdroid.demo.DemoShell
 import dev.herdroid.herdr.AgentInfo
+import dev.herdroid.herdr.HerdrApi
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
@@ -29,6 +33,7 @@ import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.WorkspaceInfo
 import dev.herdroid.terminal.TerminalView
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -192,6 +197,25 @@ class TerminalInputModeScreenTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.waitForIdle()
         assertMode(PROSE)
+    }
+
+    /**
+     * A split opens its new pane before a snapshot lists it: its kind is unknown, so it starts in Command
+     * even when split from an agent's pane.
+     */
+    @Test fun aPaneSplitFromAnAgentStartsInCommand() {
+        val api = HerdrApi(DemoShell(), "default", null)
+        HerdrConnection::class.java.getDeclaredField("api").apply { isAccessible = true }.set(connection, api)
+        val snapshot = runBlocking { api.snapshot() }
+        show(snapshot.agents.first().paneId, snapshot)
+        assertMode(PROSE)
+        compose.onNodeWithContentDescription("Pane actions").performClick()
+        compose.onNodeWithText("Split right").performClick()
+        compose.waitUntil(5_000) { runBlocking { api.snapshot() }.panes.size > snapshot.panes.size }
+        val split = runBlocking { api.snapshot() }.panes.single { snapshot.pane(it.paneId) == null }
+        assertNull(connection.snapshot.value!!.pane(split.paneId))
+        compose.waitUntil(5_000) { terminal().inputMode == COMMAND }
+        assertEquals(0, compose.onAllNodesWithText("Split failed", substring = true).fetchSemanticsNodes().size)
     }
 
     /** The screen recreated in the same process keeps the choice; a new process forgets it. */
