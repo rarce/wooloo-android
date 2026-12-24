@@ -192,8 +192,8 @@ class SpaceComposerTest {
         compose.onNodeWithText("a draft").assertExists()
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
         compose.onNodeWithText("1 Yes").performClick()
-        waitForText("Sent 1 Yes to reviewer")
-        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+        // Not its notice, which waits for the one before.
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1") } }
         compose.onNodeWithText("Reading the agent's question…").assertDoesNotExist()
         compose.onNodeWithText("a draft").assertExists()
     }

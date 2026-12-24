@@ -462,7 +462,11 @@ class TerminalRecoveryTest {
         val enter = AgentKeyReplies.first { it.label == "⏎ Enter" }
         draw("✽ Hashing…")
         draw("❯ 1. Yes\r\n  2. No")
-        await { controller.promptOptions.options.isNotEmpty() && controller.promptOptions != before }
+        await {
+            // Read once: the frame without a prompt can come in between.
+            val now = controller.promptOptions
+            now.options.isNotEmpty() && now != before
+        }
         assertEquals(before.options, controller.promptOptions.options)
         assertTrue(send(no, before).exceptionOrNull() is PromptChangedException)
         assertTrue(send(enter, before).exceptionOrNull() is PromptChangedException)
