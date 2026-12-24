@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.KeysUnconfirmedException
 import dev.herdroid.connection.PaneKeys
+import dev.herdroid.connection.PaneLook
 import dev.herdroid.connection.Notifier
 import dev.herdroid.data.HostProfile
 import dev.herdroid.data.HostRepository
@@ -90,7 +91,7 @@ class SpaceComposerTest {
                 SnackbarHost(screen)
                 SessionOverlays(ui, connection, onOpenPane = { opened += it }, drafts = drafts,
                     readPane = { _, _ -> reads++; read() }, screenRows = { _, _ -> 50 }) { _, use ->
-                    use(PaneKeys(press = { input, _ -> sent += input; reply }, read = { opening(connection); read() }))
+                    use(PaneKeys(press = { input, _ -> sent += input; reply }, look = { opening(connection); read().map { PaneLook(it) } }))
                 }
             }
         }

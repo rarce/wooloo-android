@@ -1,6 +1,7 @@
 package dev.herdroid.ui.session
 
 import dev.herdroid.connection.PaneKeys
+import dev.herdroid.connection.PaneLook
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
@@ -286,7 +287,7 @@ class PanePromptTest {
             val prompt = PanePrompt({ 50 }, { seen }) { Result.success(asking("npm test")) }
             prompt.refresh()
             return prompt.send(yes, prompt.state as PanePrompt.State.Shown, { true }) { use ->
-                use(PaneKeys({ Result.success(asking(there)) }, seq) { input, _ -> sent += input; Result.success(Unit) })
+                use(PaneKeys({ Result.success(PaneLook(asking(there), seq)) }) { input, _ -> sent += input; Result.success(Unit) })
             }
         }
         assertTrue(tap("rm a", 4).exceptionOrNull() is PromptChangedException)

@@ -3,7 +3,9 @@ package dev.herdroid.herdr
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
 import dev.herdroid.connection.PaneKeys
+import dev.herdroid.connection.PaneLook
 import dev.herdroid.ui.components.AgentKeyReplies
+import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.session.PanePrompt
@@ -30,7 +32,9 @@ import java.util.concurrent.CountDownLatch
 class CoreKeysTest {
     /** `hc connect`, as far as attaching for keys goes. Logs each request and frame it gets. */
     private class Hc(
-        val automatic: Boolean = true, val refuse: String? = null, val closing: ByteArray? = byteArrayOf(), val hold: CountDownLatch? = null, val screen: String = "the screen", val turn: Int = 9, val on: (String) -> Unit = {},
+        val automatic: Boolean = true, val refuse: String? = null, val closing: ByteArray? = byteArrayOf(), val hold: CountDownLatch? = null, val screen: String = "the screen",
+        val turn: Int? = 9, val turnNow: Int? = turn, val status: String? = """{"state":"blocked"}""", val statusNow: String? = status,
+        val getFirst: Boolean = false, val refuseGet: Boolean = false, val on: (String) -> Unit = {},
     ) : RemoteShell {
         val log = CopyOnWriteArrayList<String>()
         @Volatile var closed = false
@@ -52,9 +56,15 @@ class CoreKeysTest {
             return channel
         }
 
+        private fun record(turn: Int?, status: String?) =
+            listOfNotNull(""""cols":80,"rows":24""", turn?.let { """"turn":$it""" }, status?.let { """"status":$it""" }).joinToString(",", "{", "}")
+
         private fun DataOutputStream.frame(channel: Int, kind: Int, bytes: ByteArray) {
             writeInt(Integer.reverseBytes(channel)); writeByte(kind); writeInt(Integer.reverseBytes(bytes.size)); write(bytes); flush()
         }
+
+        /** Sent once both came: the app waits for neither before it asks for the other. */
+        private val replies = mutableListOf<String>()
 
         private fun serve(input: DataInputStream, output: DataOutputStream) {
             while (input.readUnsignedByte() != 10) { }
@@ -74,9 +84,21 @@ class CoreKeysTest {
                 on(request.substringAfter("terminal.").substringBefore("\""))
                 if ("terminal.attach" in request) {
                     if (refuse != null) { output.frame(0, 0, """{"id":2,"error":{"message":"$refuse"}}""".toByteArray()); continue }
-                    output.frame(0, 0, """{"id":2,"result":{"channel":5,"automatic_input":$automatic,"terminal":{"cols":80,"rows":24,"turn":$turn}}}""".toByteArray())
+                    output.frame(0, 0, """{"id":2,"result":{"channel":5,"automatic_input":$automatic,"terminal":${record(turn, status)}}}""".toByteArray())
                     output.frame(5, 0, "the first paint".toByteArray())
-                } else output.frame(0, 0, buildJsonObject { put("id", 3); putJsonObject("result") { put("text", screen) } }.toString().toByteArray())
+                } else {
+                    val id = Regex(""""id":(\d+)""").find(request)!!.groupValues[1].toInt()
+                    val reply = if ("terminal.read" in request) buildJsonObject { put("id", id); putJsonObject("result") { put("text", screen) } }.toString()
+                        else if (refuseGet) """{"id":$id,"error":{"message":"no"}}"""
+                        else """{"id":$id,"result":${record(turnNow, statusNow)}}"""
+                    replies += reply
+                    if (replies.size == 2) {
+                        // Someone else's, which is no reply to either.
+                        (listOf("""{"id":99,"result":{"text":"another"}}""") + if (getFirst) replies.reversed() else replies)
+                            .forEach { output.frame(0, 0, it.toByteArray()) }
+                        replies.clear()
+                    }
+                }
             }
         }
     }
@@ -86,14 +108,15 @@ class CoreKeysTest {
     @Test(timeout = 20_000) fun aLastLookThenTheKeysThenCoreHasThem(): Unit = runBlocking {
         val hc = Hc()
         CoreSession(hc, "mobile").keys("t1") {
-            assertEquals(9L, it.turn)
-            assertEquals("the screen", it.read(50))
+            val look = it.look(50)
+            assertEquals(listOf("the screen", 9L, true), listOf(look.text, look.turn, look.blocked))
             it.press("\u001b[B\u001b[B\r", answers = true)
         }
         assertEquals(listOf(
             // No size: the terminal keeps its own.
             """"terminal.attach","params":{"terminal":"t1","cols":0,"rows":0,"history":0,"observe":false,"resumed":true}}""",
             """"terminal.read","params":{"terminal":"t1","lines":50}}""",
+            """"terminal.get","params":{"terminal":"t1"}}""",
             "1 credit", "6 \u001b[B\u001b[B\r", "2 ",
         ), hc.log.toList())
         assertTrue(hc.closed)
@@ -159,30 +182,65 @@ class CoreKeysTest {
     /** Another question can come at any step, and each way to know of it is enough. */
     @Test(timeout = 20_000) fun aChangeAtAnyStepBeforeTheKeysHoldsThem(): Unit = runBlocking {
         val asked = asking("npm test")
-        suspend fun tap(screen: String = asked, turn: Int = 9, changesOn: String? = null): Pair<Result<Unit>, List<String>> {
+        suspend fun tap(screen: String = asked, turn: Int = 9, turnNow: Int = turn, getFirst: Boolean = false, changesOn: String? = null): Pair<Result<Unit>, List<String>> {
             var seq = 9L
             val prompt = PanePrompt({ 50 }, { PanePrompt.Turn(AgentStatus.BLOCKED, seq) }) { Result.success(asked) }
             prompt.refresh()
             val shown = prompt.state as PanePrompt.State.Shown
             if (changesOn == "tap") seq++
-            val hc = Hc(screen = screen, turn = turn, on = { if (it == changesOn) seq++ })
+            val hc = Hc(screen = screen, turn = turn, turnNow = turnNow, getFirst = getFirst, on = { if (it == changesOn) seq++ })
             val result = prompt.send(QuickReply("1 Yes", "1"), shown, { true }, claude = true) { use ->
                 runCatching {
                     CoreSession(hc, "mobile").keys("t1") { keys ->
-                        use(PaneKeys({ lines -> runCatching { keys.read(lines) } }, keys.turn) { input, answers -> runCatching { keys.press(input, answers) } }).getOrThrow()
+                        use(keys.asPaneKeys()).getOrThrow()
                     }
                 }
             }
             return result to hc.log.filter { it != "1 credit" }.map { it.substringAfter("terminal.").substringBefore("\"") }
         }
-        assertEquals(listOf("attach", "read", "6 1", "2 "), tap().also { assertTrue(it.first.isSuccess) }.second)
+        for (getFirst in listOf(false, true)) assertEquals(listOf("attach", "read", "get", "6 1", "2 "), tap(getFirst = getFirst).also { assertTrue(it.first.isSuccess) }.second)
         val held = mapOf(
             "before the tap" to tap(changesOn = "tap"), "while attaching" to tap(changesOn = "attach"), "while reading" to tap(changesOn = "read"),
-            "known to the server" to tap(turn = 10), "on the screen" to tap(screen = asking("rm a")),
+            "known to the server" to tap(turn = 10),
+            "asked in the same words since the attach" to tap(turnNow = 10), "the same, told before the text" to tap(turnNow = 10, getFirst = true),
+            "on the screen" to tap(screen = asking("rm a")),
         )
         for ((step, tapped) in held) {
             assertTrue(step, tapped.first.exceptionOrNull() is PromptChangedException)
-            assertTrue("$step: ${tapped.second}", tapped.second.all { it == "attach" || it == "read" })
+            assertTrue("$step: ${tapped.second}", tapped.second.all { it == "attach" || it == "read" || it == "get" })
+        }
+    }
+
+    private fun CoreKeys.asPaneKeys() = PaneKeys({ lines -> runCatching { look(lines).let { PaneLook(it.text, it.turn, it.blocked) } } }) { input, answers ->
+        runCatching { press(input, answers) }
+    }
+
+    @Test(timeout = 20_000) fun withoutAFreshTurnTheAttachsCounts(): Unit = runBlocking {
+        suspend fun turn(hc: Hc) = CoreSession(hc, "mobile").keys("t1") { it.look(50).turn }
+        assertEquals(9L, turn(Hc(turnNow = null)))
+        assertEquals(9L, turn(Hc(refuseGet = true)))
+        assertEquals(10L, turn(Hc(turn = null, turnNow = 10)))
+        assertEquals(null, turn(Hc(turn = null)))
+    }
+
+    /** The app heard of no question, and the pane shows none that it knows. */
+    @Test(timeout = 20_000) fun anAgentThatSaysItWaitsGetsNoKeyThatCouldAnswer(): Unit = runBlocking {
+        val blocked = """{"state":"blocked","app":"claude"}"""
+        suspend fun tap(key: QuickReply, status: String?, statusNow: String? = status, refuseGet: Boolean = false): Pair<Result<Unit>, List<String>> {
+            val hc = Hc(screen = "Continue? (y/n)", status = status, statusNow = statusNow, refuseGet = refuseGet)
+            val prompt = PanePrompt({ 50 }) { error("read elsewhere") }
+            val result = prompt.send(key, null, { false }, claude = true) { use -> runCatching { CoreSession(hc, "mobile").keys("t1") { use(it.asPaneKeys()).getOrThrow() } } }
+            return result to hc.log.filter { it.startsWith("0 ") || it.startsWith("6 ") }
+        }
+        assertEquals(listOf("\r", "\u001b", "\u0003", "y", "n", "\u001b[Z").sorted(), AgentKeyReplies.map { it.input }.sorted())
+        for (key in AgentKeyReplies) {
+            val goes = listOf("0 ${key.input}")
+            for (tapped in listOf(tap(key, blocked), tap(key, blocked, refuseGet = true), tap(key, null, blocked), tap(key, blocked, null))) {
+                assertEquals(key.label, if (key.input in CancelInputs) goes else emptyList<String>(), tapped.second)
+                if (key.input !in CancelInputs) assertEquals(key.label, "Not sent: the agent is waiting on a question you can't see here.", tapped.first.exceptionOrNull()?.message)
+            }
+            // Missing, unknown, or not in a form that this app knows.
+            for (status in listOf(null, "null", """{"state":"pondering"}""", """{"state":"idle"}""", "[]", "7")) assertEquals("${key.label} $status", goes, tap(key, status).second)
         }
     }
 }
