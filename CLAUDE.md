@@ -70,6 +70,8 @@ lint/format tooling configured beyond `kotlin.code.style=official`. Dependencies
   text, presses Enter, and is refused while the agent asks something. Keys and answers go through a short attach without
   a size (`CoreSession.keys`), and an answer's prompt is checked on it right before the write. Don't use `terminal.keys`:
   it holds the keys until nobody has typed for about 3 s and then presses them into whatever is up.
+  The turn that an answer is checked against comes from a `terminal.get` sent right behind the `terminal.read`; Core
+  answers both at once, so match replies by id.
 - `Models.kt` holds the kotlinx.serialization models; decode with the shared lenient `herdrJson` instance.
 
 ### Connection layer (`connection/`)
