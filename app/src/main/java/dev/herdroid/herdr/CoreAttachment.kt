@@ -50,9 +50,6 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
     private val outgoing = Channel<Frame>(64)
     private val sizes = Channel<Frame>(Channel.CONFLATED)
     @Volatile
-    var reportsResize = false
-        private set
-    @Volatile
     private var stream = 0
     /** Core takes query replies as AUTOMATIC_INPUT (kind 6): both `hello` and the attach confirmed it. */
     @Volatile
@@ -150,7 +147,6 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         val reply = result(frame.bytes, 2)
         stream = reply.getValue("channel").jsonPrimitive.int
         require(stream != 0)
-        reportsResize = reply["resize_notifications"]?.jsonPrimitive?.booleanOrNull == true
         automaticInput = hello["features"]?.jsonArray?.any { it.jsonPrimitive.content == "automatic_input" } == true &&
             reply["automatic_input"]?.jsonPrimitive?.booleanOrNull == true
         return reply.getValue("terminal").jsonObject

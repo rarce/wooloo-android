@@ -174,7 +174,7 @@ class CoreSessionTest {
 
         assertEquals(1, arrangement.spaces.size)
         assertEquals("wooloo-mobile", arrangement.spaces[0].name)
-        assertEquals("Server", arrangement.spaces[0].tabNameOf("t1"))
+        assertEquals("Server", arrangement.spaces[0].tabs.single { "t1" in it.terminals }.name)
         assertEquals("/src/wooloo-mobile", arrangement.terminals[0].currentDirectory)
         assertEquals(listOf("nvim", "README.md"), arrangement.terminals[0].foregroundArgv)
         assertEquals(mapOf("herdr.pinned" to "1"), arrangement.terminals[0].labels)

@@ -1,6 +1,10 @@
 package dev.herdroid.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.data.HostProfile
 import dev.herdroid.ui.hosts.HostItem
@@ -245,5 +249,70 @@ class SessionSelectionTest {
         assertEquals("p1", opened)
         compose.onNodeWithContentDescription("Message reviewer").performClick()
         assertEquals("p1", replied)
+    }
+
+    @Test fun coreSnapshotRendersSpacesListWithMiniaturesAndNoSpaceActionsMenu() {
+        val appDoc = herdrJson.parseToJsonElement(
+            """
+            {
+              "spaces": [
+                {
+                  "id": "sp-1",
+                  "name": "contaflow",
+                  "tabs": [
+                    {
+                      "id": "tb-1",
+                      "root": {
+                        "type": "row",
+                        "children": [
+                          {"type": "block", "content": {"terminal": "t1"}},
+                          {"type": "block", "content": {"terminal": "t2"}}
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val terminals = listOf(
+            CoreSession.Terminal(
+                "t1", 80, 24,
+                labels = mapOf("herdr.seen" to "1"),
+                status = CoreSession.Status(state = "done", app = "claude-code"),
+                turn = 2,
+            ),
+            CoreSession.Terminal(
+                "t2", 80, 24,
+                status = CoreSession.Status(state = "working", app = "claude-code"),
+                turn = 1,
+            ),
+        )
+        val snapshot = CoreStructure.reconcileShared(appDoc, null, terminals).toSessionSnapshot("0.1.23")
+        var opened: String? = null
+
+        compose.setContent {
+            WoolooMobileTheme {
+                SpacesContent(
+                    snapshot = snapshot,
+                    onOpenSpace = { opened = it },
+                    onSpaceAction = null,
+                    details = { Box(Modifier.fillMaxWidth()) { Text("HostDetails") } },
+                )
+            }
+        }
+
+        compose.onNodeWithText("contaflow").assertIsDisplayed()
+        compose.onNodeWithText("Claude Code is done").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Active tab layout of contaflow").assertExists()
+        compose.onNodeWithContentDescription("Actions for contaflow").assertDoesNotExist()
+        val spaceRowBottom = compose.onNode(hasClickAction() and hasText("contaflow"))
+            .fetchSemanticsNode().boundsInRoot.bottom
+        val detailsTop = compose.onNodeWithText("HostDetails").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Expected 12.dp gap between Spaces and details, got ${detailsTop - spaceRowBottom}px",
+            detailsTop - spaceRowBottom >= with(compose.density) { 11.dp.toPx() })
+        compose.onNodeWithText("contaflow").performClick()
+        assertEquals("sp-1", opened)
     }
 }
