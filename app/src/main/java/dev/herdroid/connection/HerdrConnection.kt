@@ -319,7 +319,7 @@ class HerdrConnection(
         if (api != null) use(PaneKeys { input, _ -> action { sendText(paneId, input); Unit } })
         else coreAction {
             keys(paneId) { keys ->
-                use(PaneKeys({ lines -> probe { keys.look(lines).let { PaneLook(it.text, it.turn, it.blocked) } } }) { input, answers ->
+                use(PaneKeys({ lines -> probe { keys.look(lines).let { PaneLook(it.text, it.turn, it.blocked, it.working) } } }) { input, answers ->
                     probe { keys.press(input, answers) }
                 }).getOrThrow()
             }

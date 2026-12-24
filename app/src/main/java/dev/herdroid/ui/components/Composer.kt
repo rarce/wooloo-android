@@ -54,10 +54,13 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.VisualTransformation
@@ -96,6 +99,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -252,6 +256,13 @@ internal fun ComposerSheet(
     val focusOnOpen = remember { !shellWatching && !(isAgent && (answers.isNotEmpty() || readingPrompt)) }
     // The answers are the last question's, kept in their place.
     val readingAgain = readingPrompt && answers.isNotEmpty()
+    // Of what is in view of the question, and of the notices.
+    var questionAt by remember { mutableStateOf(Rect.Zero) }
+    var noticeAt by remember { mutableStateOf(Rect.Zero) }
+    // Nothing answers a question that a notice is over, until it goes.
+    val covered by remember { derivedStateOf { !questionAt.intersect(noticeAt).isEmpty } }
+    val asked = question != null || terminalExcerpt.isNotEmpty()
+    val questionCovered = answers.isNotEmpty() && asked && covered
     val canSend = (text.text.isNotBlank() || images.isNotEmpty()) && draft.preparing == 0 && !sending && !shellWatching && !draft.paneClosed
 
     ModalBottomSheet(
@@ -320,9 +331,11 @@ internal fun ComposerSheet(
                         ) {
                             if (answers.isNotEmpty()) {
                                 // The sheet covers the prompt: what it asks comes with its answers.
-                                question?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                                if (terminalExcerpt.isNotEmpty()) TerminalPromptExcerpt(terminalExcerpt)
-                                replies(answers) { !readingPrompt }
+                                if (asked) Column(Modifier.onGloballyPositioned { questionAt = it.boundsInWindow() }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    question?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                                    if (terminalExcerpt.isNotEmpty()) TerminalPromptExcerpt(terminalExcerpt)
+                                }
+                                replies(answers) { !readingPrompt && !questionCovered }
                             } else if (readingPrompt) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -341,7 +354,7 @@ internal fun ComposerSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.semantics { heading() },
                             )
-                            replies(agentKeyReplies(answers)) { !(unseenPrompt || checkingPane) || it.input in CancelInputs }
+                            replies(agentKeyReplies(answers)) { !(unseenPrompt || checkingPane || questionCovered) || it.input in CancelInputs }
                             if (unseenPrompt && !readingAgain) Text(
                                 "Enter, y, n and ⇧Tab are off: they could answer a question you can't see here.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -476,8 +489,13 @@ internal fun ComposerSheet(
                 }
             }
             // Over the sheet, not in it: its bottom stays, so a notice that took its own room would move every
-            // button as it comes and goes, and a tap would land on another answer.
-            Box(Modifier.matchParentSize()) { SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter)) }
+            // button as it comes and goes, and a tap would land on another answer. With a question at its other
+            // end, over the message field: what is asked can still be read while its answers are on.
+            Box(Modifier.matchParentSize().navigationBarsPadding().imePadding()) {
+                SnackbarHost(snackbar, Modifier
+                    .align(if (answers.isEmpty()) Alignment.TopCenter else Alignment.BottomCenter)
+                    .onGloballyPositioned { noticeAt = it.boundsInWindow() })
+            }
         }
     }
 }

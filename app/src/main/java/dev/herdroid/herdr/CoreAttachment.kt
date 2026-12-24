@@ -23,10 +23,13 @@ import java.nio.ByteOrder
 internal class CoreAttachRejectedException(message: String) : IOException(message)
 
 /**
- * The end of a terminal's output, as `terminal.read`, and what Core knew of it then: its `turn`, and whether it
- * said it was blocked, then or when it was attached.
+ * The end of a terminal's output, as `terminal.read`, and what Core knew of it then: its `turn` and its status's
+ * [state]. Each is the attach's only if Core doesn't tell a newer one.
  */
-internal class CoreLook(val text: String, val turn: Long?, val blocked: Boolean)
+internal class CoreLook(val text: String, val turn: Long?, val state: String?) {
+    val blocked get() = state == "blocked"
+    val working get() = state == "working"
+}
 
 /** A terminal attached only to press keys in it, once. */
 internal interface CoreKeys {
@@ -188,13 +191,12 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
                     // Refused, it leaves what the attach told.
                     else if (reply.answers(get)) now = reply["result"] as? JsonObject ?: JsonObject(emptyMap())
                 }
-                return CoreLook(text, now.turn() ?: info.turn(), now.blocked() || info.blocked())
+                return CoreLook(text, now.turn() ?: info.turn(), now.state() ?: info.state())
             }
 
             private fun JsonObject.turn() = (this["turn"] as? JsonPrimitive)?.longOrNull
 
-            private fun JsonObject.blocked() =
-                ((this["status"] as? JsonObject)?.get("state") as? JsonPrimitive)?.contentOrNull == "blocked"
+            private fun JsonObject.state() = ((this["status"] as? JsonObject)?.get("state") as? JsonPrimitive)?.contentOrNull
 
             override suspend fun press(input: String, answers: Boolean) {
                 // Core takes a digit that a person types for a draft, and holds the next message up to a minute.

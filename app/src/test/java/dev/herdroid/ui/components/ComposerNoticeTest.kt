@@ -1,5 +1,6 @@
 package dev.herdroid.ui.components
 
+import android.os.Looper
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.SnackbarDuration
@@ -12,6 +13,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -20,6 +23,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +39,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowDialog
 
 /** A button that moves as a finger comes down is another answer under it. */
 @RunWith(RobolectricTestRunner::class)
@@ -50,7 +58,7 @@ class ComposerNoticeTest {
     private var checking by mutableStateOf(false)
     private var offered by mutableStateOf(answers)
 
-    private fun open(fontScale: Float = 1f) {
+    private fun open(fontScale: Float = 1f, question: String = "Do you want to proceed?") {
         // The sheet is its own window, with the configuration's density: scale the font there.
         RuntimeEnvironment.setFontScale(fontScale)
         compose.setContent {
@@ -58,7 +66,7 @@ class ComposerNoticeTest {
                 scope = rememberCoroutineScope()
                 ComposerSheet("Message reviewer", AgentStatus.BLOCKED, true, onDismiss = {}, onQuickReply = { sent += it.label },
                     onSend = { _, _, _ -> Result.success(Unit) }, answers = offered.map { QuickReply(it, it.take(1)) },
-                    question = "Do you want to proceed?", drafts = drafts, draftKey = key, checkingPane = checking, snackbar = snackbar)
+                    question = question, drafts = drafts, draftKey = key, checkingPane = checking, snackbar = snackbar)
             }
         }
     }
@@ -100,6 +108,112 @@ class ComposerNoticeTest {
 
     @Test fun noNoticeMovesTheButtonsAtLargeText() = nothingMoves(2f)
 
+    /**
+     * What is asked can be read as long as something here would answer it, whatever the notice. A lower window is
+     * what the keyboard leaves of it.
+     */
+    private fun neverHidesWhatItAnswers(fontScale: Float, roomy: Boolean = false) {
+        val short = "Bash command\n  npm test\nDo you want to proceed?"
+        val long = "Bash command\n" + (1..12).joinToString("\n") { "  rm -rf build/output-$it &&" } + "\nDo you want to proceed?"
+        var asked by mutableStateOf(short)
+        RuntimeEnvironment.setFontScale(fontScale)
+        compose.setContent {
+            WoolooMobileTheme {
+                scope = rememberCoroutineScope()
+                ComposerSheet("Message reviewer", AgentStatus.BLOCKED, true, onDismiss = {}, onQuickReply = { sent += it.label },
+                    onSend = { _, _, _ -> Result.success(Unit) }, answers = offered.map { QuickReply(it, it.take(1)) },
+                    question = asked, drafts = drafts, draftKey = key, snackbar = snackbar)
+            }
+        }
+        val answering = answers + listOf("⏎ Enter", "⇧Tab")
+        for (question in listOf(short, long)) {
+            compose.runOnIdle { asked = question }
+            val before = places()
+            val longest = "word ".repeat(120).trim()
+            for (text in listOf("Sent 1 Yes to reviewer", PromptChangedException().message!!, UnseenPromptException.Found().message!!,
+                failedMessageNotice("a reviewer with a long name", "word ".repeat(60), false), longest)) {
+                notice(text)
+                val over = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                val read = compose.onNodeWithText(question).fetchSemanticsNode().boundsInRoot
+                if (!over.intersect(read).isEmpty) {
+                    assertTrue("covered by $text", !roomy || question == long || text == longest)
+                    answering.forEach { compose.onNodeWithText(it).assertIsNotEnabled() }
+                } else if (over.top - NOTICE_MARGIN >= read.bottom) answering.forEach { compose.onNodeWithText(it).assertIsEnabled() }
+                listOf("Esc", "Ctrl‑C").forEach { compose.onNodeWithText(it).assertIsEnabled() }
+                assertEquals("with: $text", before, places())
+                dismiss()
+                answering.forEach { compose.onNodeWithText(it).assertIsEnabled() }
+                assertEquals("after: $text", before, places())
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h700dp") fun theQuestionIsNeverHiddenWithItsAnswersOn() = neverHidesWhatItAnswers(1f, roomy = true)
+
+    @Test @Config(qualifiers = "w320dp-h319dp") fun norWithTheKeyboard() = neverHidesWhatItAnswers(1f)
+
+    @Test @Config(qualifiers = "w320dp-h700dp") fun norAtLargeText() = neverHidesWhatItAnswers(2f)
+
+    @Test @Config(qualifiers = "w320dp-h319dp") fun norAtLargeTextWithTheKeyboard() = neverHidesWhatItAnswers(2f)
+
+    @Test @Config(qualifiers = "w320dp-h319dp") fun theLongestFailedMessageFitsOverTheKeyboardAtLargeText() {
+        open(2f)
+        val reasons = listOf("Delivery unconfirmed. Check the terminal output before sending again.", "word ".repeat(60), "No such file: /home/tester/.cache/herdr/uploads/2026-12-24/screenshot-of-the-settings.png",
+            "Couldn't store screenshot-2026.png on the machine", "considerable misunderstandings notwithstanding ".repeat(4))
+        for (closed in listOf(true, false)) for (name in listOf("reviewer", "a reviewer with a long name", "auth-refactor-service-worker")) for (reason in reasons) {
+            val text = failedMessageNotice(name, reason, closed)
+            notice(text)
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertTrue("$text: ${layouts.single().multiParagraph.height} in ${layouts.single().size}",
+                layouts.single().run { multiParagraph.height <= size.height })
+            dismiss()
+        }
+    }
+
+    private fun boundsOf(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).getBoundsInRoot()
+
+    /** Over the title, not over what is being typed; with a question, over the message field and not over that. */
+    @Test @Config(qualifiers = "w320dp-h700dp") fun withoutAnswersANoticeStaysAtTheTop() {
+        open()
+        val text = "Sent Esc to reviewer"
+        for (nothingAsked in listOf(true, false)) {
+            compose.runOnIdle { offered = if (nothingAsked) emptyList() else answers }
+            notice(text)
+            val at = boundsOf(text)
+            val keys = boundsOf("Esc")
+            if (nothingAsked) assertTrue("$at above $keys", at.bottom < keys.top) else assertTrue("$at below $keys", at.top > keys.bottom)
+            dismiss()
+        }
+    }
+
+    /** The sheet's window goes on under both. */
+    @Test @Config(qualifiers = "w320dp-h700dp") fun aNoticeStaysAboveTheKeyboardAndTheNavigationBar() {
+        open()
+        val text = "Sent 1 Yes to reviewer"
+        notice(text)
+        for ((bar, keyboard) in listOf(0 to 0, 48 to 0, 48 to 260)) {
+            compose.runOnIdle {
+                ViewCompat.dispatchApplyWindowInsets(
+                    ShadowDialog.getLatestDialog().window!!.decorView,
+                    WindowInsetsCompat.Builder()
+                        .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, bar))
+                        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                        .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0)
+                        .build(),
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            compose.waitForIdle()
+            val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+            val bottom = node.positionOnScreen.y + node.size.height
+            val free = 700 - maxOf(bar, keyboard)
+            // Its own margin, and no more room than that.
+            assertTrue("$bottom, with $free free", bottom <= free - NOTICE_MARGIN / 2 && bottom > free - 2 * NOTICE_MARGIN)
+        }
+    }
+
     /** What it covers can't be seen, so it can't be pressed either. */
     @Test fun aNoticeOverAnAnswerTakesTheTap() {
         open(2f)
@@ -136,3 +250,6 @@ class ComposerNoticeTest {
         assertTrue("another answer came under the finger", overAnother > 0)
     }
 }
+
+/** Around the text of one, in px at the tests' density of 1. */
+private const val NOTICE_MARGIN = 26

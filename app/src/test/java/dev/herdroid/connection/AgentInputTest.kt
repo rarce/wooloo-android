@@ -24,6 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
 
 /** What a message and a key ask of each server. */
@@ -43,19 +44,23 @@ class AgentInputTest {
         ))
     }
 
-    private fun answering(line: String) = object : CommandChannel {
-        override val stdout = (line + "\n").byteInputStream()
+    private fun answering(line: String) = answering((line + "\n").toByteArray())
+
+    private fun answering(bytes: ByteArray) = object : CommandChannel {
+        override val stdout = bytes.inputStream()
         override val stderr = byteArrayOf().inputStream()
         override val stdin = asked
         override val isOpen = true
         override fun close() = Unit
     }
 
-    private fun core(line: String) = connection().also {
+    private fun core(line: String) = core((line + "\n").toByteArray())
+
+    private fun core(bytes: ByteArray) = connection().also {
         val shell = object : RemoteShell {
             override val isConnected = true
             override fun close() = Unit
-            override suspend fun exec(command: String) = answering(line)
+            override suspend fun exec(command: String) = answering(bytes)
         }
         @Suppress("UNCHECKED_CAST")
         (HerdrConnection::class.java.getDeclaredField("_core").apply { isAccessible = true }.get(it) as MutableStateFlow<CoreSession?>)
@@ -75,6 +80,27 @@ class AgentInputTest {
         val refused = core("""{"jsonrpc":"2.0","id":1,"error":{"message":"no"}}""").withPaneKeys("t1") { error("not attached") }
         assertTrue("$refused", refused.exceptionOrNull() is KeysNotSentException)
         assertTrue(asked.toString(), "\"framed\":true" in asked.toString() && "terminal.send" !in asked.toString())
+    }
+
+    /** Whoever checks a key before it goes needs all that Core tells with the text. */
+    @Test fun aLookAtCoreTellsTheAgentsState(): Unit = runBlocking {
+        for (state in listOf("working", "blocked", "idle")) {
+            val replies = ByteArrayOutputStream()
+            DataOutputStream(replies).run {
+                writeBytes("""{"id":1,"result":{"generation":1,"framed":true}}""" + "\n")
+                for (reply in listOf(
+                    """{"id":2,"result":{"channel":5,"terminal":{"cols":80,"rows":24,"turn":6}}}""",
+                    """{"id":3,"result":{"text":"the screen"}}""",
+                    """{"id":4,"result":{"cols":80,"rows":24,"turn":7,"status":{"state":"$state"}}}""",
+                ).map { it.toByteArray() }) {
+                    writeInt(0); writeByte(0); writeInt(Integer.reverseBytes(reply.size)); write(reply)
+                }
+            }
+            var look: PaneLook? = null
+            val used = core(replies.toByteArray()).withPaneKeys("t1") { keys -> keys.look!!(50).map { look = it } }
+            assertTrue("$used", used.isSuccess)
+            assertEquals(state, listOf("the screen", 7L, state == "blocked", state == "working"), look!!.run { listOf(text, seq, blocked, working) })
+        }
     }
 
     @Test fun aMessageRefusedForAQuestionSaysSo(): Unit = runBlocking {

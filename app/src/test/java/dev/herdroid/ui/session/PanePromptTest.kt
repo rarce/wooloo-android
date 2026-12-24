@@ -392,6 +392,12 @@ class PanePromptTest {
             assertEquals(null, prompt.old)
             next(Result.success(asking("npm test")))
         }
+        // What that read ended with is over too, for the next one.
+        refresh = launch { prompt.refresh() }
+        testScheduler.runCurrent()
+        assertEquals(PanePrompt.State.Reading, prompt.state)
+        assertEquals(null, prompt.old)
+        next(Result.success(asking("npm test")))
         val tap = async { prompt.send(yes, prompt.state as PanePrompt.State.Shown, { true }, open = pressing { Result.success(Unit) }) }
         next(Result.success(asking("npm test")))
         assertTrue(tap.await().isSuccess)

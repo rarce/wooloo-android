@@ -210,6 +210,21 @@ class ComposerDraftsTest {
             failedMessageNotice("reviewer", "offline", true))
     }
 
+    @Test fun aLongNoticeKeepsItsReason() {
+        val unconfirmed = "Delivery unconfirmed. Check the terminal output before sending again."
+        assertEquals("Message to reviewer failed: Delivery unconfirmed. Check the terminal output before… Draft kept.",
+            failedMessageNotice("reviewer", unconfirmed, false))
+        assertEquals("Message to a reviewer with… failed: Delivery unconfirmed. Check the terminal output… Draft kept.",
+            failedMessageNotice("a reviewer with a long name", unconfirmed, false))
+        assertEquals("Message to reviewer failed: Couldn't store image.png on the machine: no… Pane closed, draft gone.",
+            failedMessageNotice("reviewer", "Couldn't store image.png on the machine:\n  no space left on the device, which is full.", true))
+        for (reason in listOf("word ".repeat(200), "x".repeat(900), "🙂".repeat(300))) for (name in listOf("r", "🙂".repeat(40))) for (closed in listOf(true, false)) {
+            val notice = failedMessageNotice(name, reason, closed)
+            assertTrue(notice, notice.length in 80..100 && reason.take(30) in notice)
+            assertEquals(notice, notice.encodeToByteArray().decodeToString())
+        }
+    }
+
     private fun assertClosedPane(image: File) {
         compose.onNodeWithText("This pane closed", substring = true).assertExists()
         compose.onNodeWithText("still here").assertExists()
