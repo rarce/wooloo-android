@@ -193,7 +193,7 @@ Light-mode state colors are herdr's Catppuccin Latte hues, darkened so that work
 
 ## Typography
 
-Atkinson Hyperlegible Next is the app face at weights 400, 500, and 700. Use the Material roles for headings, row titles, body copy, labels, and actions. Use Atkinson Hyperlegible Mono for technical strings such as paths and host details. The terminal grid uses Android’s system monospace with its own user-adjustable sizing. [`Theme.kt`](app/src/main/java/dev/herdroid/ui/theme/Theme.kt) · [`TerminalView.kt`](app/src/main/java/dev/herdroid/terminal/TerminalView.kt)
+Atkinson Hyperlegible Next is the app face at weights 400, 500, and 700. Use the Material roles for headings, row titles, body copy, labels, and actions. Use Atkinson Hyperlegible Mono for technical strings such as paths and host details. The terminal grid uses Android’s system monospace with its own user-adjustable sizing. The text size preview in Settings uses that same font. [`Theme.kt`](app/src/main/java/dev/herdroid/ui/theme/Theme.kt) · [`TerminalView.kt`](app/src/main/java/dev/herdroid/terminal/TerminalView.kt)
 
 | Role | Use |
 | --- | --- |
@@ -240,7 +240,7 @@ Grouped lists and the terminal use tonal surfaces, fine dividers, and outlines t
 
 **Host key dialog.** A first key asks `Trust this machine?`, with `Trust & connect` as the filled button. A changed key uses the error-colored warning icon, shows both fingerprints, and makes `Cancel` the filled button. `Trust new key` is an error-colored text button. Back and outside taps refuse the key. [`PromptDialogs.kt`](app/src/main/java/dev/herdroid/ui/components/PromptDialogs.kt)
 
-**Settings.** One column of readable width, under the headings Terminal, Alerts, Help, Updates and About. Updates appears only in builds that update themselves. Help has the offline `How it works` screen and the demo machine. Privacy opens directly, and `Licenses` lists the app's license and every third-party notice. [`SettingsScreen.kt`](app/src/main/java/dev/herdroid/ui/SettingsScreen.kt) · [`HelpScreen.kt`](app/src/main/java/dev/herdroid/ui/HelpScreen.kt)
+**Settings.** One column of readable width, under the headings Terminal, Agent status, Help, Updates and About. The rows of each section share one rounded surface, as in the other grouped lists. Agent status holds the distinct status symbols and the notifications. Updates appears only in builds that update themselves. Help has the offline `How it works` screen and the demo machine. Privacy opens directly, and `Licenses` lists the app's license and every third-party notice. [`SettingsScreen.kt`](app/src/main/java/dev/herdroid/ui/SettingsScreen.kt) · [`HelpScreen.kt`](app/src/main/java/dev/herdroid/ui/HelpScreen.kt)
 
 ## Do's and Don'ts
 
