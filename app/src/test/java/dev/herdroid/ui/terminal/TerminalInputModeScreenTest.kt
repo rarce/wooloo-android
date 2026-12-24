@@ -181,6 +181,19 @@ class TerminalInputModeScreenTest {
         assertMode(COMMAND)
     }
 
+    /** Recreated with no snapshot yet, as after the app was away: the pane keeps its agent's Prose. */
+    @Test fun theLastKnownKindSurvivesARecreationWithoutASnapshot() {
+        val restoration = StateRestorationTester(compose)
+        publish(snapshot())
+        restoration.setContent { TerminalScreen(profile.id, "p1", {}, {}, { _, _ -> }, {}) }
+        compose.waitForIdle()
+        assertMode(PROSE)
+        publish(null)
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertMode(PROSE)
+    }
+
     /** The screen recreated in the same process keeps the choice; a new process forgets it. */
     @Test fun aChoiceLastsUntilTheProcessEnds() {
         val restoration = StateRestorationTester(compose)

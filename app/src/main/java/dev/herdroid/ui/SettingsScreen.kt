@@ -309,5 +309,6 @@ internal val InputSettingLabels = listOf(
     TerminalInputSetting.PROSE to "Always Prose",
 )
 
+/** Rows lie on their group's surface. */
 @Composable
 internal fun settingsItemColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
