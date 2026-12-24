@@ -25,11 +25,13 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 /** When a field's keyboard is asked for again, and above all when it isn't. */
 @RunWith(RobolectricTestRunner::class)
@@ -41,6 +43,8 @@ class KeyboardRecoveryTest {
     private var windowFocused by mutableStateOf(true)
     private var first by mutableStateOf(TextFieldValue("some text", TextRange(2, 6)))
     private var second by mutableStateOf(TextFieldValue(""))
+
+    @Before fun notSeenWithKeys() { shownWithKeys = false }
 
     private fun show(keys: Int = Configuration.KEYBOARD_NOKEYS) {
         compose.mainClock.autoAdvance = false
@@ -65,7 +69,16 @@ class KeyboardRecoveryTest {
     }
 
     private fun focusOn(tag: String) { compose.onNodeWithTag(tag).requestFocus(); after(100) }
-    private fun after(ms: Long) = compose.mainClock.advanceTimeBy(ms)
+    /** Both clocks: the composition's, and the real time of the main thread, which the wait follows. */
+    private fun after(ms: Long) {
+        var left = ms
+        while (left > 0) {
+            val step = minOf(left, 16L)
+            compose.mainClock.advanceTimeBy(step)
+            ShadowLooper.idleMainLooper(step, java.util.concurrent.TimeUnit.MILLISECONDS)
+            left -= step
+        }
+    }
     /** What was asked since the last call. */
     private fun asked() = compose.runOnIdle { asked.toList().also { asked.clear() } }
 
@@ -123,6 +136,37 @@ class KeyboardRecoveryTest {
         focusOn("first")
         after(20_000)
         assertEquals(emptyList<String>(), asked())
+    }
+
+    /** As on an emulator with keys, which shows the keyboard all the same. */
+    @Test fun withKeysOnceSeenWithThem() {
+        show(keys = Configuration.KEYBOARD_QWERTY)
+        compose.runOnIdle { visible = true }
+        focusOn("first")
+        focusOn("button")
+        compose.runOnIdle { visible = false }
+        focusOn("second")
+        after(KEYBOARD_WAIT_MS + KEYBOARD_PAUSE_MS + 200)
+        assertEquals(listOf("hide", "show"), asked())
+    }
+
+    @Test fun seenWithoutKeysDoesNotCountForKeys() {
+        show()
+        compose.runOnIdle { visible = true }
+        focusOn("first")
+        focusOn("button")
+        compose.runOnIdle { visible = false }
+        assertEquals(false, shownWithKeys)
+    }
+
+    /** A composition's clock can run slower than real time, as in a Compose test on a device. */
+    @Test fun theWaitIsInRealTime() {
+        show()
+        focusOn("first")
+        compose.mainClock.advanceTimeBy(20_000)
+        assertEquals("not by the composition's clock", emptyList<String>(), asked())
+        ShadowLooper.idleMainLooper(KEYBOARD_WAIT_MS + KEYBOARD_PAUSE_MS + 200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(listOf("hide", "show"), asked())
     }
 
     @Test fun nothingOnceTheFieldLostTheFocus() {

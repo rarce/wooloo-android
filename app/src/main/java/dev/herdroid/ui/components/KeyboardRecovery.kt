@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -28,8 +29,12 @@ import kotlinx.coroutines.launch
  * and asking again brings it.
  *
  * A field asks when it starts taking text, so this is once each time, and over when it stops. A keyboard that
- * was seen since is never asked for again: the user closed it. Nor is one that may be absent on purpose, with
- * keys attached, nor before Android 11, which can't tell whether it is there.
+ * was seen since is never asked for again: the user closed it. Nor before Android 11, which can't tell whether
+ * it is there. With keys attached, only once this process has seen it on the screen with them: otherwise it may
+ * be turned off on purpose. Android's own setting for that doesn't tell: an emulator with keys read 0 there and
+ * showed the keyboard all the same.
+ *
+ * The wait is in real time, on the main thread: in a Compose test the composition's clock runs slower than that.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -56,12 +61,14 @@ internal fun RecoverLostKeyboard(visible: () -> Boolean?, content: @Composable (
     val interceptor = remember {
         PlatformTextInputInterceptor { request, next ->
             coroutineScope {
-                launch {
+                launch(Dispatchers.Main) {
                     repeat((KEYBOARD_WAIT_MS / KEYBOARD_POLL_MS).toInt()) {
-                        if (seen() != false) return@launch
+                        val now = seen()
+                        if (now == true && keys) shownWithKeys = true
+                        if (now != false) return@launch
                         delay(KEYBOARD_POLL_MS)
                     }
-                    if (seen() != false || keys || !window.isWindowFocused) return@launch
+                    if (seen() != false || (keys && !shownWithKeys) || !window.isWindowFocused) return@launch
                     Log.w("Keyboard", "It never came: asking again")
                     keyboard?.hide()
                     // At once, it stayed away in one of the cases seen.
@@ -74,6 +81,9 @@ internal fun RecoverLostKeyboard(visible: () -> Boolean?, content: @Composable (
     }
     InterceptPlatformTextInput(interceptor, content)
 }
+
+/** Whether this process has seen the keyboard on the screen while keys were attached. */
+@Volatile internal var shownWithKeys = false
 
 /**
  * Opening it took some 350 ms on an emulator and at most 1.8 s in 739 times; with the emulator held up at
