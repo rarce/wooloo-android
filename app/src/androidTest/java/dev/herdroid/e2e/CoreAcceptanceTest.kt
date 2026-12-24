@@ -291,7 +291,7 @@ class CoreAcceptanceTest {
                 assertTrue("offline until the network is back", connection.status.value != ConnectionStatus.Connected)
                 relay.restore()
                 untilOnScreen("the terminal back by itself") { live(connection) && connection.core.value !== before }
-                assertTrue(keyboard().types("F >> ~/typed; echo END >> ~/typed\r"))
+                assertTrue(keyboard().types("F >> ${output("typed")}; echo END >> ${output("typed")}\r"))
                 untilOnScreen("END in the file") { "END" in runBlocking { machine.file("typed") } }
                 assertEquals(listOf("HALF", "END"), machine.file("typed"))
                 assertFalse("a keyboard types into an offline terminal", taken)
@@ -309,7 +309,7 @@ class CoreAcceptanceTest {
         val terminal = checkNotNull(connection.core.value).newTerminal()
         val shell = connection.open(terminal, 80, 24)
         // An agent, to Core and the app, that writes down each line that it gets.
-        shell.type("bash -c 'printf \"\\033]7501;state=idle:app=claude\\007AGENT_%s\\n\" READY; while read -r line; do echo \"\$line\" >> ~/got; done'\r")
+        shell.type("bash -c 'printf \"\\033]7501;state=idle:app=claude\\007AGENT_%s\\n\" READY; while read -r line; do echo \"\$line\" >> ${output("got")}; done'\r")
         shell.shows("AGENT_READY")
         shell.stream.close()
         other { machine ->
@@ -323,6 +323,9 @@ class CoreAcceptanceTest {
             ui.onNodeWithContentDescription("Compose prompt").performClick()
             ui.waitUntil(30_000) { ui.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
             ui.onNode(hasSetTextAction()).performTextInput("held message")
+            // Core's minute counts from the last key, and getting here can take long.
+            peer.type("s")
+            peer.shows("peer drafts")
             ui.onNodeWithContentDescription("Send").performClick()
             val sent = SystemClock.elapsedRealtime()
             val clock = ui.mainClock.currentTime
@@ -396,9 +399,12 @@ class CoreAcceptanceTest {
         }
     }
 
-    /** The lines of [name] in the home directory, none without that file. */
+    /** This session's own file: the home directory is the same for every test of a run. */
+    private fun output(name: String) = "~/$name-${profile.session}"
+
+    /** The lines of [output], none without that file. */
     private suspend fun SshSession.file(name: String): List<String> {
-        val channel = exec("cat ~/$name 2>/dev/null")
+        val channel = exec("cat ${output(name)} 2>/dev/null")
         return try {
             channel.channelIo { channel.stdout.readBytes() }.decodeToString().lines().filter { it.isNotEmpty() }
         } finally {
