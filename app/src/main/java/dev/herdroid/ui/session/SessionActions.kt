@@ -34,9 +34,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import dev.herdroid.connection.ConnectionStatus
+import dev.herdroid.connection.PaneKeys
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
+import dev.herdroid.herdr.KeysNotSentException
+import dev.herdroid.herdr.KeysUnconfirmedException
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
@@ -131,7 +134,7 @@ internal fun SessionOverlays(
     drafts: ComposerDrafts = ComposerDrafts.shared,
     readPane: suspend (paneId: String, lines: Int) -> Result<String> = connection::readPane,
     screenRows: (SessionSnapshot?, paneId: String) -> Int = ::paneRows,
-    sendQuickReply: suspend (paneId: String, input: String) -> Result<Unit> = connection::sendQuickReply,
+    withPaneKeys: suspend (paneId: String, use: suspend (PaneKeys) -> Result<Unit>) -> Result<Unit> = connection::withPaneKeys,
 ) {
     val act = ui.act
     val scope = rememberCoroutineScope()
@@ -164,7 +167,9 @@ internal fun SessionOverlays(
         val blocked = agent.agentStatus == AgentStatus.BLOCKED
         val pane = snapshot?.pane(agent.paneId)
         val prompt = remember(connection) {
-            PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }) { lines -> readPane(opened.paneId, lines) }
+            PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }, turn = {
+                connection.snapshot.value?.agentFor(opened.paneId)?.let { PanePrompt.Turn(it.agentStatus, it.stateChangeSeq) }
+            }) { lines -> readPane(opened.paneId, lines) }
         }
         LaunchedEffect(prompt, blocked, agent.stateChangeSeq, status == ConnectionStatus.Connected) {
             if (blocked) prompt.refresh() else prompt.forget()
@@ -209,12 +214,13 @@ internal fun SessionOverlays(
                     // snackbar no host shows never returns: use whichever host is up now.
                     // The agent may have asked something since what is on screen was drawn.
                     fun waiting() = (connection.snapshot.value?.agentFor(opened.paneId) ?: agent).agentStatus == AgentStatus.BLOCKED
-                    prompt.send(reply, shown, ::waiting, claude) { sendQuickReply(agent.paneId, it) }.onSuccess {
+                    prompt.send(reply, shown, ::waiting, claude) { withPaneKeys(agent.paneId, it) }.onSuccess {
                         if (blocked) launch { prompt.refresh() }
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
                         ui.visibleSnackbar.showReplyFailed(
-                            if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException) it.message.orEmpty()
+                            if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException ||
+                                it is KeysNotSentException || it is KeysUnconfirmedException) it.message.orEmpty()
                             else "Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }

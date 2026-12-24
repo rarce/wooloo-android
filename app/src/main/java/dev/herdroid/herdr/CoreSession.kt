@@ -21,6 +21,18 @@ import java.net.SocketTimeoutException
 
 class CoreRpcException(val kind: String?, message: String) : IOException(message)
 
+/** The server refused a message, as [agent] is asking something that it could answer. */
+class AgentAskingException(agent: String) : IOException("$agent is waiting for an answer, so nothing was sent.")
+
+/** Nothing was pressed. */
+class KeysNotSentException(why: String, cause: Throwable? = null) : IOException("Not sent: $why", cause)
+
+/** The keys may have been pressed: never press them again on its account. */
+class KeysUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED, cause)
+
+private const val UNCONFIRMED = "Delivery unconfirmed. Check the terminal output before sending again."
+private const val KEYS_LIMIT_MS = 5_000L
+
 /** JSON-RPC client for `herdr-core`, reusing one SSH exec channel across calls. */
 class CoreSession(private val ssh: RemoteShell, private val session: String) {
     private class RpcConnection(
@@ -156,7 +168,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         retryable = retryable,
         timeoutMs = timeoutMs,
         timeoutMessage = if (method == "terminal.send") {
-            "Delivery unconfirmed. Check the terminal output before sending again."
+            UNCONFIRMED
         } else {
             "Core request timed out"
         },
@@ -357,6 +369,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         put("lines", lines)
     }, retryable = true).getValue("text").jsonPrimitive.content
 
+    /** Pastes [text] and presses Enter: for a message or a command, not for keys. Refused while the program asks something. */
     suspend fun send(terminal: String, text: String) {
         if (closed) throw IOException("Core session closed")
         // Core can wait up to a minute for another viewer to finish their draft. Run on a
@@ -371,7 +384,49 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             } finally {
                 withContext(NonCancellable) { conn.channel.closeBounded() }
             }
-        } ?: throw SocketTimeoutException("Delivery unconfirmed. Check the terminal output before sending again.")
+        } ?: throw SocketTimeoutException(UNCONFIRMED)
+    }
+
+    /**
+     * [use]s [terminal] attached for keys, also while its program asks something. Attached before [use] looks at
+     * it a last time, so that little passes between that and the keys. On its own channel, closed after.
+     */
+    internal suspend fun <T> keys(terminal: String, use: suspend (CoreKeys) -> T): T {
+        if (closed) throw KeysNotSentException("not connected.")
+        var channel: CommandChannel? = null
+        try {
+            val keys = notSent("the terminal can't be reached") {
+                withTimeoutOrNull(KEYS_LIMIT_MS) {
+                    CoreAttachment(ssh.exec(RemoteCommand.coreConnect(session)).also { channel = it }, observing = false).openKeys(terminal)
+                } ?: throw IOException("timed out")
+            }
+            return use(object : CoreKeys {
+                override val turn = keys.turn
+                override suspend fun read(lines: Int) = notSent("the pane can't be read") {
+                    withTimeoutOrNull(KEYS_LIMIT_MS) { keys.read(lines) } ?: throw IOException("timed out")
+                }
+                // To its end, also if the screen that asked goes away: a key half way may be pressed or not.
+                override suspend fun press(input: String, answers: Boolean) = withContext(NonCancellable) {
+                    try {
+                        withTimeoutOrNull(KEYS_LIMIT_MS) { keys.press(input, answers) } ?: throw IOException("timed out")
+                    } catch (e: Exception) {
+                        throw KeysUnconfirmedException(e)
+                    }
+                }
+            })
+        } finally {
+            withContext(NonCancellable) { channel?.closeBounded() }
+        }
+    }
+
+    private suspend fun <T> notSent(why: String, block: suspend () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: HerdrNotFoundException) {
+        throw e
+    } catch (e: Exception) {
+        throw KeysNotSentException("$why (${e.message}).", e)
     }
 
     suspend fun newTerminal(): String = call("terminal.run", buildJsonObject {
