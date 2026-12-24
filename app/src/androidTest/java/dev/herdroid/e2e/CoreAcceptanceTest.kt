@@ -271,26 +271,31 @@ class CoreAcceptanceTest {
             untilOnScreen("a live terminal") { app.connections.get(profile.id)?.let(::live) == true }
             val connection = checkNotNull(app.connections.get(profile.id))
             val before = connection.core.value
-            var keyboard = keyboard()
-            assertTrue(keyboard.types("echo HA"))
+            assertTrue(keyboard().types("echo HA"))
             untilOnScreen("echo HA") { "echo HA" in terminalText() }
-            // Nobody knows whether this one got there. It must not be typed again.
-            keyboard = keyboard()
-            assertTrue(keyboard.types("L"))
-            relay.cut()
-            waitForText("Offline")
-            // The app has tried again before the network is back. Late, the ^C would take away what was half typed.
-            ui.waitUntil(30_000) { relay.refused > 0 }
-            assertFalse(keyboard.types("LOST"))
-            ui.onNodeWithContentDescription("Control C").performScrollTo().performClick()
-            assertTrue("offline until the network is back", connection.status.value != ConnectionStatus.Connected)
-            relay.restore()
-            untilOnScreen("the terminal back by itself") { live(connection) && connection.core.value !== before }
-            assertTrue(keyboard().types("F >> ~/typed; echo END >> ~/typed\r"))
             other { machine ->
+                val watcher = Screen(CoreTerminalStream.open(machine, scope, profile.session, terminal, 80, 24, readOnly = true))
+                watcher.shows("echo HA")
+                // It gets there, but the app can't know. It must not be typed again.
+                relay.dropReplies()
+                val keyboard = keyboard()
+                assertTrue(keyboard.types("L"))
+                watcher.shows("echo HAL")
+                assertFalse("echo HAL" in terminalText())
+                relay.cut()
+                waitForText("Offline")
+                untilOnScreen("another try before the network is back") { relay.refused > 0 }
+                val taken = keyboard.types("LOST")
+                // Late, it would take away what was half typed.
+                ui.onNodeWithContentDescription("Control C").performScrollTo().performClick()
+                assertTrue("offline until the network is back", connection.status.value != ConnectionStatus.Connected)
+                relay.restore()
+                untilOnScreen("the terminal back by itself") { live(connection) && connection.core.value !== before }
+                assertTrue(keyboard().types("F >> ~/typed; echo END >> ~/typed\r"))
                 untilOnScreen("END in the file") { "END" in runBlocking { machine.file("typed") } }
-                val typed = machine.file("typed")
-                assertTrue("typed: $typed", typed == listOf("HALF", "END") || typed == listOf("HAF", "END"))
+                assertEquals(listOf("HALF", "END"), machine.file("typed"))
+                assertFalse("a keyboard types into an offline terminal", taken)
+                watcher.stream.close()
             }
         }
     }
@@ -320,7 +325,11 @@ class CoreAcceptanceTest {
             ui.onNode(hasSetTextAction()).performTextInput("held message")
             ui.onNodeWithContentDescription("Send").performClick()
             val sent = SystemClock.elapsedRealtime()
+            val clock = ui.mainClock.currentTime
             do {
+                // What the sheet started, its time limits included, goes by the test's clock, which stands still by itself.
+                val behind = SystemClock.elapsedRealtime() - sent - (ui.mainClock.currentTime - clock)
+                if (behind > 0) ui.mainClock.advanceTimeBy(behind)
                 ui.waitForIdle()
                 // Neither gone, as when it was delivered, nor ready to be sent again, as when it failed.
                 ui.onNode(hasSetTextAction() or hasText("held message")).assertIsNotEnabled()
@@ -402,6 +411,7 @@ class CoreAcceptanceTest {
         private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         private val open = mutableSetOf<Socket>()
         private var down = false
+        @Volatile private var dropping = false
         @Volatile var refused = 0
             private set
         val port get() = server.localPort
@@ -422,8 +432,8 @@ class CoreAcceptanceTest {
                 if (synchronized(open) { app !in open }) return
                 machine.connect(InetSocketAddress(host, target), 10_000)
                 listOf(app, machine).forEach { it.tcpNoDelay = true }
-                thread(isDaemon = true) { pass(machine, app) }
-                pass(app, machine)
+                thread(isDaemon = true) { pass(machine, app) { !dropping } }
+                pass(app, machine) { true }
             } catch (_: IOException) {
             } finally {
                 app.close()
@@ -431,14 +441,21 @@ class CoreAcceptanceTest {
             }
         }
 
-        private fun pass(from: Socket, to: Socket) = try {
-            from.getInputStream().copyTo(to.getOutputStream())
-            Unit
+        private fun pass(from: Socket, to: Socket, passes: () -> Boolean) = try {
+            val buffer = ByteArray(16_384)
+            while (true) {
+                val count = from.getInputStream().read(buffer)
+                if (count < 0) break
+                if (passes()) to.getOutputStream().write(buffer, 0, count)
+            }
         } catch (_: IOException) {
         } finally {
             from.close()
             to.close()
         }
+
+        /** Until the [cut], what the app sends still gets there. */
+        fun dropReplies() { dropping = true }
 
         fun cut() = synchronized(open) {
             down = true
@@ -446,7 +463,10 @@ class CoreAcceptanceTest {
             open.clear()
         }
 
-        fun restore() = synchronized(open) { down = false }
+        fun restore() = synchronized(open) {
+            dropping = false
+            down = false
+        }
 
         override fun close() {
             server.close()
