@@ -16,15 +16,19 @@ The script installs both APKs on the emulator. It creates a temporary Ubuntu con
 | --- | --- |
 | `aTerminalTakesInputAndItsSize` | Through the app's own connection: input, `stty size` before and after a resize, a 400,000-byte burst, Ctrl-C, closing and attaching again. |
 | `aWatcherFollowsWhoControlsTheTerminal` | A watching client follows the size set by the one in control. |
+| `aDroppedConnectionComesBackToTheSameTerminal` | The network is cut with a line half typed: Offline shows, the app retries, reconnects by itself and the same line is finished once. Nothing typed while offline turns up later. |
+| `aMessageWaitsForAnotherViewersDraft` | While another viewer's draft holds the message, the app claims neither success nor failure. Once the draft is cleared, the message arrives exactly once. |
 | `cancelRetryAndChangeModeBothWays` | Cancel, retry, enter TUI, then switch to Core and back on the same saved host. |
 | `authenticationFailureCanBeRetried` | A rejected password shows the authentication error; the valid credential then opens Core. |
 | `connectsWithDeviceGeneratedEd25519Key` | Authorize a device-generated Ed25519 public key, remove the saved password and open a new SSH connection. |
 
 `CORE_TEST_CASES` takes a space-separated list of these names. CI skips them all, because they need a real Core: run them by hand before a release.
 
-Not covered against a real Core: an SSH connection dropped with a terminal open, Core missing for a while, a message held back by another viewer's draft, vim and less, rotation, and opening from a notification.
+With `CORE_TEST_QUICK_TUNNEL=1` the dropped-connection case is left out: its relay is plain TCP.
 
-The app used other screens for Core until December 12, 2026 (`31eb08e`). The tests written for them kept being skipped in CI and all 16 failed when run on December 24, 2026, so they were replaced by the five above. Everything below is the record of those earlier runs, and names tests and screens that no longer exist.
+Not covered against a real Core: a network that goes silent without closing, Core's one-minute wait for a draft running out, a cut while a message is held, Core missing for a while, vim and less, rotation, and opening from a notification.
+
+The app used other screens for Core until December 12, 2026 (`31eb08e`). The tests written for them kept being skipped in CI and all 16 failed when run on December 24, 2026, so they were replaced by new ones, listed above. Everything below is the record of those earlier runs, and names tests and screens that no longer exist.
 
 ## Findings from the November 30, 2026 run
 
