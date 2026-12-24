@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.herdroid.connection.ConnectionDeps
 import dev.herdroid.connection.HerdrConnection
+import dev.herdroid.connection.PaneKeys
 import dev.herdroid.connection.Notifier
 import dev.herdroid.data.HostProfile
 import dev.herdroid.data.HostRepository
@@ -67,9 +68,8 @@ class QuickReplyFailureTest {
                 val screen = remember { SnackbarHostState() }
                 ui = remember { SessionUi(screen) { _, _ -> } }
                 SnackbarHost(screen)
-                SessionOverlays(ui, connection, onOpenPane = {}) { _, input ->
-                    sent += input
-                    reply.await()
+                SessionOverlays(ui, connection, onOpenPane = {}) { _, use ->
+                    use(PaneKeys { input, _ -> sent += input; reply.await() })
                 }
             }
         }

@@ -24,33 +24,14 @@ class CoreRpcException(val kind: String?, message: String) : IOException(message
 /** The server refused a message, as [agent] is asking something that it could answer. */
 class AgentAskingException(agent: String) : IOException("$agent is waiting for an answer, so nothing was sent.")
 
-/** Keys that weren't pressed, as this app or that `hc` can't: the terminal takes them. */
-class KeysNotSentException(message: String) : IOException(message)
+/** Nothing was pressed. */
+class KeysNotSentException(why: String, cause: Throwable? = null) : IOException("Not sent: $why", cause)
+
+/** The keys may have been pressed: never press them again on its account. */
+class KeysUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED, cause)
 
 private const val UNCONFIRMED = "Delivery unconfirmed. Check the terminal output before sending again."
-private const val KEYS_LIMIT_MS = 10_000L
-
-/**
- * The names `hc` has for the keys that a terminal reads as [input]; null for what isn't only keys. Neither
- * is a number of two digits: a menu takes the first one as its answer.
- */
-internal fun coreKeys(input: String): List<String>? {
-    val keys = mutableListOf<String>()
-    var rest = input
-    while (rest.isNotEmpty()) {
-        val (bytes, name) = NAMED_KEYS.firstOrNull { rest.startsWith(it.first) }
-            ?: rest.take(1).takeIf { it[0] in '0'..'9' || it[0] in 'a'..'z' }?.let { it to it } ?: return null
-        if (name.last().isDigit() && keys.lastOrNull()?.last()?.isDigit() == true) return null
-        keys += name
-        rest = rest.removePrefix(bytes)
-    }
-    return keys.ifEmpty { null }
-}
-
-/** Esc last: the others start with it. */
-private val NAMED_KEYS = listOf(
-    "\r" to "enter", "\u0003" to "ctrl+c", "\u001b[A" to "up", "\u001b[B" to "down", "\u001b[Z" to "shift+tab", "\u001b" to "esc",
-)
+private const val KEYS_LIMIT_MS = 5_000L
 
 /** JSON-RPC client for `herdr-core`, reusing one SSH exec channel across calls. */
 class CoreSession(private val ssh: RemoteShell, private val session: String) {
@@ -407,35 +388,45 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
     }
 
     /**
-     * Presses the keys of [input] (see [coreKeys]), also while the program asks something. Once: without a
-     * reply they may have been pressed. On its own channel, as another call can hold the shared one for seconds.
+     * [use]s [terminal] attached for keys, also while its program asks something. Attached before [use] looks at
+     * it a last time, so that little passes between that and the keys. On its own channel, closed after.
      */
-    suspend fun press(terminal: String, input: String) {
-        val keys = coreKeys(input) ?: throw KeysNotSentException("Not sent: this can only be typed in the terminal.")
-        if (closed) throw IOException("Core session closed")
-        var asked = false
+    internal suspend fun <T> keys(terminal: String, use: suspend (CoreKeys) -> T): T {
+        if (closed) throw KeysNotSentException("not connected.")
+        var channel: CommandChannel? = null
         try {
-            withTimeoutOrNull(KEYS_LIMIT_MS) {
-                val conn = RpcConnection(ssh.exec(RemoteCommand.coreConnect(session)))
-                try {
-                    asked = true
-                    conn.call("terminal.keys", buildJsonObject {
-                        put("terminal", terminal)
-                        putJsonArray("keys") { keys.forEach(::add) }
-                    })
-                } finally {
-                    withContext(NonCancellable) { conn.channel.closeBounded() }
+            val keys = notSent("the terminal can't be reached") {
+                withTimeoutOrNull(KEYS_LIMIT_MS) {
+                    CoreAttachment(ssh.exec(RemoteCommand.coreConnect(session)).also { channel = it }, observing = false).openKeys(terminal)
+                } ?: throw IOException("timed out")
+            }
+            return use(object : CoreKeys {
+                override val turn = keys.turn
+                override suspend fun read(lines: Int) = notSent("the pane can't be read") {
+                    withTimeoutOrNull(KEYS_LIMIT_MS) { keys.read(lines) } ?: throw IOException("timed out")
                 }
-            } ?: throw SocketTimeoutException(if (asked) UNCONFIRMED else "Core request timed out")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: CoreRpcException) {
-            throw if (e.kind == "unknown_method") KeysNotSentException("Not sent: this machine's herdr-core is too old for keys. Use the terminal.") else e
-        } catch (e: HerdrNotFoundException) {
-            throw e
-        } catch (e: Exception) {
-            throw if (asked && e !is SocketTimeoutException) IOException(UNCONFIRMED, e) else e
+                // To its end, also if the screen that asked goes away: a key half way may be pressed or not.
+                override suspend fun press(input: String, answers: Boolean) = withContext(NonCancellable) {
+                    try {
+                        withTimeoutOrNull(KEYS_LIMIT_MS) { keys.press(input, answers) } ?: throw IOException("timed out")
+                    } catch (e: Exception) {
+                        throw KeysUnconfirmedException(e)
+                    }
+                }
+            })
+        } finally {
+            withContext(NonCancellable) { channel?.closeBounded() }
         }
+    }
+
+    private suspend fun <T> notSent(why: String, block: suspend () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: HerdrNotFoundException) {
+        throw e
+    } catch (e: Exception) {
+        throw KeysNotSentException("$why (${e.message}).", e)
     }
 
     suspend fun newTerminal(): String = call("terminal.run", buildJsonObject {

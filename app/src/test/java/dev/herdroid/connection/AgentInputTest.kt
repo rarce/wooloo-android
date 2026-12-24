@@ -9,6 +9,7 @@ import dev.herdroid.herdr.AgentAskingException
 import dev.herdroid.herdr.CoreSession
 import dev.herdroid.herdr.HerdrApi
 import dev.herdroid.herdr.HerdrApiException
+import dev.herdroid.herdr.KeysNotSentException
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,12 +66,15 @@ class AgentInputTest {
         HerdrConnection::class.java.getDeclaredField("api").apply { isAccessible = true }.set(it, HerdrApi({ answering(line) }, "default", null))
     }
 
-    @Test fun keysAreKeysOnCoreAndTextOnClassic(): Unit = runBlocking {
-        assertTrue(core("""{"jsonrpc":"2.0","id":1,"result":{}}""").sendQuickReply("t1", "\u001b").isSuccess)
-        assertTrue(asked.toString(), """"method":"terminal.keys","params":{"terminal":"t1","keys":["esc"]}""" in asked.toString())
-        asked.reset()
-        classic("""{"id":"1","result":{}}""").sendQuickReply("w1:p1", "\u001b")
+    @Test fun keysGoAsTextOnClassic(): Unit = runBlocking {
+        classic("""{"id":"1","result":{}}""").withPaneKeys("w1:p1") { it.press("\u001b", false) }
         assertTrue(asked.toString(), "pane.send_text" in asked.toString())
+    }
+
+    @Test fun keysAreAttachedForOnCore(): Unit = runBlocking {
+        val refused = core("""{"jsonrpc":"2.0","id":1,"error":{"message":"no"}}""").withPaneKeys("t1") { error("not attached") }
+        assertTrue("$refused", refused.exceptionOrNull() is KeysNotSentException)
+        assertTrue(asked.toString(), "\"framed\":true" in asked.toString() && "terminal.send" !in asked.toString())
     }
 
     @Test fun aMessageRefusedForAQuestionSaysSo(): Unit = runBlocking {

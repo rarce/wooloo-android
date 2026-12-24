@@ -311,9 +311,17 @@ class HerdrConnection(
         else Result.failure(AgentAskingException(snapshot.value?.agentFor(paneId)?.displayName ?: "The agent"))
     }
 
-    /** Presses the keys that a terminal reads as [text], unlike a message also while the agent asks something. */
-    suspend fun sendQuickReply(paneId: String, text: String): Result<Unit> =
-        if (api != null) action { sendText(paneId, text); Unit } else coreAction { press(paneId, text) }
+    /**
+     * [use]s a pane to press keys, unlike a message also while its agent asks something. What must hold
+     * for them is best checked in [use]: getting there can take a while.
+     */
+    suspend fun withPaneKeys(paneId: String, use: suspend (PaneKeys) -> Result<Unit>): Result<Unit> =
+        if (api != null) use(PaneKeys { input, _ -> action { sendText(paneId, input); Unit } })
+        else coreAction {
+            keys(paneId) { keys ->
+                use(PaneKeys({ lines -> probe { keys.read(lines) } }, keys.turn) { input, answers -> probe { keys.press(input, answers) } }).getOrThrow()
+            }
+        }
 
     suspend fun markPaneSeen(paneId: String) {
         val coreSession = _core.value ?: return

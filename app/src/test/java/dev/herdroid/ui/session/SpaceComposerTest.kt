@@ -19,6 +19,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import dev.herdroid.connection.ConnectionDeps
 import dev.herdroid.connection.HerdrConnection
+import kotlinx.coroutines.flow.MutableStateFlow
+import dev.herdroid.herdr.SessionSnapshot
+import dev.herdroid.herdr.KeysUnconfirmedException
+import dev.herdroid.connection.PaneKeys
 import dev.herdroid.connection.Notifier
 import dev.herdroid.data.HostProfile
 import dev.herdroid.data.HostRepository
@@ -74,8 +78,10 @@ class SpaceComposerTest {
         ))
     }
 
-    private fun show(agent: AgentInfo = this.agent, reply: Result<Unit> = Result.success(Unit), read: suspend () -> Result<String>) {
-        val connection = connection()
+    private lateinit var shownConnection: HerdrConnection
+
+    private fun show(agent: AgentInfo = this.agent, reply: Result<Unit> = Result.success(Unit), opening: (HerdrConnection) -> Unit = {}, read: suspend () -> Result<String>) {
+        val connection = connection().also { shownConnection = it }
         val drafts = ComposerDrafts()
         compose.setContent {
             WoolooMobileTheme {
@@ -83,9 +89,8 @@ class SpaceComposerTest {
                 ui = remember { SessionUi(screen) { _, _ -> } }
                 SnackbarHost(screen)
                 SessionOverlays(ui, connection, onOpenPane = { opened += it }, drafts = drafts,
-                    readPane = { _, _ -> reads++; read() }, screenRows = { _, _ -> 50 }) { _, input ->
-                    sent += input
-                    reply
+                    readPane = { _, _ -> reads++; read() }, screenRows = { _, _ -> 50 }) { _, use ->
+                    use(PaneKeys(press = { input, _ -> sent += input; reply }, read = { opening(connection); read() }))
                 }
             }
         }
@@ -196,6 +201,30 @@ class SpaceComposerTest {
         compose.runOnIdle { assertEquals(listOf("1"), sent) }
         compose.onNodeWithText("Reading the agent's question…").assertDoesNotExist()
         compose.onNodeWithText("a draft").assertExists()
+    }
+
+    /** The status that comes with the connection's snapshot, before the sheet is drawn with it. */
+    @Test fun aStatusThatChangesWhileThePaneIsLookedAtHoldsTheAnswer() {
+        fun known(connection: HerdrConnection, seq: Long) {
+            @Suppress("UNCHECKED_CAST")
+            val snapshot = HerdrConnection::class.java.getDeclaredField("_snapshot").apply { isAccessible = true }.get(connection) as MutableStateFlow<SessionSnapshot?>
+            snapshot.value = SessionSnapshot(version = "1", agents = listOf(agent.copy(stateChangeSeq = seq)))
+        }
+        var seq = 7L
+        show(agent.copy(stateChangeSeq = seq), opening = { known(it, ++seq) }) { Result.success(asking("npm run migrate")) }
+        compose.runOnIdle { known(shownConnection, seq) }
+        waitForText("npm run migrate")
+        compose.onNodeWithText("1 Yes").performClick()
+        waitForText("The prompt changed, so nothing was sent.")
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+    }
+
+    @Test fun anUnconfirmedAnswerIsNotCalledFailed() {
+        show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
+        waitForText("npm run migrate")
+        compose.onNodeWithText("1 Yes").performClick()
+        waitForText("Delivery unconfirmed. Check the terminal output before sending again.")
+        compose.onAllNodes(hasText("failed", substring = true), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 
     @Test fun oneItCannotShowLeadsToTheTerminalUntilItIsGone() {

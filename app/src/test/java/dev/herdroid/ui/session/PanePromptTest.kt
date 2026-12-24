@@ -1,5 +1,7 @@
 package dev.herdroid.ui.session
 
+import dev.herdroid.connection.PaneKeys
+import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
@@ -39,7 +41,7 @@ class PanePromptTest {
     private val state get() = prompt.state as? PanePrompt.State.Shown
     private val shown: ScreenPrompt? get() = state?.screen
     private suspend fun send(reply: QuickReply, seen: PanePrompt.State.Shown? = state, blocked: Boolean = true, claude: Boolean = true) =
-        prompt.send(reply, seen, { blocked }, claude) { sent += it; Result.success(Unit) }
+        prompt.send(reply, seen, { blocked }, claude, open = pressing { sent += it; Result.success(Unit) })
 
     @Test fun anAnswerGoesOutWhileItsPromptIsStillThere() = runTest {
         prompt.refresh()
@@ -150,7 +152,7 @@ class PanePromptTest {
     @Test fun aSlowPaneIsSaidToBeCheckedAndGivenUpInFiveSeconds() = runTest {
         val pane = CompletableDeferred<Result<String>>()
         val prompt = PanePrompt({ 50 }) { pane.await() }
-        suspend fun press(key: QuickReply) = prompt.send(key, null, { false }) { sent += it; Result.success(Unit) }
+        suspend fun press(key: QuickReply) = prompt.send(key, null, { false }, open = pressing { sent += it; Result.success(Unit) })
         val first = async { press(enter) }
         testScheduler.advanceTimeBy(400)
         assertFalse(prompt.checking)
@@ -172,7 +174,7 @@ class PanePromptTest {
             { it.abandonCheck() }, { it.send(QuickReply("Esc", "\u001b"), null, { false }) { Result.success(Unit) } })) {
             val pane = CompletableDeferred<Result<String>>()
             val prompt = PanePrompt({ 50 }) { pane.await() }
-            val first = async { prompt.send(enter, null, { false }) { sent += it; Result.success(Unit) } }
+            val first = async { prompt.send(enter, null, { false }, open = pressing { sent += it; Result.success(Unit) }) }
             testScheduler.advanceTimeBy(1_000)
             abandon(prompt)
             assertFalse(prompt.checking)
@@ -188,7 +190,7 @@ class PanePromptTest {
             val reads = mutableListOf<CompletableDeferred<Result<String>>>()
             val prompt = PanePrompt({ 50 }) { CompletableDeferred<Result<String>>().also(reads::add).await() }
             var blocked = false
-            val tap = async { prompt.send(enter, null, { blocked }) { sent += it; Result.success(Unit) } }
+            val tap = async { prompt.send(enter, null, { blocked }, open = pressing { sent += it; Result.success(Unit) }) }
             testScheduler.runCurrent()
             if (refreshed) {
                 val refresh = launch { prompt.refresh() }
@@ -211,7 +213,7 @@ class PanePromptTest {
         reads[0].complete(Result.success(asking("npm test")))
         first.join()
         val shown = prompt.state as PanePrompt.State.Shown
-        val tap = async { prompt.send(yes, shown, { true }) { sent += it; Result.success(Unit) } }
+        val tap = async { prompt.send(yes, shown, { true }, open = pressing { sent += it; Result.success(Unit) }) }
         testScheduler.runCurrent()
         // The status tells of the next one, which waits for its turn to read.
         val second = launch { prompt.refresh() }
@@ -229,20 +231,70 @@ class PanePromptTest {
     @Test fun aStatusThatChangedIsEnoughToHoldAnAnswer() = runTest {
         for (during in listOf(true, false)) {
             val reads = mutableListOf<CompletableDeferred<Result<String>>>()
-            var turn = 1
-            val prompt = PanePrompt({ 50 }, { turn }) { CompletableDeferred<Result<String>>().also(reads::add).await() }
+            var turn = 1L
+            val prompt = PanePrompt({ 50 }, { PanePrompt.Turn(AgentStatus.BLOCKED, turn) }) { CompletableDeferred<Result<String>>().also(reads::add).await() }
             val first = launch { prompt.refresh() }
             testScheduler.runCurrent()
             reads[0].complete(Result.success(asking("npm test")))
             first.join()
             val shown = prompt.state as PanePrompt.State.Shown
             if (!during) turn++
-            val tap = async { prompt.send(yes, shown, { true }) { sent += it; Result.success(Unit) } }
+            val tap = async { prompt.send(yes, shown, { true }, open = pressing { sent += it; Result.success(Unit) }) }
             testScheduler.runCurrent()
-            if (during) { turn++; reads[1].complete(Result.success(asking("npm test"))) }
+            if (during) turn++
+            reads[1].complete(Result.success(asking("npm test")))
             assertTrue("during $during", tap.await().exceptionOrNull() is PromptChangedException)
             assertEquals(emptyList<String>(), sent)
+            assertTrue("shown as read now", prompt.state is PanePrompt.State.Shown && prompt.state !== shown)
         }
+    }
+
+    /** Only what a prompt takes for sure leaves no draft behind. */
+    @Test fun onlyAnAnswerToABlockedAgentCountsAsOne() = runTest {
+        val answers = mutableListOf<Boolean>()
+        suspend fun tap(key: QuickReply, seen: PanePrompt.State.Shown?, blocked: Boolean) = assertTrue(prompt.send(key, seen, { blocked }) { use ->
+            use(PaneKeys { _, answer -> answers += answer; Result.success(Unit) })
+        }.isSuccess)
+        for (blocked in listOf(true, false)) {
+            screen = Result.success(asking("npm test"))
+            prompt.refresh()
+            tap(yes, prompt.state as PanePrompt.State.Shown, blocked)
+        }
+        tap(QuickReply("Esc", "\u001b"), null, true)
+        screen = Result.success("$ ")
+        tap(enter, null, false)
+        assertEquals(listOf(true, false, false, false), answers)
+    }
+
+    /** Read while the agent wasn't in the snapshot, which then has it again. */
+    @Test fun anAnswerReadWithoutAStatusGoesOnTheSecondTap() = runTest {
+        var turn: PanePrompt.Turn? = null
+        val prompt = PanePrompt({ 50 }, { turn }) { Result.success(asking("npm test")) }
+        prompt.refresh()
+        turn = PanePrompt.Turn(AgentStatus.BLOCKED, 4)
+        suspend fun tap() = prompt.send(yes, prompt.state as? PanePrompt.State.Shown, { true }, open = pressing { sent += it; Result.success(Unit) })
+        assertTrue(tap().exceptionOrNull() is PromptChangedException)
+        assertEquals(emptyList<String>(), sent)
+        assertTrue(tap().isSuccess)
+        assertEquals(listOf("1"), sent)
+    }
+
+    /** Getting to the pane takes a while, and the server knows of a change before the app does. */
+    @Test fun whatIsReadWhereTheKeyGoesDecides() = runTest {
+        val seen = PanePrompt.Turn(AgentStatus.BLOCKED, 4)
+        suspend fun tap(there: String, seq: Long?): Result<Unit> {
+            val prompt = PanePrompt({ 50 }, { seen }) { Result.success(asking("npm test")) }
+            prompt.refresh()
+            return prompt.send(yes, prompt.state as PanePrompt.State.Shown, { true }) { use ->
+                use(PaneKeys({ Result.success(asking(there)) }, seq) { input, _ -> sent += input; Result.success(Unit) })
+            }
+        }
+        assertTrue(tap("rm a", 4).exceptionOrNull() is PromptChangedException)
+        assertTrue(tap("npm test", 5).exceptionOrNull() is PromptChangedException)
+        assertEquals(emptyList<String>(), sent)
+        assertTrue(tap("npm test", 4).isSuccess)
+        assertTrue(tap("npm test", null).isSuccess)
+        assertEquals(listOf("1", "1"), sent)
     }
 
     @Test fun aPossibleQuestionIsLookedForAgainByTheNextKey() = runTest {
@@ -301,7 +353,10 @@ class PanePromptTest {
     @Test fun aFailedDeliveryKeepsThePrompt() = runTest {
         prompt.refresh()
         val seen = state
-        assertTrue(prompt.send(yes, seen, { true }) { Result.failure(IOException("lost")) }.isFailure)
+        assertTrue(prompt.send(yes, seen, { true }, open = pressing { Result.failure(IOException("lost")) }).isFailure)
         assertEquals(seen, state)
     }
+
+    private fun pressing(press: suspend (String) -> Result<Unit>): suspend (suspend (PaneKeys) -> Result<Unit>) -> Result<Unit> =
+        { use -> use(PaneKeys { input, _ -> press(input) }) }
 }
