@@ -34,8 +34,8 @@ remaining quota when switching providers, and the real app's keyboard opening in
 host input and hiding when returning to machine selection. The default run works offline. Espresso 3.7.0 supports the Android 16 input APIs.
 
 The opt-in [herdr-core acceptance suite](release-readiness/herdr-core-android.md) drives
-the app against Docker over SSH, including authentication, backend selection, command delivery
-and recovery from interrupted connections. Set `CORE_TEST_CASES` to a space-separated list of test methods
+the app against Docker over SSH: authentication, backend selection, and terminal input, size and
+watching. CI skips it, so run it by hand before a release. Set `CORE_TEST_CASES` to a space-separated list of test methods
 for a targeted run. Set `CORE_TEST_QUICK_TUNNEL=1` to exercise the Android Cloudflare transport
 through a temporary public Quick Tunnel to the disposable SSH server. This requires `cloudflared`.
 
