@@ -424,4 +424,51 @@ class CoreTerminalStreamTest {
             scope.cancel()
         }
     }
+
+    /**
+     * A size asked for as the stream closes: it closes all the same, and nothing changes the screen or reaches the server
+     * afterwards. What the stalled writer still sends is a race with the close, which cancels it: a size is applied right
+     * before it is written.
+     */
+    @Test(timeout = 10_000)
+    fun aSizeAskedForRightBeforeClosingEndsCleanly() = closing(closeFirst = false)
+
+    /** The same with the close handled before the writer can go on: nothing it held is sent. */
+    @Test(timeout = 10_000)
+    fun aSizeAskedForAsTheCloseIsHandledEndsCleanly() = closing(closeFirst = true)
+
+    private fun closing(closeFirst: Boolean): Unit = runBlocking {
+        val server = StallingServer(20, 8)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val stream = CoreTerminalStream.fromChannel(server, scope, "t1", 20, 8)
+            val events = java.util.concurrent.CopyOnWriteArrayList<TerminalEvent>()
+            val collecting = scope.launch { stream.events.collect { events += it } }
+            fun heights() = events.filterIsInstance<TerminalEvent.Frame>().filter { it.width > 0 }.map { it.height }
+            until("ready") { stream.tryInput("a") }
+            until("sent") { server.received() == listOf("a") }
+            server.stall()
+            stream.tryInput("b")
+            assertTrue(server.stalled.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            stream.resize(20, 4)
+            server.end()
+            if (!closeFirst) server.release()
+            withTimeout(3_000) { collecting.join() }
+            if (closeFirst) server.release()
+            assertFalse((events.last() as TerminalEvent.Closed).interrupted)
+            val sent = server.received()
+            assertTrue("in order, at most once: $sent", sent in listOf(listOf("a"), listOf("a", "b"), listOf("a", "b", "20x4")))
+            // Applied first, so the close can come in between.
+            if ("20x4" in sent) assertEquals(listOf(8, 4), heights()) else assertTrue("${heights()}", heights() in listOf(listOf(8), listOf(8, 4)))
+            if (closeFirst) assertEquals("nothing held was sent", listOf("a"), sent)
+            // Closed: neither goes anywhere.
+            stream.resize(20, 2)
+            assertFalse(stream.tryInput("c"))
+            delay(100)
+            assertEquals("nothing sent after closing", sent, server.received())
+        } finally {
+            server.close()
+            scope.cancel()
+        }
+    }
 }

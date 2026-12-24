@@ -68,9 +68,6 @@ data class CoreSpace(
     val tabs: List<CoreTab>,
 ) {
     val terminals: List<String> get() = tabs.flatMap { it.terminals }
-
-    fun tabNameOf(address: String): String? =
-        tabs.firstOrNull { address in it.terminals }?.name
 }
 
 data class CoreArrangement(

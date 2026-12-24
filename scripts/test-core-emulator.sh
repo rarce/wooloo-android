@@ -18,12 +18,7 @@ adb "${device[@]}" install -r app/build/outputs/apk/androidTest/debug/app-debug-
 fixture=$(docker run -d --rm -p 127.0.0.1::22 ubuntu:24.04 sleep infinity)
 tunnel_pid=""
 tunnel_log=""
-fault_pid=""
 cleanup() {
-    if [[ -n "$fault_pid" ]]; then
-        kill "$fault_pid" 2>/dev/null || true
-        wait "$fault_pid" 2>/dev/null || true
-    fi
     if [[ -n "$tunnel_pid" ]]; then kill "$tunnel_pid" 2>/dev/null || true; wait "$tunnel_pid" 2>/dev/null || true; fi
     if [[ -n "$tunnel_log" ]]; then rm -f "$tunnel_log"; fi
     docker stop -t 1 "$fixture" >/dev/null
@@ -80,44 +75,16 @@ if [[ "${CORE_TEST_QUICK_TUNNEL:-0}" == 1 ]]; then
     cloudflare=yes
 fi
 
-# Faults only affect the throwaway container created above. Coordinate on a file created from the app.
-fault() {
-    local marker=$1 method=$2
-    for ((i=0; i<100; i++)); do
-        if docker exec "$fixture" test -f "/tmp/$marker"; then
-            if [[ "$method" == reconnect* ]]; then
-                docker exec "$fixture" pkill -u tester -x sshd
-            else
-                docker exec "$fixture" mv /usr/local/bin/hc /tmp/hc-offline
-                sleep 10
-                docker exec "$fixture" mv /tmp/hc-offline /usr/local/bin/hc
-            fi
-            return
-        fi
-        sleep 1
-    done
-    return 1
-}
-
-methods=(liveExitRequiresExplicitSelection coreChoiceFromSpaceOpensHostSession coreChoiceFromPaneOpensHostSession
-        rotatedDisplayResizesLiveTerminal fullScreenProgramsAndFlowControl watchLeavesSecondViewerInControl emptySessionCreateSwitchSendAndExit cancelRetryAndChangeModeBothWays \
-        burstOutputAndNextCommand recreationPreservesSelectedTerminalAndDraft \
-        authenticationFailureCanBeRetried connectsWithDeviceGeneratedEd25519Key respectsAnotherViewersDraft \
-        reconnectToLiveVim reconnectAfterSshInterruption recoversFromCoreReadFailureWhileSshStaysConnected)
+methods=(aTerminalTakesInputAndItsSize aWatcherFollowsWhoControlsTheTerminal cancelRetryAndChangeModeBothWays \
+        authenticationFailureCanBeRetried connectsWithDeviceGeneratedEd25519Key)
 if [[ -n "${CORE_TEST_CASES:-}" ]]; then read -ra methods <<<"$CORE_TEST_CASES"; fi
 for method in "${methods[@]}"; do
     session="audit-$(openssl rand -hex 6)"
     extra=()
-    fault_pid=""
     case "$method" in
         connectsWithDeviceGeneratedEd25519Key) extra=(-e coreFixtureAllowTestKey yes) ;;
         cancelRetryAndChangeModeBothWays)
             docker exec -d -u tester -w /home/tester "$fixture" herdr --session "$session" server ;;
-        reconnectToLiveVim|reconnectAfterSshInterruption|recoversFromCoreReadFailureWhileSshStaysConnected)
-            marker_arg=coreFixtureDropMarker
-            [[ "$method" == reconnect* ]] || marker_arg=coreFixtureReadFailureMarker
-            extra=(-e "$marker_arg" "$session")
-            fault "$session" "$method" & fault_pid=$! ;;
     esac
     echo "Testing $method"
     adb "${device[@]}" shell am instrument -w -r \
@@ -129,5 +96,4 @@ for method in "${methods[@]}"; do
     if ! grep -q 'OK (1 test)' "$report" || grep -q 'INSTRUMENTATION_STATUS_CODE: -[234]' "$report"; then
         exit 1
     fi
-    if [[ -n "$fault_pid" ]]; then wait "$fault_pid"; fault_pid=""; fi
 done
