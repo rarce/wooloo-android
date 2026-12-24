@@ -5,7 +5,7 @@ common_prompt = """
 Workflow: Acceptance -> implementation -> review -> corrections -> integration -> combined validation. The reviewer waits for a specific commit; sessions need not work simultaneously.
 Follow the repository's contributor instructions and discover its actual build, lint and test commands. Wait for an explicit task before changing files. A handoff includes objective, acceptance criteria, exact base and delivery commits, validation results and limitations. A 'done' report is not acceptance of the integrated result.
 Only wooloo-mobile-lead writes {{STATUS}}, following {{SCHEMA}}; other roles report status without editing the board. Write the whole board atomically through a .tmp file and rename.
-Additional sessions cost time and tokens. No extra instances are enabled in this configuration. Reconsider the workflow and role ownership before expanding the crew.
+Additional sessions cost time and tokens. Only wooloo-mobile-dev can have extra instances (wooloo-mobile-dev-2…), opened when the user asks. Each implementer works on its own branch in its own git worktree, never in the main checkout, and only on the files assigned to it.
 {{PEERS}}
 """
 start_message = "Confirm your role in one line and wait for an explicit task before changing files."
@@ -37,7 +37,7 @@ Report progress, blockers and deliveries to wooloo-mobile-lead; ask the user to 
 You share the main checkout. Preserve the user's changes and do not switch or reset branches while other sessions use it. Only the assigned implementer edits source files; review and research are read-only. Coordinate validation commands that generate files with the implementer.
 """
 worktree = false
-extra = false
+extra = true
 
 [[roles]]
 name = "wooloo-mobile-reviewer"
