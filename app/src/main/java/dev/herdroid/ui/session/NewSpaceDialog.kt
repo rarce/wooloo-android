@@ -50,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.herdroid.connection.ConnectionStatus
@@ -58,6 +57,7 @@ import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.DirListing
 import dev.herdroid.ui.components.rememberFocusOnceWindowFocused
 import dev.herdroid.ui.components.TextEntryDialog
+import dev.herdroid.ui.theme.Mono
 
 /**
  * "New space": a name plus a starting directory, which can be typed, taken from a directory
@@ -199,7 +199,7 @@ private fun DirectoryPickerSheet(
                 }
                 Text(
                     current?.path?.let(connection::abbreviatePath) ?: start,
-                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = Mono),
                     maxLines = 1,
                     overflow = TextOverflow.StartEllipsis,
                     modifier = Modifier.weight(1f),
