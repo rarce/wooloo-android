@@ -20,10 +20,32 @@ internal sealed class UnseenPromptException(message: String) : Exception(message
 /** A key wasn't sent: whether it would answer a question couldn't be told, or no longer matters. */
 internal class UncheckedReplyException(why: String) : Exception("Not sent: $why")
 
-/** A message that failed once its composer was closed, so the sheet couldn't say it. */
-internal fun failedMessageNotice(recipient: String, reason: String, paneClosed: Boolean) =
-    "Message to $recipient failed: ${reason.trim().removeSuffix(".")}. " +
+/**
+ * A message that failed once its composer was closed, so the sheet couldn't say it. No longer than fits over a small
+ * phone's keyboard at the largest text: there the name and what to do give way to the [reason] first.
+ */
+internal fun failedMessageNotice(recipient: String, reason: String, paneClosed: Boolean): String {
+    val why = reason.trim().replace(Regex("\\s+"), " ").removeSuffix(".")
+    val whole = "Message to $recipient failed: $why. " +
         if (paneClosed) "Its pane closed, so the draft is gone." else "Open its composer to try again."
+    if (whole.length <= NOTICE_LIMIT) return whole
+    val start = "Message to ${recipient.shortened(NOTICE_NAME_LIMIT)} failed: "
+    val end = if (paneClosed) "Pane closed, draft gone." else "Draft kept."
+    val fitting = why.shortened(NOTICE_LIMIT - start.length - end.length - 2)
+    return start + fitting + (if (fitting.endsWith("…")) " " else ". ") + end
+}
+
+/** Cut between words, unless that leaves too little. */
+private fun String.shortened(limit: Int): String {
+    if (length <= limit) return this
+    val cut = take(limit - 1).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+    val words = if (this[cut.length] == ' ') cut else cut.substringBeforeLast(' ')
+    return (if (words.length > limit / 2) words else cut).trimEnd(' ', '.', ',', ':', ';') + "…"
+}
+
+/** Six lines at 200% text on a phone of 320 × 640 dp, which are what fits over its keyboard. */
+private const val NOTICE_LIMIT = 100
+private const val NOTICE_NAME_LIMIT = 16
 
 private class SentNotice(override val message: String) : SnackbarVisuals {
     override val actionLabel: String? = null
