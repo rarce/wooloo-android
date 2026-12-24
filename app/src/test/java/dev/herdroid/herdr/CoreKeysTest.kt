@@ -211,7 +211,32 @@ class CoreKeysTest {
         }
     }
 
-    private fun CoreKeys.asPaneKeys() = PaneKeys({ lines -> runCatching { look(lines).let { PaneLook(it.text, it.turn, it.blocked) } } }) { input, answers ->
+    /** Answered elsewhere: until the agent ends its turn, neither that nor maybe the screen has changed. */
+    @Test(timeout = 20_000) fun anAgentThatWentOnGetsNoAnswer(): Unit = runBlocking {
+        val asked = asking("npm test")
+        val blocked = """{"state":"blocked"}"""
+        val working = """{"state":"working"}"""
+        suspend fun tap(status: AgentStatus, attached: String?, now: String?): Pair<Boolean, Boolean> {
+            val prompt = PanePrompt({ 50 }, { PanePrompt.Turn(status, 9) }) { Result.success(asked) }
+            prompt.refresh()
+            val hc = Hc(screen = asked, status = attached, statusNow = now)
+            val result = prompt.send(QuickReply("1 Yes", "1"), prompt.state as PanePrompt.State.Shown, { status == AgentStatus.BLOCKED }, claude = true) { use ->
+                runCatching { CoreSession(hc, "mobile").keys("t1") { use(it.asPaneKeys()).getOrThrow() } }
+            }
+            val pressed = hc.log.any { it == "0 1" || it == "6 1" }
+            assertEquals(pressed, result.isSuccess)
+            if (!pressed) assertTrue(result.exceptionOrNull() is PromptChangedException)
+            return pressed to (prompt.state is PanePrompt.State.Shown)
+        }
+        assertEquals("then it can be tapped again", false to true, tap(AgentStatus.BLOCKED, blocked, working))
+        assertEquals("known from the attach only", false to true, tap(AgentStatus.BLOCKED, working, null))
+        assertEquals("asked since the attach", true, tap(AgentStatus.BLOCKED, working, blocked).first)
+        assertEquals("a status that isn't known", true, tap(AgentStatus.BLOCKED, null, null).first)
+        // A question that its status doesn't tell of, found by a key.
+        assertEquals("busy all along", true, tap(AgentStatus.WORKING, working, working).first)
+    }
+
+    private fun CoreKeys.asPaneKeys() = PaneKeys({ lines -> runCatching { look(lines).let { PaneLook(it.text, it.turn, it.blocked, it.working) } } }) { input, answers ->
         runCatching { press(input, answers) }
     }
 
@@ -254,12 +279,14 @@ class CoreKeysTest {
         assertEquals(listOf("\r", "\u001b", "\u0003", "y", "n", "\u001b[Z").sorted(), AgentKeyReplies.map { it.input }.sorted())
         for (key in AgentKeyReplies) {
             val goes = listOf("0 ${key.input}")
-            for (tapped in listOf(tap(key, blocked), tap(key, blocked, refuseGet = true), tap(key, null, blocked), tap(key, blocked, null))) {
+            for (tapped in listOf(tap(key, blocked), tap(key, blocked, refuseGet = true), tap(key, null, blocked), tap(key, blocked, null), tap(key, """{"state":"idle"}""", blocked))) {
                 assertEquals(key.label, if (key.input in CancelInputs) goes else emptyList<String>(), tapped.second)
                 if (key.input !in CancelInputs) assertEquals(key.label, "Not sent: the agent is waiting on a question you can't see here.", tapped.first.exceptionOrNull()?.message)
             }
             // Missing, unknown, or not in a form that this app knows.
             for (status in listOf(null, "null", """{"state":"pondering"}""", """{"state":"idle"}""", "[]", "7")) assertEquals("${key.label} $status", goes, tap(key, status).second)
+            // It waited when attached, and no longer.
+            for (state in listOf("idle", "working")) assertEquals("${key.label} $state", goes, tap(key, blocked, """{"state":"$state"}""").second)
         }
     }
 }
