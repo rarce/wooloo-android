@@ -1,5 +1,6 @@
 package dev.herdroid.ui.components
 
+import android.os.Looper
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.SnackbarDuration
@@ -22,6 +23,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +39,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowDialog
 
 /** A button that moves as a finger comes down is another answer under it. */
 @RunWith(RobolectricTestRunner::class)
@@ -163,6 +169,48 @@ class ComposerNoticeTest {
             assertTrue("$text: ${layouts.single().multiParagraph.height} in ${layouts.single().size}",
                 layouts.single().run { multiParagraph.height <= size.height })
             dismiss()
+        }
+    }
+
+    private fun boundsOf(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).getBoundsInRoot()
+
+    /** Over the title, not over what is being typed; with a question, over the message field and not over that. */
+    @Test @Config(qualifiers = "w320dp-h700dp") fun withoutAnswersANoticeStaysAtTheTop() {
+        open()
+        val text = "Sent Esc to reviewer"
+        for (nothingAsked in listOf(true, false)) {
+            compose.runOnIdle { offered = if (nothingAsked) emptyList() else answers }
+            notice(text)
+            val at = boundsOf(text)
+            val keys = boundsOf("Esc")
+            if (nothingAsked) assertTrue("$at above $keys", at.bottom < keys.top) else assertTrue("$at below $keys", at.top > keys.bottom)
+            dismiss()
+        }
+    }
+
+    /** The sheet's window goes on under both. */
+    @Test @Config(qualifiers = "w320dp-h700dp") fun aNoticeStaysAboveTheKeyboardAndTheNavigationBar() {
+        open()
+        val text = "Sent 1 Yes to reviewer"
+        notice(text)
+        for ((bar, keyboard) in listOf(0 to 0, 48 to 0, 48 to 260)) {
+            compose.runOnIdle {
+                ViewCompat.dispatchApplyWindowInsets(
+                    ShadowDialog.getLatestDialog().window!!.decorView,
+                    WindowInsetsCompat.Builder()
+                        .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, bar))
+                        .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                        .setVisible(WindowInsetsCompat.Type.ime(), keyboard > 0)
+                        .build(),
+                )
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            compose.waitForIdle()
+            val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+            val bottom = node.positionOnScreen.y + node.size.height
+            val free = 700 - maxOf(bar, keyboard)
+            // Its own margin, and no more room than that.
+            assertTrue("$bottom, with $free free", bottom <= free - NOTICE_MARGIN / 2 && bottom > free - 2 * NOTICE_MARGIN)
         }
     }
 
