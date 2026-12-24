@@ -9,6 +9,7 @@ import dev.herdroid.data.SessionMode
 import dev.herdroid.data.Transport
 import dev.herdroid.data.RemoteContextKey
 import dev.herdroid.data.remoteContextKey
+import dev.herdroid.herdr.AgentAskingException
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.DirListing
@@ -63,6 +64,7 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.math.min
+import dev.herdroid.herdr.CoreRpcException
 import dev.herdroid.herdr.CoreSession
 import dev.herdroid.herdr.CoreTerminalStream
 import dev.herdroid.herdr.toSessionSnapshot
@@ -304,22 +306,14 @@ class HerdrConnection(
     }
 
     suspend fun promptAgent(paneId: String, text: String): Result<Unit> {
-        if (api != null) return action { promptAgent(paneId, text); Unit }
-        val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
-        val result = runCatching { coreSession.send(paneId, text) }
-        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        requestRefresh()
-        return result
+        val result = if (api != null) action { promptAgent(paneId, text); Unit } else coreAction { send(paneId, text) }
+        return if (result.exceptionOrNull()?.isAgentAsking() != true) result
+        else Result.failure(AgentAskingException(snapshot.value?.agentFor(paneId)?.displayName ?: "The agent"))
     }
 
-    suspend fun sendQuickReply(paneId: String, text: String): Result<Unit> {
-        if (api != null) return action { sendText(paneId, text); Unit }
-        val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
-        val result = runCatching { coreSession.send(paneId, text) }
-        result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-        requestRefresh()
-        return result
-    }
+    /** Presses the keys that a terminal reads as [text], unlike a message also while the agent asks something. */
+    suspend fun sendQuickReply(paneId: String, text: String): Result<Unit> =
+        if (api != null) action { sendText(paneId, text); Unit } else coreAction { press(paneId, text) }
 
     suspend fun markPaneSeen(paneId: String) {
         val coreSession = _core.value ?: return
@@ -1031,3 +1025,7 @@ internal suspend fun readHostProbe(shell: RemoteShell, command: String, timeoutM
     val output = synchronized(received) { received.toString(Charsets.UTF_8.name()) }
     return (if (finished) output else output.substringBeforeLast('\n', "")) to finished
 }
+
+/** Whether the server refused a message because the agent asks something. */
+internal fun Throwable.isAgentAsking(): Boolean =
+    (this is HerdrApiException && code == "agent_blocked") || (this is CoreRpcException && kind == "blocked")

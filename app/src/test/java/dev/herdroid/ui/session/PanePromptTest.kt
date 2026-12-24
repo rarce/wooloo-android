@@ -225,6 +225,26 @@ class PanePromptTest {
         assertTrue(prompt.state is PanePrompt.State.Shown)
     }
 
+    /** The status changes about a frame before the sheet reads again. */
+    @Test fun aStatusThatChangedIsEnoughToHoldAnAnswer() = runTest {
+        for (during in listOf(true, false)) {
+            val reads = mutableListOf<CompletableDeferred<Result<String>>>()
+            var turn = 1
+            val prompt = PanePrompt({ 50 }, { turn }) { CompletableDeferred<Result<String>>().also(reads::add).await() }
+            val first = launch { prompt.refresh() }
+            testScheduler.runCurrent()
+            reads[0].complete(Result.success(asking("npm test")))
+            first.join()
+            val shown = prompt.state as PanePrompt.State.Shown
+            if (!during) turn++
+            val tap = async { prompt.send(yes, shown, { true }) { sent += it; Result.success(Unit) } }
+            testScheduler.runCurrent()
+            if (during) { turn++; reads[1].complete(Result.success(asking("npm test"))) }
+            assertTrue("during $during", tap.await().exceptionOrNull() is PromptChangedException)
+            assertEquals(emptyList<String>(), sent)
+        }
+    }
+
     @Test fun aPossibleQuestionIsLookedForAgainByTheNextKey() = runTest {
         screen = Result.success("Pick one\n❯ 1. Fix a\n  2. Fix b")
         assertTrue(send(enter, seen = null, blocked = false).exceptionOrNull() is UnseenPromptException.Possible)

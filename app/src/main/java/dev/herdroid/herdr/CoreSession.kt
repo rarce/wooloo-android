@@ -21,6 +21,37 @@ import java.net.SocketTimeoutException
 
 class CoreRpcException(val kind: String?, message: String) : IOException(message)
 
+/** The server refused a message, as [agent] is asking something that it could answer. */
+class AgentAskingException(agent: String) : IOException("$agent is waiting for an answer, so nothing was sent.")
+
+/** Keys that weren't pressed, as this app or that `hc` can't: the terminal takes them. */
+class KeysNotSentException(message: String) : IOException(message)
+
+private const val UNCONFIRMED = "Delivery unconfirmed. Check the terminal output before sending again."
+private const val KEYS_LIMIT_MS = 10_000L
+
+/**
+ * The names `hc` has for the keys that a terminal reads as [input]; null for what isn't only keys. Neither
+ * is a number of two digits: a menu takes the first one as its answer.
+ */
+internal fun coreKeys(input: String): List<String>? {
+    val keys = mutableListOf<String>()
+    var rest = input
+    while (rest.isNotEmpty()) {
+        val (bytes, name) = NAMED_KEYS.firstOrNull { rest.startsWith(it.first) }
+            ?: rest.take(1).takeIf { it[0] in '0'..'9' || it[0] in 'a'..'z' }?.let { it to it } ?: return null
+        if (name.last().isDigit() && keys.lastOrNull()?.last()?.isDigit() == true) return null
+        keys += name
+        rest = rest.removePrefix(bytes)
+    }
+    return keys.ifEmpty { null }
+}
+
+/** Esc last: the others start with it. */
+private val NAMED_KEYS = listOf(
+    "\r" to "enter", "\u0003" to "ctrl+c", "\u001b[A" to "up", "\u001b[B" to "down", "\u001b[Z" to "shift+tab", "\u001b" to "esc",
+)
+
 /** JSON-RPC client for `herdr-core`, reusing one SSH exec channel across calls. */
 class CoreSession(private val ssh: RemoteShell, private val session: String) {
     private class RpcConnection(
@@ -156,7 +187,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         retryable = retryable,
         timeoutMs = timeoutMs,
         timeoutMessage = if (method == "terminal.send") {
-            "Delivery unconfirmed. Check the terminal output before sending again."
+            UNCONFIRMED
         } else {
             "Core request timed out"
         },
@@ -357,6 +388,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         put("lines", lines)
     }, retryable = true).getValue("text").jsonPrimitive.content
 
+    /** Pastes [text] and presses Enter: for a message or a command, not for keys. Refused while the program asks something. */
     suspend fun send(terminal: String, text: String) {
         if (closed) throw IOException("Core session closed")
         // Core can wait up to a minute for another viewer to finish their draft. Run on a
@@ -371,7 +403,39 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             } finally {
                 withContext(NonCancellable) { conn.channel.closeBounded() }
             }
-        } ?: throw SocketTimeoutException("Delivery unconfirmed. Check the terminal output before sending again.")
+        } ?: throw SocketTimeoutException(UNCONFIRMED)
+    }
+
+    /**
+     * Presses the keys of [input] (see [coreKeys]), also while the program asks something. Once: without a
+     * reply they may have been pressed. On its own channel, as another call can hold the shared one for seconds.
+     */
+    suspend fun press(terminal: String, input: String) {
+        val keys = coreKeys(input) ?: throw KeysNotSentException("Not sent: this can only be typed in the terminal.")
+        if (closed) throw IOException("Core session closed")
+        var asked = false
+        try {
+            withTimeoutOrNull(KEYS_LIMIT_MS) {
+                val conn = RpcConnection(ssh.exec(RemoteCommand.coreConnect(session)))
+                try {
+                    asked = true
+                    conn.call("terminal.keys", buildJsonObject {
+                        put("terminal", terminal)
+                        putJsonArray("keys") { keys.forEach(::add) }
+                    })
+                } finally {
+                    withContext(NonCancellable) { conn.channel.closeBounded() }
+                }
+            } ?: throw SocketTimeoutException(if (asked) UNCONFIRMED else "Core request timed out")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: CoreRpcException) {
+            throw if (e.kind == "unknown_method") KeysNotSentException("Not sent: this machine's herdr-core is too old for keys. Use the terminal.") else e
+        } catch (e: HerdrNotFoundException) {
+            throw e
+        } catch (e: Exception) {
+            throw if (asked && e !is SocketTimeoutException) IOException(UNCONFIRMED, e) else e
+        }
     }
 
     suspend fun newTerminal(): String = call("terminal.run", buildJsonObject {

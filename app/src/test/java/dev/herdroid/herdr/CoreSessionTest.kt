@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.produceIn
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
+import dev.herdroid.ui.components.AgentKeyReplies
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.PipedInputStream
@@ -491,6 +492,59 @@ class CoreSessionTest {
         assertTrue(closedErr is CoreLayoutRefusalException)
         assertEquals(listOf("t-orphan"), killed)
         core.closeBounded()
+    }
+
+    /** terminal.send pastes and presses Enter: with it Esc submitted what was typed on the machine. */
+    @Test fun keysArePressedByNameAndNeverPasted() = runBlocking {
+        val asked = mutableListOf<String>()
+        val shell = InteractiveShell { _, params, id -> asked += params.toString(); """{"jsonrpc":"2.0","id":$id,"result":{"status":"blocked","turn":1}}""" }
+        val core = CoreSession(shell, "mobile")
+        val up = "\u001b[A"
+        val down = "\u001b[B"
+        val expected = AgentKeyReplies.map { it.input }.zip(listOf("enter", "y", "n", "esc", "shift+tab", "ctrl+c").map { listOf(it) }) +
+            listOf("1" to listOf("1"), "9" to listOf("9"), "${up}2" to listOf("up", "2"),
+                "$down$down\r" to listOf("down", "down", "enter"), "$up$up\r" to listOf("up", "up", "enter"))
+        for ((input, keys) in expected) {
+            core.press("t1", input)
+            assertEquals("""{"terminal":"t1","keys":[${keys.joinToString(",") { "\"$it\"" }}]}""", asked.last())
+        }
+        assertEquals(List(expected.size) { "terminal.keys" }, shell.recordedMethods)
+        assertTrue("each closes its channel", shell.closedChannels.all { it })
+    }
+
+    @Test fun whatIsNotOnlyKeysIsNotSent() = runBlocking {
+        val shell = InteractiveShell { _, _, id -> """{"jsonrpc":"2.0","id":$id,"result":{}}""" }
+        val core = CoreSession(shell, "mobile")
+        // A menu takes the 1 of 10 as its answer.
+        for (input in listOf("10", "\u001b[A12", "", "clear\u0000", "\u001b[C")) {
+            assertTrue(input, runCatching { core.press("t1", input) }.exceptionOrNull() is KeysNotSentException)
+        }
+        assertEquals(0, shell.execCount)
+    }
+
+    @Test fun refusedKeysAreNotSentInAnotherWay() = runBlocking {
+        var error = "unknown_method"
+        val shell = InteractiveShell { _, _, id -> """{"jsonrpc":"2.0","id":$id,"error":{"code":-32601,"message":"no t9","data":{"kind":"$error"}}}""" }
+        val core = CoreSession(shell, "mobile")
+        val old = runCatching { core.press("t9", "\r") }.exceptionOrNull()
+        assertTrue(old is KeysNotSentException && "terminal" in old.message!!)
+        error = "not_found"
+        assertEquals("no t9", runCatching { core.press("t9", "\r") }.exceptionOrNull()?.message)
+        assertEquals(listOf("terminal.keys", "terminal.keys"), shell.recordedMethods)
+    }
+
+    @Test fun aLostReplyToKeysIsUnconfirmedAndNotRetried() = runBlocking {
+        val shell = InteractiveShell { _, _, _ -> "" }
+        val lost = runCatching { CoreSession(shell, "mobile").press("t1", "1") }.exceptionOrNull()
+        assertTrue("$lost", lost!!.message!!.startsWith("Delivery unconfirmed"))
+        assertEquals(listOf("terminal.keys"), shell.recordedMethods)
+        // Not even asked for.
+        val offline = object : RemoteShell {
+            override val isConnected = false
+            override fun close() = Unit
+            override suspend fun exec(command: String): CommandChannel = throw IOException("offline")
+        }
+        assertEquals("offline", runCatching { CoreSession(offline, "mobile").press("t1", "1") }.exceptionOrNull()?.message)
     }
 
     @Test fun sendDoesNotBlockConcurrentTerminalsOnRpcMutex() = runBlocking {

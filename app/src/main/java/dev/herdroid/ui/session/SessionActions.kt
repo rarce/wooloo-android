@@ -37,6 +37,7 @@ import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
+import dev.herdroid.herdr.KeysNotSentException
 import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
@@ -164,7 +165,9 @@ internal fun SessionOverlays(
         val blocked = agent.agentStatus == AgentStatus.BLOCKED
         val pane = snapshot?.pane(agent.paneId)
         val prompt = remember(connection) {
-            PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }) { lines -> readPane(opened.paneId, lines) }
+            PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }, turn = {
+                connection.snapshot.value?.agentFor(opened.paneId)?.let { it.agentStatus to it.stateChangeSeq }
+            }) { lines -> readPane(opened.paneId, lines) }
         }
         LaunchedEffect(prompt, blocked, agent.stateChangeSeq, status == ConnectionStatus.Connected) {
             if (blocked) prompt.refresh() else prompt.forget()
@@ -214,7 +217,7 @@ internal fun SessionOverlays(
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
                         ui.visibleSnackbar.showReplyFailed(
-                            if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException) it.message.orEmpty()
+                            if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException || it is KeysNotSentException) it.message.orEmpty()
                             else "Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }
