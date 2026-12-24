@@ -49,6 +49,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * Sheets that open over the terminal while its keyboard is up: one that doesn't take the keyboard over waits until it
@@ -56,6 +57,7 @@ import org.robolectric.annotation.Config
  * covering the terminal.
  */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE) // the terminal's cells have their size
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
 class TerminalSheetKeyboardTest {
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
@@ -237,5 +239,38 @@ class TerminalSheetKeyboardTest {
         keyboard(0)
         frames(60)
         compose.onNodeWithText("https://pressed.example/").assertExists()
+    }
+
+    /** A tap on a link opens its sheet without raising the keyboard first, which would then close under the sheet. */
+    @Test fun aTapOnALinkLeavesADownKeyboardDown() {
+        screen(question = false, link = "https://pressed.example/")
+        keyboard(0)
+        assertFalse(keyboardUp())
+        tap(2, 1)
+        frames(2)
+        assertFalse("the tap didn't raise the keyboard", keyboardUp())
+        compose.onNodeWithText("https://pressed.example/").assertExists()
+        compose.onNodeWithText("Copy link").performClick()
+        frames(60)
+        assertFalse("nor did closing the sheet", keyboardUp())
+    }
+
+    @Test fun aTapBesideALinkRaisesTheKeyboardAsBefore() {
+        screen(question = false, link = "https://pressed.example/")
+        keyboard(0)
+        tap(30, 5)
+        frames(2)
+        assertTrue(keyboardUp())
+        assertEquals(0, compose.onAllNodesWithText("Copy link").fetchSemanticsNodes().size)
+    }
+
+    /** A finger lifted at once on the cell [column], [row] of the terminal. */
+    private fun tap(column: Int, row: Int) = compose.runOnUiThread {
+        val view = terminal()
+        val (x, y) = (0 until view.height step 4).asSequence().flatMap { y -> (0 until view.width step 4).asSequence().map { it to y } }
+            .first { (x, y) -> view.cellAt(x + 0.5f, y + 0.5f) == column to row }
+        val t = android.os.SystemClock.uptimeMillis()
+        view.onTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, x + 2f, y + 2f, 0))
+        view.onTouchEvent(android.view.MotionEvent.obtain(t, t + 40, android.view.MotionEvent.ACTION_UP, x + 2f, y + 2f, 0))
     }
 }
