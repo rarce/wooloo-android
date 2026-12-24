@@ -203,6 +203,7 @@ internal fun ComposerSheet(
     }
     val sending = draft.sending
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    FinishOpening(sheetState)
     val text = draft.text
     val images = draft.images
     val focus = remember { FocusRequester() }
