@@ -15,7 +15,8 @@ scripts/test-stand/stand.sh core ran        # did the command run?
 scripts/test-stand/stand.sh core stop
 ```
 
-`classic` instead of `core` for classic herdr. Two scripted agents, on `core` only, for races:
+`classic` instead of `core` for classic herdr. Two scripted agents, on `core` only, for races, started with
+`stand.sh core run quiz` or `flip`:
 
 - `quiz.py` asks a new question after each answer, or for each line added to `/tmp/quiz.cmd`.
 - `flip.py` shows a "(y/n)" question, or none, for each `blocked` or `idle` line added to `/tmp/flip.cmd`.
