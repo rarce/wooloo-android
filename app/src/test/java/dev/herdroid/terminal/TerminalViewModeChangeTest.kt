@@ -227,14 +227,32 @@ class TerminalViewModeChangeTest {
         assertEquals(restarts + 1, view.inputRestarts)
     }
 
-    @Test fun aPendingChangeDoesNothingOnADetachedView() {
-        session().setComposingText("ab", 1)
+    /** A pending change is dropped with the view: nothing holds a detached view until it would apply. */
+    @Test fun aPendingChangeIsDroppedWhenTheViewIsDetached() {
+        session().commitText("ab", 1)
         val restarts = view.inputRestarts
         view.inputMode = COMMAND
+        val handler = view.handler
+        assertTrue(checkScheduled())
         layout.removeView(view)
+        val check = TerminalView::class.java.getDeclaredField("applyInputMode").apply { isAccessible = true }.get(view)
+        assertFalse(handler.hasCallbacks(check as Runnable))
         pass(TerminalView.MODE_QUIET_MS * 2)
         assertEquals(restarts, view.inputRestarts)
         assertEquals(PROSE, view.editorMode)
+    }
+
+    /** Right after a key the change waits the whole quiet period, then applies once. */
+    @Test fun theChangeWaitsTheQuietPeriodAfterTheLastKey() {
+        session().commitText("a", 1)
+        val restarts = view.inputRestarts
+        view.inputMode = COMMAND
+        pass(100)
+        assertEquals(restarts, view.inputRestarts)
+        assertEquals(PROSE, view.editorMode)
+        pass(TerminalView.MODE_QUIET_MS)
+        assertEquals(restarts + 1, view.inputRestarts)
+        assertEquals(COMMAND, view.editorMode)
     }
 
     @Test fun aPendingChangeDoesNothingOnADisabledView() {

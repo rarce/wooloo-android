@@ -327,6 +327,8 @@ class TerminalView(
         removeCallbacks(flingRunnable)
         scroller.forceFinished(true)
         inputConnection?.closeConnection()
+        // After closing: closing finishes the composition, which schedules the mode check again.
+        removeCallbacks(applyInputMode)
         hardwareModifiers = 0
         bitmaps.release()
         bitmapsGeneration = -1L
