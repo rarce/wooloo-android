@@ -1,5 +1,8 @@
 package dev.herdroid.terminal
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -28,6 +32,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.ui.terminal.ExtraKeysBar
+import dev.herdroid.ui.terminal.OPENING_LOOK_MS
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -49,6 +54,8 @@ class ExtraKeysBarGestureTest {
     private val sent = mutableListOf<String>()
     private var buzzes = 0
     private var inputOn by mutableStateOf(true)
+    private lateinit var view: View
+    private var opening by mutableStateOf(false)
 
     private fun show(inputEnabled: Boolean = true, keyboardEnabled: Boolean = true) {
         inputOn = inputEnabled
@@ -56,6 +63,7 @@ class ExtraKeysBarGestureTest {
             override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { buzzes++ }
         }
         compose.setContent {
+            view = LocalView.current
             WoolooMobileTheme {
                 CompositionLocalProvider(LocalHapticFeedback provides haptics) {
                     ExtraKeysBar(modifiers, haptics = true,
@@ -64,7 +72,7 @@ class ExtraKeysBarGestureTest {
                         composerHighlighted = false,
                         inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
                         modifier = Modifier.testTag("keys"), onModifier = { sent += "modifier" },
-                        inputEnabled = inputOn, keyboardEnabled = keyboardEnabled)
+                        inputEnabled = inputOn, keyboardEnabled = keyboardEnabled, opening = opening)
                 }
             }
         }
@@ -286,5 +294,62 @@ class ExtraKeysBarGestureTest {
         key("Escape").assertIsNotEnabled()
         key("Toggle keyboard").assertIsEnabled().performTouchInput { click() }
         assertSent("keyboard")
+    }
+
+    /** The colors across the Enter key. */
+    private fun look(): List<Int> {
+        val bounds = key("Enter").fetchSemanticsNode().boundsInRoot
+        return compose.runOnUiThread {
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            (bounds.left.toInt() until bounds.right.toInt()).map { bitmap.getPixel(it, bounds.center.y.toInt()) }
+        }
+    }
+
+    private fun becomes(inputEnabled: Boolean, opening: Boolean = false) {
+        compose.runOnIdle { inputOn = inputEnabled; this.opening = opening }
+        compose.waitForIdle()
+    }
+
+    /** Every pane switch opens a pane: only one that takes long may show it. */
+    @Test fun whileAPaneOpensTheKeysAreOffAtOnceButLookItOnlyAfterAWhile() {
+        show()
+        val on = look()
+        compose.mainClock.autoAdvance = false
+        fun frames(ms: Long) { compose.mainClock.advanceTimeBy(ms); compose.waitForIdle() }
+        fun now(inputEnabled: Boolean, opening: Boolean = false) {
+            compose.runOnUiThread { inputOn = inputEnabled; this.opening = opening }
+            compose.waitForIdle()
+            frames(32)
+        }
+        now(inputEnabled = false, opening = true)
+        key("Enter").assertIsNotEnabled().performTouchInput { click() }
+        assertEquals(on, look())
+        frames(OPENING_LOOK_MS)
+        val off = look()
+        assertNotEquals(on, off)
+        now(inputEnabled = true)
+        assertEquals(on, look())
+        // Offline shows at once, and stays through the opening after it.
+        now(inputEnabled = false)
+        assertEquals(off, look())
+        now(inputEnabled = false, opening = true)
+        assertEquals(off, look())
+        now(inputEnabled = true)
+        assertEquals(on, look())
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test fun modifiersAreLetGoWhenThePaneStopsTakingKeys() {
+        show()
+        key("Control").performScrollTo().performTouchInput { click() }
+        key("Alt").performScrollTo().performTouchInput { doubleClick() }
+        compose.runOnIdle { assertTrue(modifiers.ctrl && modifiers.altLocked) }
+        becomes(inputEnabled = false, opening = true)
+        becomes(inputEnabled = true)
+        compose.runOnIdle { assertFalse(modifiers.ctrl || modifiers.alt || modifiers.altLocked) }
+        listOf("Control", "Alt").forEach {
+            key(it).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Off"))
+        }
     }
 }

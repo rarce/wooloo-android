@@ -76,7 +76,9 @@ if [[ "${CORE_TEST_QUICK_TUNNEL:-0}" == 1 ]]; then
 fi
 
 methods=(aTerminalTakesInputAndItsSize aWatcherFollowsWhoControlsTheTerminal cancelRetryAndChangeModeBothWays \
-        authenticationFailureCanBeRetried connectsWithDeviceGeneratedEd25519Key)
+        authenticationFailureCanBeRetried connectsWithDeviceGeneratedEd25519Key aMessageWaitsForAnotherViewersDraft)
+# It cuts the app's TCP connection, which a tunnel doesn't have.
+if [[ "$cloudflare" == no ]]; then methods+=(aDroppedConnectionComesBackToTheSameTerminal); fi
 if [[ -n "${CORE_TEST_CASES:-}" ]]; then read -ra methods <<<"$CORE_TEST_CASES"; fi
 for method in "${methods[@]}"; do
     session="audit-$(openssl rand -hex 6)"
