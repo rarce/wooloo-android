@@ -40,6 +40,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w393dp-h851dp-night", application = android.app.Application::class)
 class TerminalCritiqueTest {
     @get:Rule val compose = createComposeRule()
+    @get:Rule val touches = TouchesArriveAtOnce()
 
     // The demo's permission prompt, between its rules.
     private val bashPrompt = listOf(
@@ -105,6 +106,7 @@ class TerminalCritiqueTest {
         assertTrue(first.color != quiet)
         // "No, …" keeps the ordinary style.
         assertEquals(FontWeight.Medium, layoutOf("No, and tell Claude what to do").layoutInput.style.fontWeight)
+        compose.readQuestion()
         compose.onNodeWithText("Yes, and don't ask again", useUnmergedTree = true).performClick()
         compose.runOnIdle { assertEquals(listOf("2"), sent) }
     }

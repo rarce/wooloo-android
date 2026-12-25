@@ -34,7 +34,9 @@ import dev.herdroid.data.SshKeyManager
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.ComposerDrafts
+import dev.herdroid.ui.terminal.TouchesArriveAtOnce
 import dev.herdroid.ui.terminal.capturedScreens
+import dev.herdroid.ui.terminal.readQuestion
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -54,6 +56,7 @@ import java.io.File
 @Config(sdk = [35], qualifiers = "w393dp-h851dp", application = android.app.Application::class)
 class SpaceComposerTest {
     @get:Rule val compose = createComposeRule()
+    @get:Rule val touches = TouchesArriveAtOnce()
     @get:Rule val temporary = TemporaryFolder()
 
     private val agent = AgentInfo("p1", workspaceId = "w1", tabId = "t1", agent = "claude",
@@ -105,6 +108,12 @@ class SpaceComposerTest {
         compose.onAllNodes(hasText(text, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
+    /** Also until its answers take taps. */
+    private fun waitForQuestion(text: String) {
+        waitForText(text)
+        compose.readQuestion()
+    }
+
     private fun assertAnsweringKeys(enabled: Boolean) {
         listOf("⏎ Enter", "y", "n", "⇧Tab").forEach { label ->
             compose.onNodeWithText(label).run { if (enabled) assertIsEnabled() else assertIsNotEnabled() }
@@ -123,7 +132,7 @@ class SpaceComposerTest {
 
     @Test fun theQuestionAndItsOptionsShowAndAnAnswerIsConfirmed() {
         show { Result.success(asking("npm run migrate")) }
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         compose.onNodeWithText("Bash command", substring = true).assertExists()
         compose.onNodeWithText("2 No, and tell Claude what to do").assertExists()
         compose.onNodeWithText("1 Yes").performClick()
@@ -138,11 +147,11 @@ class SpaceComposerTest {
     @Test fun aChangedPromptIsShownInsteadOfAnswered() {
         var command = "npm run migrate"
         show { Result.success(asking(command)) }
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         command = "rm -rf dist"
         compose.onNodeWithText("1 Yes").performClick()
         waitForText("The prompt changed, so nothing was sent.")
-        waitForText("rm -rf dist")
+        waitForQuestion("rm -rf dist")
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
     }
 
@@ -167,7 +176,7 @@ class SpaceComposerTest {
         compose.onNode(hasSetTextAction()).performTextInput("wait")
         compose.onNodeWithContentDescription("Send").assertIsEnabled()
         compose.runOnIdle { answer.complete(Result.success(asking("npm test"))) }
-        waitForText("npm test")
+        waitForQuestion("npm test")
         compose.onNodeWithText("wait").assertExists()
         listOf("⏎ Enter", "⇧Tab", "Esc", "Ctrl‑C").forEach { compose.onNodeWithText(it).assertIsEnabled() }
         // They answer nothing in the numbered menu now shown.
@@ -197,7 +206,7 @@ class SpaceComposerTest {
         compose.onNode(hasSetTextAction()).performTextInput("a draft")
         compose.onNodeWithText("⏎ Enter").performClick()
         waitForText("Not sent: the agent is asking something. Answer it here or in its terminal.")
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         compose.onNodeWithText("a draft").assertExists()
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
         compose.onNodeWithText("1 Yes").performClick()
@@ -217,7 +226,7 @@ class SpaceComposerTest {
         var seq = 7L
         show(agent.copy(stateChangeSeq = seq), opening = { known(it, ++seq) }) { Result.success(asking("npm run migrate")) }
         compose.runOnIdle { known(shownConnection, seq) }
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         compose.onNodeWithText("1 Yes").performClick()
         waitForText("The prompt changed, so nothing was sent.")
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
@@ -225,7 +234,7 @@ class SpaceComposerTest {
 
     @Test fun anUnconfirmedAnswerIsNotCalledFailed() {
         show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         compose.onNodeWithText("1 Yes").performClick()
         waitForText("Delivery of 1 Yes to reviewer unconfirmed. Check its terminal before sending again.")
         compose.onAllNodes(hasText("failed", substring = true), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size) }
@@ -235,7 +244,7 @@ class SpaceComposerTest {
     @Test fun aSecondTapAfterAnUnconfirmedAnswerDoesNotAnswerWhatComesNext() {
         var screen = asking("npm run migrate")
         show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(screen) }
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         compose.mainClock.autoAdvance = false
         compose.onNodeWithText("1 Yes").performClick()
         compose.waitUntil(5_000) { compose.mainClock.advanceTimeByFrame(); compose.runOnIdle { sent.size == 1 } }
@@ -245,7 +254,7 @@ class SpaceComposerTest {
         compose.runOnIdle { assertEquals(listOf("1"), sent) }
         screen = asking("rm -rf dist")
         compose.mainClock.autoAdvance = true
-        waitForText("rm -rf dist")
+        waitForQuestion("rm -rf dist")
         compose.onNodeWithText("1 Yes").assertIsEnabled()
         compose.runOnIdle { assertEquals(listOf("1"), sent) }
     }
@@ -264,7 +273,7 @@ class SpaceComposerTest {
 
     /** Quick [taps], the later ones while the first is on its way; every notice shown until long after. */
     private fun noticesAfter(taps: Int): Set<String> {
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         compose.mainClock.autoAdvance = false
         repeat(taps) { compose.onNodeWithText("1 Yes").performClick() }
         compose.runOnIdle { delivering?.complete(Unit) }
@@ -287,18 +296,19 @@ class SpaceComposerTest {
     @Test fun aTapOnAQuestionThatReallyChangedStillSaysSo() {
         var screen = asking("npm run migrate")
         show { Result.success(screen) }
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         screen = asking("rm -rf dist")
         assertEquals(setOf("The prompt changed, so nothing was sent."), noticesAfter(taps = 1))
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
     }
 
     private fun answerTwice() {
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         for (taps in 1..2) {
             compose.waitUntil(5_000) {
                 compose.onAllNodes(hasText("1 Yes") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
+            compose.readQuestion()
             compose.onNodeWithText("1 Yes").performClick()
             compose.waitUntil(5_000) { compose.runOnIdle { sent == List(taps) { "1" } } }
         }
@@ -346,14 +356,14 @@ class SpaceComposerTest {
         waitForText("Reading the agent's question…")
         assertAnsweringKeys(enabled = false)
         compose.runOnIdle { answer.complete(Result.success(asking("npm test"))) }
-        waitForText("npm test")
+        waitForQuestion("npm test")
         compose.onNodeWithText("1 Yes").assertIsEnabled()
         compose.onNodeWithText("draft").assertExists()
     }
 
     @Test fun aFailedReplyIsNotReportedAsSent() {
         show(reply = Result.failure(IllegalStateException("connection lost"))) { Result.success(asking("npm test")) }
-        waitForText("npm test")
+        waitForQuestion("npm test")
         compose.onNodeWithText("1 Yes").performClick()
         waitForText("Send to reviewer failed: connection lost")
         assertTrue(compose.onAllNodes(hasText("Sent", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
@@ -369,11 +379,11 @@ class SpaceComposerTest {
     @Test fun aPressThatEndsOnAnotherPromptSendsNothing() {
         var screen = asking("npm run migrate")
         show { Result.success(screen) }
-        waitForText("npm run migrate")
+        waitForQuestion("npm run migrate")
         compose.onNodeWithText("1 Yes").performTouchInput { down(center) }
         screen = asking("npm run deploy")
         compose.runOnIdle { ui.composeFor = agent.copy(stateChangeSeq = agent.stateChangeSeq + 1) }
-        waitForText("npm run deploy")
+        waitForQuestion("npm run deploy")
         compose.onNodeWithText("1 Yes").performTouchInput { up() }
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
@@ -387,12 +397,13 @@ class SpaceComposerTest {
 
     @Test fun aPressDoesNotAnswerTheNextPromptThatReadsTheSame() {
         show { Result.success(asking("npm test")) }
-        waitForText("npm test")
+        waitForQuestion("npm test")
         compose.onNodeWithText("1 Yes").performTouchInput { down(center) }
         val before = reads
         compose.runOnIdle { ui.composeFor = agent.copy(stateChangeSeq = agent.stateChangeSeq + 1) }
         compose.waitUntil(5_000) { reads > before }
         waitForText("1 Yes")
+        compose.readQuestion()
         compose.onNodeWithText("1 Yes").performTouchInput { up() }
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
@@ -410,7 +421,7 @@ class SpaceComposerTest {
         RuntimeEnvironment.setFontScale(fontScale)
         var pane = CompletableDeferred(Result.success(asking("npm test")))
         show { pane.await() }
-        waitForText("npm test")
+        waitForQuestion("npm test")
         val before = places()
         pane = CompletableDeferred()
         asksAgain(1)
@@ -430,6 +441,7 @@ class SpaceComposerTest {
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
         chips.forEach { compose.onNodeWithText(it).assertIsEnabled() }
+        compose.readQuestion()
         compose.onNodeWithText("1 Yes").performClick()
         compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1") } }
     }
@@ -441,7 +453,7 @@ class SpaceComposerTest {
     @Test fun aPressFromBeforeItIsReadAgainSendsNothing() {
         var pane = CompletableDeferred(Result.success(asking("npm test")))
         show { pane.await() }
-        waitForText("npm test")
+        waitForQuestion("npm test")
         for ((seq, chip) in answering.withIndex()) {
             compose.onNodeWithText(chip).performTouchInput { down(center) }
             pane = CompletableDeferred()
@@ -451,13 +463,14 @@ class SpaceComposerTest {
             compose.waitForIdle()
             compose.runOnIdle { assertEquals(chip, emptyList<String>(), sent); pane.complete(Result.success(asking("npm test"))) }
             compose.waitUntil(5_000) { compose.onAllNodes(hasText("Reading the agent's question…")).fetchSemanticsNodes().isEmpty() }
+            compose.readQuestion()
         }
     }
 
     @Test fun answersThatCannotBeReadAgainDoNotStay() {
         var pane = CompletableDeferred(Result.success(asking("npm test")))
         show { pane.await() }
-        waitForText("npm test")
+        waitForQuestion("npm test")
         pane = CompletableDeferred()
         asksAgain(1)
         waitForText("Reading the agent's question…")
@@ -467,11 +480,40 @@ class SpaceComposerTest {
         // Another read brings them back.
         pane = CompletableDeferred(Result.success(asking("npm run lint")))
         asksAgain(2)
-        waitForText("npm run lint")
+        waitForQuestion("npm run lint")
         compose.onNodeWithText("1 Yes").assertIsEnabled()
         // The agent goes on.
         compose.runOnIdle { ui.composeFor = agent.copy(agentStatus = AgentStatus.WORKING, stateChangeSeq = agent.stateChangeSeq + 3) }
         compose.waitForIdle()
         assertNoNumberedAnswers()
     }
+
+    /** Quick taps go on after the first one answered. */
+    private fun tapsOnTheNextQuestion(next: String) {
+        var screen = asking("npm test")
+        show { Result.success(screen) }
+        waitForText("npm test")
+        compose.onNodeWithText("1 Yes").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("it has just appeared", emptyList<String>(), sent) }
+        compose.readQuestion()
+        val before = reads
+        compose.onNodeWithText("1 Yes").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent.size == 1 } }
+        screen = asking(next)
+        // The pane still shows the same text for a while when it is asked again.
+        compose.waitUntil(10_000) {
+            reads > before + 1 && compose.onAllNodes(hasText("1 Yes") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("1 Yes").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+        compose.readQuestion()
+        compose.onNodeWithText("1 Yes").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent.size == 2 } }
+    }
+
+    @Test fun quickTapsDoNotAnswerTheNextQuestion() = tapsOnTheNextQuestion("rm -rf dist")
+
+    @Test fun norOneThatReadsTheSame() = tapsOnTheNextQuestion("npm test")
 }

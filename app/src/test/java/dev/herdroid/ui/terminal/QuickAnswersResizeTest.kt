@@ -76,6 +76,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Config(sdk = [35], qualifiers = "w393dp-h851dp")
 class QuickAnswersResizeTest {
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    @get:Rule val touches = TouchesArriveAtOnce()
 
     private val app get() = RuntimeEnvironment.getApplication() as WoolooMobileApp
     private val shell = FoldingShell()
@@ -511,7 +512,7 @@ class QuickAnswersResizeTest {
             shell.prompt = Prompt(prompt.header, listOf("Red", "Blue"), above = prompt.above)
             settle(200)
             shell.prompt = prompt
-            settle(200)
+            settle(NewQuestionMillis)
         }
         assertEquals("$sizes", size, sizes.size)
     }
@@ -704,6 +705,7 @@ class QuickAnswersResizeTest {
         shell.prompt = BashPrompt; settle()
         assertEquals("after a gap", emptyList<String>(), press("No", null, deleting))
         // The button itself still works.
+        settle(NewQuestionMillis)
         compose.onNodeWithText("Delete everything").performClick()
         settle(200)
         assertSent("4")
@@ -753,6 +755,7 @@ class QuickAnswersResizeTest {
             replaceWithATwin(prompt)
             up()
             assertEquals(label, emptyList<String>(), shell.input.toList())
+            settle(NewQuestionMillis)
         }
         compose.onNodeWithText("Yes").performScrollTo().performClick()
         settle(200)
@@ -796,8 +799,70 @@ class QuickAnswersResizeTest {
         current.value = blocked.copy(agents = blocked.agents.map { it.copy(stateChangeSeq = it.stateChangeSeq + 2) })
         settle(100)
         up()
-        assertEquals(emptyList<String>(), shell.input.toList())
         compose.onNodeWithText("No").performClick()
+        settle(100)
+        assertEquals("and what it asks now is new", emptyList<String>(), shell.input.toList())
+        settle(NewQuestionMillis)
+        compose.onNodeWithText("No").performClick()
+        assertSent("4")
+    }
+
+    @Test fun quickTapsAnswerOnlyTheQuestionThatWasThere() {
+        show(BashPrompt)
+        val at = compose.onNodeWithText("No").fetchSemanticsNode().boundsInRoot.center
+        fun tap() { compose.onRoot().performTouchInput { down(at); up() }; settle(100) }
+        tap()
+        assertSent("4")
+        shell.prompt = deleting
+        settle(100)
+        assertEquals("4 Delete everything", texts().last())
+        repeat(3) { tap() }
+        assertEquals("on the next question", listOf("4"), shell.input.toList())
+        settle(NewQuestionMillis)
+        tap()
+        assertSent("4", "4")
+    }
+
+    @Test fun theComposersAnswersIgnoreTapsAsItOpens() {
+        show(BashPrompt)
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Compose prompt"))).performClick()
+        compose.onNodeWithText("4 No").performClick()
+        settle(100)
+        assertEquals("read in the terminal, not here", emptyList<String>(), shell.input.toList())
+        settle(NewQuestionMillis)
+        compose.onNodeWithText("4 No").performClick()
+        assertSent("4")
+        // Another one that comes up behind it.
+        settle(100)
+        shell.prompt = deleting
+        settle(100)
+        compose.onNodeWithText("4 Delete everything").performClick()
+        settle(NewQuestionMillis)
+        assertEquals(listOf("4"), shell.input.toList())
+        compose.onNodeWithText("4 Delete everything").performClick()
+        assertSent("4", "4")
+    }
+
+    @Test fun aGapInTheDrawingDoesNotMakeAQuestionNew() {
+        show(BashPrompt)
+        // Longer than its answers stay without it.
+        shell.prompt = null
+        settle(400)
+        assertEquals(emptyList<String>(), texts())
+        shell.prompt = BashPrompt
+        settle(100)
+        compose.onNodeWithText("No").performClick()
+        assertSent("4")
+    }
+
+    @Test fun turningThePhoneDoesNotMakeAQuestionNew() {
+        show(BashPrompt)
+        val texts = texts()
+        width = 420.dp
+        height = 700.dp
+        run(100) {}
+        assertEquals(texts, texts())
+        compose.onNodeWithText("No").performScrollTo().performClick()
         assertSent("4")
     }
 

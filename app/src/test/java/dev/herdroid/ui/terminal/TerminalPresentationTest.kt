@@ -42,11 +42,13 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TerminalPresentationTest {
     @get:Rule val compose = createComposeRule()
+    @get:Rule val touches = TouchesArriveAtOnce()
 
     @Test fun finalReviewButtonsSendTheNumberOfTheChosenOption() {
         val keys = mutableListOf<String>()
         val options = parsePromptOptions(sequenceOf(" ❯ 1. Submit answers", "   2. Cancel"))
         compose.setContent { WoolooMobileTheme { QuickAnswers(options) { keys.add(it) } } }
+        compose.readQuestion()
         compose.onNodeWithText("3").assertDoesNotExist()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Submit answers").performClick()
@@ -114,6 +116,7 @@ class TerminalPresentationTest {
             "❯ 1. Postgres", "  2. MySQL", "  3. SQLite", "  4. DuckDB", "  5. Type something.", "  6. Submit",
         ))
         compose.setContent { WoolooMobileTheme { QuickAnswers(options) { keys.add(it) } } }
+        compose.readQuestion()
         (1..6).forEach { compose.onNodeWithText(it.toString()).assertExists() }
         compose.onNodeWithText("6").assertIsDisplayed().performClick()
         compose.onNodeWithText("5").assertIsDisplayed().performClick()
@@ -276,6 +279,7 @@ class TerminalPresentationTest {
         val shown = parsePrompt(sequenceOf("❯ 1. Yes", "  2. No"))
         var latest = parsePrompt(sequenceOf("❯ 1. Cancel", "  2. Delete everything"))
         compose.setContent { WoolooMobileTheme { QuickAnswers(shown.options, current = { latest }) { keys.add(it) } } }
+        compose.readQuestion()
         compose.onNodeWithText("No").performClick()
         assertEquals(emptyList<String>(), keys)
         latest = shown
@@ -296,12 +300,14 @@ class TerminalPresentationTest {
     @Test fun aPressAnswersOnlyWhatItBeganOn() {
         val keys = mutableListOf<String>()
         var prompt by mutableStateOf(PromptOptions())
+        var time = 0L
         compose.setContent {
-            WoolooMobileTheme { QuickAnswers(prompt.options, prompt.advance, prompt.asks, prompt.appearance, lock = remember { AnswerLock { 0L } }) { keys.add(it) } }
+            WoolooMobileTheme { QuickAnswers(prompt.options, prompt.advance, prompt.asks, prompt.appearance, lock = remember { AnswerLock { time } }) { keys.add(it) } }
         }
         fun pressed(on: String, from: PromptOptions, to: PromptOptions): List<String> {
             keys.clear()
             compose.runOnIdle { prompt = from }
+            compose.runOnIdle { time += AdvancePendingMillis }
             press(on) { prompt = to }
             return keys.toList()
         }
@@ -326,6 +332,8 @@ class TerminalPresentationTest {
         val keys = mutableListOf<String>()
         val yesNo = parsePromptOptions(sequenceOf("❯ 1. Yes", "  2. No"))
         compose.setContent { WoolooMobileTheme { QuickAnswers(yesNo, claude = true, lock = lock) { keys.add(it) } } }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(2 * NewQuestionMillis)
         compose.onNodeWithText("No").performClick()
         // The timer starts with the held buttons.
         compose.waitForIdle()

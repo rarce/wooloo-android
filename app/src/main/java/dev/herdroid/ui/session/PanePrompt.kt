@@ -9,6 +9,7 @@ import dev.herdroid.connection.PaneLook
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.KeysNotSentException
 import dev.herdroid.herdr.KeysUnconfirmedException
+import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.AnsweredAlreadyException
@@ -16,6 +17,7 @@ import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.components.UncheckedReplyException
 import dev.herdroid.ui.components.UnseenPromptException
+import dev.herdroid.ui.terminal.AskedQuestion
 import dev.herdroid.ui.terminal.ScreenPrompt
 import dev.herdroid.ui.terminal.mayShowPrompt
 import dev.herdroid.ui.terminal.parseScreenPrompt
@@ -42,7 +44,13 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         /** The pane couldn't be read, or shows no prompt whose question and options are known. */
         data object Unrecognized : State
         /** [screen] as read once, in [turn]: not equal to a later one, whose prompt can be another that reads the same. */
-        class Shown(val screen: ScreenPrompt, val turn: Turn?) : State
+        class Shown(val screen: ScreenPrompt, val turn: Turn?, private val answersBefore: Int = 0) : State {
+            /** To tell it from the one before, answered here, even if that reads the same. */
+            fun asked() = AskedQuestion(
+                screen.prompt.copy(asks = PromptAsks(screen.question), appearance = answersBefore),
+                turn?.takeIf { it.status == AgentStatus.BLOCKED }?.seq, answered = answersBefore - 1,
+            )
+        }
     }
 
     var state by mutableStateOf<State>(State.Reading)
@@ -75,6 +83,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     private var answered: ScreenPrompt? = null
     // The one in [state] when it was answered.
     private var retired: State.Shown? = null
+    // How many answers went out, or may have.
+    private var answers = 0
     // Goes up as a key goes out, and again once it has arrived or failed. Not for an answer, which no [refresh] overlaps.
     private var keysOut = 0
     // How often the agent went on without a prompt, and that number when the read of the one in [state] began.
@@ -169,6 +179,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
                 if (it.isSuccess || it.exceptionOrNull() is KeysUnconfirmedException) {
                     answered = shown.screen
                     retired = shown
+                    answers++
                     reread()
                 }
             }
@@ -240,7 +251,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
 
     /** [since]: [wentOn] as its read began. */
     private fun show(screen: ScreenPrompt?, turn: Turn?, since: Int) {
-        state = if (screen == null) State.Unrecognized else State.Shown(screen, turn)
+        state = if (screen == null) State.Unrecognized else State.Shown(screen, turn, answers)
         old = null
         readAt = since
     }
