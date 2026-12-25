@@ -92,6 +92,8 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all { test ->
+                // The whole suite runs in one JVM: about 200 MB stay in use after a GC, 275 at most. Gradle's default is 512m.
+                test.maxHeapSize = "1g"
                 // `./gradlew testDebugUnitTest -Pscreenshots` records UI screenshots to docs/screenshots.
                 test.systemProperty("roborazzi.test.record", "true")
                 test.systemProperty("herdroid.screenshots", project.hasProperty("screenshots").toString())
