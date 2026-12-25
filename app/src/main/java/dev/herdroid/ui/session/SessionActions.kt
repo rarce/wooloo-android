@@ -59,6 +59,7 @@ import dev.herdroid.ui.components.UncheckedReplyException
 import dev.herdroid.ui.components.UnseenPromptException
 import dev.herdroid.ui.components.checkStillOpen
 import dev.herdroid.ui.components.draftKey
+import dev.herdroid.ui.components.failedActionNotice
 import dev.herdroid.ui.components.rememberOpenPanes
 import dev.herdroid.ui.components.showMessageFailed
 import dev.herdroid.ui.components.showReplyFailed
@@ -121,7 +122,7 @@ internal fun rememberSessionUi(connection: HerdrConnection, snackbar: SnackbarHo
         SessionUi(snackbar) { label, block ->
             scope.launch {
                 connection.block().onFailure {
-                    snackbar.showSnackbar("$label failed: ${it.message}")
+                    snackbar.showSnackbar(failedActionNotice(label, it))
                 }
             }
         }

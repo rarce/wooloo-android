@@ -86,7 +86,6 @@ import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.herdroid.ssh.channelReaper
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import dev.herdroid.herdr.WorkspaceInfo
 import dev.herdroid.ui.components.SnapshotBanner
@@ -188,13 +187,12 @@ fun SessionScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                val activeCore = core
                 RefreshBox(connection) {
                     val snap = snapshot
                     when {
                         snap == null -> MissingContent(status, snapshotHealth, onRetry = { connection.retryNow() },
                             onRefresh = { connection.requestRefresh() }, onEditHost = onEditHost, onConnect = onConnect)
-                        snap.workspaces.isEmpty() -> if (activeCore != null && layoutLocked) {
+                        snap.workspaces.isEmpty() -> if (layoutLocked) {
                             EmptyState(
                                 icon = Icons.Outlined.Workspaces,
                                 title = "No spaces yet",
@@ -207,12 +205,9 @@ fun SessionScreen(
                                         startingTerminal = true
                                         scope.launch {
                                             try {
-                                                activeCore.newTerminal()
-                                                connection.requestRefresh()
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                scope.launch { snackbar.showSnackbar(e.message ?: "Could not start terminal") }
+                                                connection.newTerminal().onFailure {
+                                                    scope.launch { snackbar.showSnackbar(it.message ?: "Could not start terminal") }
+                                                }
                                             } finally {
                                                 startingTerminal = false
                                             }

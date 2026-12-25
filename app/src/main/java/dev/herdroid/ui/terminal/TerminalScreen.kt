@@ -168,6 +168,7 @@ import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.ShellQuickReplies
 import dev.herdroid.ui.components.checkStillOpen
 import dev.herdroid.ui.components.draftKey
+import dev.herdroid.ui.components.failedActionNotice
 import dev.herdroid.ui.components.rememberOpenPanes
 import dev.herdroid.ui.components.showMessageFailed
 import dev.herdroid.ui.components.showReplyFailed
@@ -423,7 +424,7 @@ private fun TerminalScreenContent(
                     scope.launch {
                         connection.splitPane(paneId, dir)
                             .onSuccess { created -> created?.let { paneId = it } }
-                            .onFailure { snackbar.showSnackbar("Split failed: ${it.message}") }
+                            .onFailure { snackbar.showSnackbar(failedActionNotice("Split", it)) }
                     }
                 },
                 onRename = { renaming = true },

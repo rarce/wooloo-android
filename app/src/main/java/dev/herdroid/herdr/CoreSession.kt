@@ -30,6 +30,10 @@ class KeysNotSentException(why: String, cause: Throwable? = null) : IOException(
 /** The keys may have been pressed: never press them again on its account. */
 class KeysUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED, cause)
 
+/** What was to be created may be there: creating it again could leave two. */
+class CreateUnconfirmedException(cause: Throwable? = null) :
+    IOException("Creation unconfirmed. Check whether it's there before trying again.", cause)
+
 private const val UNCONFIRMED = "Delivery unconfirmed. Check the terminal output before sending again."
 private const val KEYS_LIMIT_MS = 5_000L
 
@@ -412,11 +416,25 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         throw KeysNotSentException("$why (${e.message}).", e)
     }
 
-    suspend fun newTerminal(): String = call("terminal.run", buildJsonObject {
+    suspend fun newTerminal(): String = runTerminal(buildJsonObject {
         put("no_parent", true)
         put("keep", true)
         putJsonObject("labels") { put("herdr.seen", "0") }
-    }).getValue("address").jsonPrimitive.content
+    })
+
+    /** Once Core may have the request, only its own refusal says that there is no new terminal. */
+    private suspend fun runTerminal(params: JsonObject): String {
+        var sent = false
+        try {
+            return withRpc(retryable = false, timeoutMs = 8_000) { conn ->
+                sent = true
+                conn.call("terminal.run", params).getValue("address").jsonPrimitive.content
+            }
+        } catch (e: Exception) {
+            if (!sent || e is CancellationException || e is CoreRpcException || e is HerdrNotFoundException) throw e
+            throw CreateUnconfirmedException(e)
+        }
+    }
 
     /** Marks a terminal's latest finished turn as seen (`herdr.seen`) per `labels.md`. */
     suspend fun markSeen(terminal: String): Boolean {
@@ -550,7 +568,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
     }
 
     private suspend fun runShell(spaceId: String, tabId: String?, cwd: String?): String =
-        call("terminal.run", buildJsonObject {
+        runTerminal(buildJsonObject {
             put("no_parent", true)
             put("keep", true)
             cwd?.takeIf { it.isNotBlank() }?.let { put("cwd", it) }
@@ -563,7 +581,13 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
                     tabId?.let { put(CoreStructure.HERDR_TAB_LABEL, it) }
                 }
             }
-        }).getValue("address").jsonPrimitive.content
+        })
+
+    /** Takes back a terminal that found no place, for [cause]. If that fails too, it may still show up. */
+    private suspend fun undoCreate(address: String, cause: Throwable): Nothing {
+        val undone = withContext(NonCancellable) { runCatching { killTerminals(listOf(address)) }.isSuccess }
+        throw if (undone || cause is CancellationException) cause else CreateUnconfirmedException(cause)
+    }
 
     private suspend fun killTerminals(addresses: List<String>) {
         var firstFailure: CoreRpcException? = null
@@ -609,8 +633,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             }
             return spaceId
         } catch (e: Throwable) {
-            withContext(NonCancellable) { runCatching { killTerminals(listOf(address)) } }
-            throw e
+            undoCreate(address, e)
         } finally {
             releaseInFlight(listOf(address))
         }
@@ -646,8 +669,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             }
             return address
         } catch (e: Throwable) {
-            withContext(NonCancellable) { runCatching { killTerminals(listOf(address)) } }
-            throw e
+            undoCreate(address, e)
         } finally {
             releaseInFlight(listOf(address))
         }
@@ -677,8 +699,7 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
             }
             return newAddress
         } catch (e: Throwable) {
-            withContext(NonCancellable) { runCatching { killTerminals(listOf(newAddress)) } }
-            throw e
+            undoCreate(newAddress, e)
         } finally {
             releaseInFlight(listOf(newAddress))
         }

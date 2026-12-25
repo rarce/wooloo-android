@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.core.app.ActivityOptionsCompat
+import dev.herdroid.herdr.CreateUnconfirmedException
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.SnapshotHealth
 import dev.herdroid.data.HostProfile
@@ -202,6 +203,12 @@ class ComposerDraftsTest {
         assertEquals(listOf("offline" to true),
             failAfterClosing(image) { drafts.retainPanes("host", context, emptyMap()) })
         assertFalse(image.exists())
+    }
+
+    @Test fun whatMayHaveBeenCreatedIsNotCalledFailed() {
+        assertEquals("Creation unconfirmed. Check whether it's there before trying again.",
+            failedActionNotice("Split", CreateUnconfirmedException()))
+        assertEquals("Split failed: Core request timed out", failedActionNotice("Split", java.io.IOException("Core request timed out")))
     }
 
     @Test fun theNoticeNamesTheRecipientAndWhatToDo() {
