@@ -1,14 +1,17 @@
 package dev.herdroid
 
 import android.content.res.Configuration
+import android.os.Looper
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -22,6 +25,16 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], application = WoolooMobileApp::class, qualifiers = "port-notnight")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SystemBarsRotationTest {
+    private val launched = mutableListOf<ActivityController<MainActivity>>()
+
+    private fun launch() = Robolectric.buildActivity(MainActivity::class.java).also(launched::add).setup()
+
+    /** Left open, Compose keeps recomposing for it: it then holds on to what every later test in this JVM shows. */
+    @After fun tearDown() {
+        launched.forEach { it.pause().stop().destroy() }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     private fun ActivityController<MainActivity>.bars(): WindowInsetsControllerCompat =
         get().window.let { WindowCompat.getInsetsController(it, it.decorView) }
 
@@ -43,7 +56,7 @@ class SystemBarsRotationTest {
     }
 
     @Test fun rotationKeepsTheIconsAScreenSetForItself() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = launch()
         assertTrue("light theme: dark icons", activity.bars().isAppearanceLightStatusBars)
         // What the terminal does in light mode: light icons over its dark ground.
         activity.bars().isAppearanceLightStatusBars = false
@@ -56,7 +69,7 @@ class SystemBarsRotationTest {
     }
 
     @Test fun lightAndDarkSwitchesStillFollowTheThemeAcrossRotations() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = launch()
         assertTrue(activity.bars().isAppearanceLightStatusBars)
         activity.change { night(true) }
         assertFalse("dark theme: light icons", activity.bars().isAppearanceLightStatusBars)
