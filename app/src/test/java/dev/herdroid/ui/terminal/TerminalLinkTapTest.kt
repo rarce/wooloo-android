@@ -1,20 +1,13 @@
 package dev.herdroid.ui.terminal
 
-import android.content.ClipboardManager
 import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -35,7 +28,6 @@ import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.TerminalEvent
 import dev.herdroid.herdr.WorkspaceInfo
 import dev.herdroid.terminal.TerminalView
-import dev.herdroid.ui.components.KEYBOARD_GONE_MS
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,14 +44,13 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Sheets that open over the terminal while its keyboard is up: one that doesn't take the keyboard over waits until it
- * is down, and the keyboard comes back once it has closed. On a device, a sheet whose opening met the keyboard closing was left off the screen, its window still
- * covering the terminal.
+ * A tap on a link opens its sheet and leaves the keyboard as it was: raised by the tap first, it came up under the
+ * sheet, which then opened over a moving keyboard.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE) // the terminal's cells have their size
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
-class TerminalSheetKeyboardTest {
+class TerminalLinkTapTest {
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     private val app get() = RuntimeEnvironment.getApplication() as WoolooMobileApp
@@ -140,106 +131,8 @@ class TerminalSheetKeyboardTest {
 
     private fun keyboardUp() = shadowOf(imm).isSoftInputVisible
     private fun frames(count: Int) = repeat(count) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
-    private fun composerOpen() = compose.onAllNodesWithText("Message reviewer").fetchSemanticsNodes().isNotEmpty()
 
-    private fun compose() {
-        compose.mainClock.autoAdvance = false
-        compose.onNodeWithContentDescription("Compose prompt").performClick()
-        compose.waitForIdle()
-    }
 
-    private fun close() {
-        compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
-        frames(60)
-    }
-
-    @Test fun overAQuestionTheComposerOpensOnceTheKeyboardIsDownAndGivesItBackAfter() {
-        screen(question = true)
-        keyboard(300)
-        compose()
-        frames(5)
-        assertFalse("not while the keyboard is up", composerOpen())
-        assertFalse("which it closed", keyboardUp())
-        assertFalse("and the pane takes no keys meanwhile, so none answers", terminal().inputEnabled)
-        keyboard(0)
-        frames(60)
-        assertTrue(composerOpen())
-        close()
-        assertFalse(composerOpen())
-        assertTrue("the terminal's keyboard is back, as it was", keyboardUp())
-        assertTrue(terminal().inputEnabled)
-    }
-
-    @Test fun aComposerThatTakesTheKeyboardOverOpensAtOnce() {
-        screen(question = false)
-        keyboard(300)
-        compose()
-        frames(1)
-        assertTrue(composerOpen())
-    }
-
-    @Test fun withoutAKeyboardTheComposerOpensAtOnce() {
-        screen(question = true)
-        keyboard(0)
-        compose()
-        frames(1)
-        assertTrue(composerOpen())
-    }
-
-    @Test fun aKeyboardThatStaysOpensTheComposerInTime() {
-        screen(question = true)
-        keyboard(300)
-        compose()
-        frames((KEYBOARD_GONE_MS / 16 - 5).toInt())
-        assertFalse(composerOpen())
-        frames(10)
-        assertTrue(composerOpen())
-    }
-
-    /** It opens as it would at that moment: with the question gone, its field takes the keyboard. */
-    @Test fun aQuestionThatEndsDuringTheWaitLeavesTheFieldFocused() {
-        screen(question = true)
-        keyboard(300)
-        compose()
-        frames(2)
-        screen(question = false)
-        keyboard(0)
-        frames(60)
-        assertTrue(composerOpen())
-        compose.onNode(hasSetTextAction() and SemanticsMatcher.expectValue(SemanticsProperties.Focused, true)).assertExists()
-    }
-
-    @Test fun aLongPressOpensOnceTheKeyboardIsDownWithWhatWasPressed() {
-        screen(question = false, link = "https://pressed.example/")
-        keyboard(300)
-        compose.mainClock.autoAdvance = false
-        compose.runOnUiThread { terminal().listener!!.onLongPress(2, 1) }
-        frames(5)
-        assertEquals(0, compose.onAllNodesWithText("Copy line").fetchSemanticsNodes().size)
-        assertFalse(terminal().inputEnabled)
-        screen(question = false, link = "https://other.example/")
-        keyboard(0)
-        frames(60)
-        compose.onNodeWithText("https://pressed.example/").assertExists()
-        compose.onNodeWithText("Copy link").performClick()
-        frames(60)
-        val clip = (app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip!!.getItemAt(0).text
-        assertEquals("https://pressed.example/", clip.toString())
-        assertTrue("the terminal's keyboard is back", keyboardUp())
-    }
-
-    @Test fun aTapOnALinkWaitsTooWithItsLink() {
-        screen(question = false, link = "https://pressed.example/")
-        keyboard(300)
-        compose.mainClock.autoAdvance = false
-        compose.runOnUiThread { terminal().listener!!.onTap(2, 1) }
-        frames(5)
-        assertEquals(0, compose.onAllNodesWithText("Copy link").fetchSemanticsNodes().size)
-        screen(question = false, link = "https://other.example/")
-        keyboard(0)
-        frames(60)
-        compose.onNodeWithText("https://pressed.example/").assertExists()
-    }
 
     /** A tap on a link opens its sheet without raising the keyboard first, which would then close under the sheet. */
     @Test fun aTapOnALinkLeavesADownKeyboardDown() {

@@ -111,7 +111,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -126,7 +125,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -170,9 +168,7 @@ import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.ShellQuickReplies
 import dev.herdroid.ui.components.checkStillOpen
 import dev.herdroid.ui.components.draftKey
-import dev.herdroid.ui.components.composerTakesKeyboard
 import dev.herdroid.ui.components.rememberOpenPanes
-import dev.herdroid.ui.components.rememberOpenWithoutKeyboard
 import dev.herdroid.ui.components.showMessageFailed
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
@@ -192,7 +188,6 @@ import dev.herdroid.ui.theme.WoolooMobileTheme
 import dev.herdroid.ui.theme.LocalStatusColors
 import dev.herdroid.ui.theme.Mono
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -318,27 +313,9 @@ private fun TerminalScreenContent(
     var longPress by remember { mutableStateOf<PressedText?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
-    // A sheet whose opening met the keyboard closing could be left off the screen, its window still in the way: these
-    // close the keyboard first and open once it is down. Meanwhile the pane takes no keys, so none can answer for the
-    // user. The long press keeps what was under the finger when pressed.
-    var keyboardBack by remember { mutableStateOf(false) }
-    val hideKeyboard = { keyboardBack = true; terminalView?.hideKeyboard(); Unit }
-    val openComposer = rememberOpenWithoutKeyboard(hide = hideKeyboard) { composer = true }
-    var pressed by remember { mutableStateOf<PressedText?>(null) }
-    val openLongPress = rememberOpenWithoutKeyboard(hide = hideKeyboard) { longPress = pressed }
-    // Closed for the sheet, the keyboard comes back once it has gone, as it did when the sheet's window took it.
-    val window = LocalWindowInfo.current
-    val sheetUp = composer || longPress != null || openComposer.waiting || openLongPress.waiting
-    LaunchedEffect(keyboardBack, sheetUp) {
-        if (!keyboardBack || sheetUp) return@LaunchedEffect
-        snapshotFlow { window.isWindowFocused }.first { it }
-        keyboardBack = false
-        terminalView?.showKeyboard()
-    }
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
         controller.state is PaneState.Live && !controller.readOnly &&
-        !composer && !readingTerminal && !menu && longPress == null && !renaming && !closing && prompt == null &&
-        !openComposer.waiting && !openLongPress.waiting
+        !composer && !readingTerminal && !menu && longPress == null && !renaming && !closing && prompt == null
 
     // Keep the screen awake while watching a pane, if enabled.
     DisposableEffect(keepScreenOn) {
@@ -504,7 +481,7 @@ private fun TerminalScreenContent(
                             }
                             override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) =
                                 controller.scroll(up, lines, column, row)
-                            // A link read when the tap came, so the sheet shows the one that kept the keyboard down.
+                            // A link read when the tap came, so the sheet shows the one that left the keyboard as it was.
                             private var tappedLink: PressedText? = null
                             override fun tapOpensOwn(column: Int, row: Int): Boolean {
                                 tappedLink = controller.model.pressedAt(column, row).takeIf { it.link != null }
@@ -513,19 +490,13 @@ private fun TerminalScreenContent(
                             override fun onTap(column: Int, row: Int) {
                                 val link = tappedLink ?: controller.model.pressedAt(column, row).takeIf { it.link != null }
                                 tappedLink = null
-                                if (link != null) {
-                                    pressed = link
-                                    openLongPress()
-                                } else {
+                                if (link != null) longPress = link else {
                                     answerLock.inputSent(controller.promptOptions) // a click can move the focus
                                     controller.tap(column, row)
                                 }
                             }
                             override fun onReadScreen() { readingTerminal = true }
-                            override fun onLongPress(column: Int, row: Int) {
-                                pressed = controller.model.pressedAt(column, row)
-                                openLongPress()
-                            }
+                            override fun onLongPress(column: Int, row: Int) { longPress = controller.model.pressedAt(column, row) }
                             override fun onFontSizeChanged(sp: Float) = app.preferences.setFontSize(sp)
                         }
                         // Re-report the grid so a freshly created controller (pane switch) opens its stream.
@@ -585,12 +556,7 @@ private fun TerminalScreenContent(
                         ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
                     if (imeVisible) view.hideKeyboard() else view.showKeyboard()
                 },
-                onComposer = {
-                    // Taking the keyboard over to its own field, it opens at once; over a question, once it is down.
-                    val offered = if (detectOptions) controller.promptOptions else PromptOptions()
-                    if (composerTakesKeyboard(agent != null, controller.readOnly, composerAnswers(offered, claudeAgent))) composer = true
-                    else openComposer()
-                },
+                onComposer = { composer = true },
                 composerHighlighted = agent?.agentStatus == AgentStatus.BLOCKED,
                 inputMode = inputMode,
                 onInputModeChange = { mode ->
