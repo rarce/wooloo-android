@@ -1077,7 +1077,7 @@ internal fun PromptOption.asQuickReply(input: String = number.toString()) =
  * Next/Submit row sending [PromptOptions.advanceInput].
  */
 internal fun composerAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
-    prompt.options.map { it.asQuickReply(prompt.digitInput(it.number, claude)) } +
+    prompt.options.map { it.asQuickReply(prompt.digitInput(it.number, claude)).copy(ticks = it.number.takeIf { n -> prompt.ticks(n, claude) }) } +
         listOfNotNull(prompt.advance?.let { row -> prompt.advanceInput?.let { QuickReply(row.label, it) } })
 
 /**
@@ -1092,12 +1092,12 @@ internal fun TerminalController.sendReply(
     val key = reply in AgentKeyReplies || reply in ShellQuickReplies
     val answer = composerAnswers(shown, claude).indexOf(reply)
     val option = shown.options.getOrNull(answer)
-    val stands = answer >= 0 && if (option != null) shown.stillOffers(option.number, current) else shown.stillAdvances(current)
+    val stands = answer >= 0 && if (option != null) lock.stillOffers(shown, option.number, current) else shown.stillAdvances(current)
     // Enter answers too: with a prompt shown, only that one, and without one, none.
     val answersAnother = key && reply.input !in CancelInputs &&
         if (shown.options.isEmpty()) current.options.isNotEmpty() else !shown.isStill(current)
     if (answersAnother || (!key && !stands)) return Result.failure(PromptChangedException())
-    if (!key && lock.held) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
+    if (!key && lock.holds(reply.ticks != null)) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
     val sent = state == PaneState.Live && !readOnly && when {
         key -> tryInput(reply.input)
         // An answer, unlike a key: Core would take a typed digit for a draft (see [TerminalStream.tryAnswer]).
@@ -1106,7 +1106,7 @@ internal fun TerminalController.sendReply(
     }
     if (!sent) return Result.failure(IllegalStateException("Not sent: this pane isn't taking input."))
     // Also for the answers of agents and prompts that [AnswerLock.digit] doesn't hold.
-    lock.inputSent(current)
+    lock.inputSent(current, ticked = reply.ticks != null)
     return Result.success(Unit)
 }
 
@@ -1346,7 +1346,6 @@ internal fun QuickAnswers(
         tween(durationMillis = 150, delayMillis = if (pending) 300 else 0),
         label = "pending",
     )
-    val enabled = !pending
     val count = options.size + if (advanceInput != null) 1 else 0
     val labelStyle = MaterialTheme.typography.labelLarge
     val measurer = rememberTextMeasurer()
@@ -1382,6 +1381,7 @@ internal fun QuickAnswers(
             semantics: Modifier,
             role: Role,
             clickLabel: String,
+            enabled: Boolean,
             onClick: () -> Unit,
             content: @Composable RowScope.() -> Unit,
         ) {
@@ -1447,6 +1447,7 @@ internal fun QuickAnswers(
                     semantics = if (checked == null) highlight else highlight.semantics { toggleableState = ToggleableState(checked) },
                     role = if (checked == null) Role.Button else Role.Checkbox,
                     clickLabel = if (checked == null) "Answer ${option.number}" else "Toggle ${option.number}",
+                    enabled = holds.all { it.ticked } && prompt.ticks(option.number, claude) || !pending,
                     onClick = { lock.digit(latest(), option.number, claude, prompt, onAnswer) },
                 ) {
                     if (checked != null) {
@@ -1495,6 +1496,7 @@ internal fun QuickAnswers(
                     },
                     role = Role.Button,
                     clickLabel = clickLabel,
+                    enabled = !pending,
                     onClick = { lock.advance(latest(), prompt, onAnswer) },
                 ) {
                     Text(
@@ -1544,13 +1546,18 @@ internal const val StaleInputMillis = 700L
  *   options (the focus reaching Next first, or a frame without the prompt, keeps it);
  * - after a digit sent with an Up first: any other prompt state with options;
  * - after any other input to the pane ([inputSent]): any other prompt state.
- * Holds start only if the keys went out, and taps check them when they land, not when composed.
+ * Holds start only if the keys went out, and taps check them when they land, not when composed. Those that a tick
+ * starts don't hold other ticks, which go out in their order whatever the screen shows by then.
  */
 @Stable
 internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMillis) {
     class Hold internal constructor(
         val until: Long,
         internal val otherInput: Boolean,
+        /** From a box ticked. */
+        internal val ticked: Boolean,
+        /** That moved the focus out of the free-text field first. */
+        internal val leftField: Boolean,
         internal val releasedBy: (PromptOptions) -> Boolean,
     )
 
@@ -1567,13 +1574,28 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
     // While the quick answers send, so their own keys don't count as other input.
     private var sending = false
 
-    internal val held: Boolean get() = now().let { t -> holds.any { t < it.until } }
+    /** The boxes ticked lately, as number to appearance, until when the screen can still show them as they were. */
+    private val ticked = mutableMapOf<Pair<Int, Int>, Long>()
+
+    internal val held: Boolean get() = holds(tick = false)
+
+    /** Whether it holds an answer, or a [tick]. */
+    internal fun holds(tick: Boolean): Boolean = now().let { t -> holds.any { t < it.until && !(tick && it.ticked) } }
+
+    /** [PromptOptions.stillOffers], also for a box that only its last tick here changed since it was [shown]. */
+    internal fun stillOffers(shown: PromptOptions, number: Int, current: PromptOptions): Boolean {
+        if (shown.stillOffers(number, current)) return true
+        val until = ticked[number to current.appearance] ?: return false
+        return now() < until && shown.stillOffers(number, current.copy(options = current.options.map {
+            if (it.number == number) it.copy(checked = it.checked?.not()) else it
+        }))
+    }
 
     // Expired holds go first, and other input replaces its previous hold: typing without a prompt on
     // screen (nothing observes or expires them) keeps at most one.
-    private fun hold(millis: Long, otherInput: Boolean = false, releasedBy: (PromptOptions) -> Boolean) {
+    private fun hold(millis: Long, otherInput: Boolean = false, ticked: Boolean = false, leftField: Boolean = false, releasedBy: (PromptOptions) -> Boolean) {
         val t = now()
-        holds = holds.filter { t < it.until && !(otherInput && it.otherInput) } + Hold(t + millis, otherInput, releasedBy)
+        holds = holds.filter { t < it.until && !(otherInput && it.otherInput) } + Hold(t + millis, otherInput, ticked, leftField, releasedBy)
     }
 
     private fun sent(input: String, send: (String) -> Boolean): Boolean {
@@ -1603,13 +1625,20 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
         current: PromptOptions, number: Int, claude: Boolean, shown: PromptOptions, send: (String) -> Boolean,
     ): Boolean {
         // The prompt may be gone, half redrawn or another one while its answers still show.
-        if (held || !shown.stillOffers(number, current)) return false
-        val input = current.digitInput(number, claude)
+        val tick = current.ticks(number, claude)
+        if (holds(tick) || !stillOffers(shown, number, current)) return false
+        // After a tick that left the field, the screen can still show the focus there.
+        val left = tick && now().let { t -> holds.any { it.leftField && t < it.until } }
+        val input = if (left) number.toString() else current.digitInput(number, claude)
         if (!sent(input, send)) return false
+        if (tick) now().let { t ->
+            ticked.values.removeAll { it <= t }
+            ticked[number to current.appearance] = t + AdvancePendingMillis
+        }
         if (current.options.any { it.number == number && it.checked == null }) answered = current.appearance
         when {
             // It moved the focus: Next and the field's position are stale until the screen shows it.
-            input != number.toString() -> hold(AdvancePendingMillis) { it.options.isNotEmpty() && !it.sameAnswers(current) }
+            input != number.toString() -> hold(AdvancePendingMillis, ticked = tick, leftField = true) { it.options.isNotEmpty() && !it.sameAnswers(current) }
             // It answered the question; a second tap would answer the next one. Toggles don't.
             claude && current.options.none { it.checked != null } ->
                 untilAnotherQuestion(current)
@@ -1620,9 +1649,9 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
     fun advance(current: PromptOptions, send: (String) -> Boolean) = advance(current, current, send)
     fun digit(current: PromptOptions, number: Int, claude: Boolean, send: (String) -> Boolean) = digit(current, number, claude, current, send)
 
-    /** Other input went to the pane while it showed [current]. */
-    fun inputSent(current: PromptOptions) {
-        if (!sending) hold(StaleInputMillis, otherInput = true) { !it.sameAnswers(current) }
+    /** Other input went to the pane while it showed [current], or a box was [ticked]. */
+    fun inputSent(current: PromptOptions, ticked: Boolean = false) {
+        if (!sending) hold(StaleInputMillis, otherInput = true, ticked = ticked) { !it.sameAnswers(current) }
     }
 
     /** A prompt read from the screen. */

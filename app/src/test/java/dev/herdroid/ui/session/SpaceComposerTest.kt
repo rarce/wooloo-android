@@ -513,6 +513,24 @@ class SpaceComposerTest {
         compose.waitUntil(5_000) { compose.runOnIdle { sent.size == 2 } }
     }
 
+    @Test fun boxesCanBeTickedWhileTheLastOneGoesOut() {
+        fun form(vararg ticked: Int) = "${"─".repeat(60)}\n  Ask · Pick\n\n  Which ones?\n" + listOf("Red", "Blue", "Type something").mapIndexed { i, label ->
+            "  ${if (i == 0) "❯" else " "} ${i + 1}. [${if (i + 1 in ticked) "✔" else " "}] $label"
+        }.joinToString("\n") + "\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel"
+        show { Result.success(form(*sent.map { it.toInt() }.toIntArray())) }
+        waitForQuestion("Which ones?")
+        delivering = CompletableDeferred()
+        compose.onNodeWithText("1 Red").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent.size == 1 } }
+        listOf("Submit", "3 Type something", "⏎ Enter").forEach { compose.onNodeWithText(it).assertIsNotEnabled() }
+        compose.onNodeWithText("2 Blue").assertIsEnabled().performClick()
+        compose.runOnIdle { delivering!!.complete(Unit) }
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1", "2") } }
+        waitForText("1 Red ✓")
+        waitForText("2 Blue ✓")
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Submit") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun quickTapsDoNotAnswerTheNextQuestion() = tapsOnTheNextQuestion("rm -rf dist")
 
     @Test fun norOneThatReadsTheSame() = tapsOnTheNextQuestion("npm test")

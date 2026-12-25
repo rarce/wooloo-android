@@ -129,9 +129,10 @@ import dev.herdroid.herdr.AgentStatus
 
 /**
  * A quick reply that is typed straight into the pane (raw terminal input). A [quiet] one, an answer
- * granting a standing permission, is shown with less weight than the others.
+ * granting a standing permission, is shown with less weight than the others. [ticks] is the number of the box
+ * that it ticks or unticks, for one that answers nothing yet.
  */
-data class QuickReply(val label: String, val input: String, val quiet: Boolean = false)
+data class QuickReply(val label: String, val input: String, val quiet: Boolean = false, val ticks: Int? = null)
 
 /** The raw keys offered to an agent after its answers. */
 val AgentKeyReplies = listOf(
@@ -197,6 +198,8 @@ internal fun ComposerSheet(
     /** From the terminal's own composer only, instead of [question]: it can be shortened. */
     terminalExcerpt: List<String> = emptyList(),
     readingPrompt: Boolean = false,
+    /** With [readingPrompt]: only the boxes ticked here change it, so more can be ticked meanwhile. */
+    ticking: Boolean = false,
     /** Whether a key that could answer waits until the pane tells if it would: until then, no other. */
     checkingPane: Boolean = false,
     /** With [onOpenTerminal]: it isn't sure that there is a question, so the keys stay on and look again. */
@@ -374,7 +377,7 @@ internal fun ComposerSheet(
                                     val window = (it.positionOnScreen().y - it.positionInWindow().y).toInt()
                                     if (inView.isEmpty) uncovered.gone() else uncovered.cover(window + inView.top.toInt(), window + inView.bottom.toInt())
                                 }
-                                replies(answers, place, accepts = { ago -> asking == null || guard.press(ago) }) { !readingPrompt && !questionCovered }
+                                replies(answers, place, accepts = { ago -> asking == null || guard.press(ago) }) { (!readingPrompt || ticking && it.ticks != null) && !questionCovered }
                             } else if (readingPrompt) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)

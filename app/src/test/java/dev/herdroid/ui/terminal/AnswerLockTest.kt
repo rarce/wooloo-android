@@ -11,6 +11,7 @@ import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,6 +86,48 @@ class AnswerLockTest {
         lock.digit(color, 1, claude = false, send)
         assertEquals(listOf("2", "1", "2", "1"), sent)
         assertTrue(lock.holds.isEmpty())
+    }
+
+    /** As from the message sheet, which holds after everything it sends. */
+    @Test fun aTickHoldsAnswersButNoOtherTick() {
+        for (number in listOf(1, 2, 1)) {
+            assertTrue(lock.digit(fruits, number, claude = true, send))
+            lock.inputSent(fruits, ticked = true)
+        }
+        assertEquals(listOf("1", "2", "1"), sent)
+        assertFalse(lock.advance(fruits, send))
+        assertTrue(lock.held && !lock.holds(tick = true))
+        time = StaleInputMillis
+        assertTrue(lock.advance(fruits, send))
+        assertFalse("a Next holds them too", lock.digit(fruits, 1, claude = true, send))
+    }
+
+    @Test fun otherKeysHoldTicks() {
+        lock.inputSent(fruits)
+        assertFalse(lock.digit(fruits, 1, claude = true, send))
+    }
+
+    /** The first one moves the focus out of the field, which the screen doesn't show yet. */
+    @Test fun ticksFromTheFreeTextFieldLeaveItOnce() {
+        val field = claudeMultiSelectFrame("50-focus-type")
+        assertEquals("\u001b[A2", field.digitInput(2, claude = true))
+        assertTrue(lock.digit(field, 2, claude = true, send))
+        assertTrue(lock.digit(field, 1, claude = true, send))
+        assertEquals(listOf("\u001b[A2", "1"), sent)
+        assertFalse(lock.advance(field, send))
+    }
+
+    @Test fun aBoxCanBeTickedAgainWhileTheScreenCatchesUp() {
+        fun PromptOptions.tick(number: Int) = copy(options = options.map { if (it.number == number) it.copy(checked = it.checked?.not()) else it })
+        val after = fruits.tick(2)
+        assertTrue(lock.digit(fruits, 2, claude = true, send))
+        // Pressed on what was drawn before, let go once the screen showed the first one.
+        assertTrue(lock.digit(after, 2, claude = true, fruits, send))
+        assertEquals(listOf("2", "2"), sent)
+        assertFalse("changed by someone else", lock.digit(fruits.tick(1), 1, claude = true, fruits, send))
+        assertFalse("in another question", lock.digit(after.copy(appearance = 5), 2, claude = true, fruits, send))
+        time = AdvancePendingMillis
+        assertFalse("long after", lock.digit(after, 2, claude = true, fruits, send))
     }
 
     @Test fun otherInputHoldsUntilTheScreenChangesOrBriefly() {

@@ -9,7 +9,6 @@ import dev.herdroid.connection.PaneLook
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.KeysNotSentException
 import dev.herdroid.herdr.KeysUnconfirmedException
-import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.AnsweredAlreadyException
@@ -44,10 +43,10 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         /** The pane couldn't be read, or shows no prompt whose question and options are known. */
         data object Unrecognized : State
         /** [screen] as read once, in [turn]: not equal to a later one, whose prompt can be another that reads the same. */
-        class Shown(val screen: ScreenPrompt, val turn: Turn?, private val answersBefore: Int = 0) : State {
+        class Shown(val screen: ScreenPrompt, val turn: Turn?, private val answersBefore: Int = 0, internal val form: Any? = null) : State {
             /** To tell it from the one before, answered here, even if that reads the same. */
             fun asked() = AskedQuestion(
-                screen.prompt.copy(asks = PromptAsks(screen.question), appearance = answersBefore),
+                screen.prompt.copy(asks = screen.asks, appearance = answersBefore),
                 turn?.takeIf { it.status == AgentStatus.BLOCKED }?.seq, answered = answersBefore - 1,
             )
         }
@@ -75,6 +74,24 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     var checking by mutableStateOf(false)
         private set
 
+    /** Whether boxes were ticked here and it isn't known yet what the pane made of it: more can be, but nothing else sent. */
+    var ticking by mutableStateOf(false)
+        private set
+
+    /** One question while only ticks from here change it. [screen]: as they must have left it, and [before] the last one. */
+    private class Form(val turn: Turn?, var screen: ScreenPrompt) {
+        var before: ScreenPrompt? = null
+        /** Why the ticks after one that failed don't go out. */
+        var failure: Exception? = null
+    }
+
+    // That of the one in [state], or in [old].
+    private var form: Form? = null
+    // How many ticks are waiting to go out, or on their way.
+    private var ticksWaiting = 0
+    // Whether [settle] has something to read.
+    private var unsettled = false
+
     // The key waiting for that, if any.
     private var check: Any? = null
 
@@ -100,23 +117,29 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         // What it is about to show can be what that key would answer.
         abandonCheck()
         reread()
-        lock.withLock {
-            var screen: ScreenPrompt? = null
-            var keysOutThen = keysOut
-            val at = turn()
-            val since = wentOn
-            for (attempt in 1..READS) {
-                val keysOutBefore = keysOut
-                val look = readScreen().onFailure { old = null }.getOrNull()
-                if (look != null) { screen = look.prompt; keysOutThen = keysOutBefore }
-                else if (keysOut != keysOutThen || wentOn != since) screen = null
-                if (screen != null && screen != answered) break
-                if (attempt < READS) delay(READ_INTERVAL_MS)
-            }
-            answered = null
-            show(screen, at, since)
-            if (find && screen != null && since == wentOn) found = true
+        ticking = false
+        lock.withLock { read(find) }
+    }
+
+    /** Reads what the ticks sent left, after the last one of them. [find] as for [refresh]. */
+    suspend fun settle(find: Boolean = false) = lock.withLock { if (unsettled && ticksWaiting == 0) read(find, TICK_READS) }
+
+    private suspend fun read(find: Boolean, reads: Int = READS) {
+        var screen: ScreenPrompt? = null
+        var keysOutThen = keysOut
+        val at = turn()
+        val since = wentOn
+        for (attempt in 1..reads) {
+            val keysOutBefore = keysOut
+            val look = readScreen().onFailure { old = null }.getOrNull()
+            if (look != null) { screen = look.prompt; keysOutThen = keysOutBefore }
+            else if (keysOut != keysOutThen || wentOn != since) screen = null
+            if (screen != null && screen != answered) break
+            if (attempt < reads) delay(READ_INTERVAL_MS)
         }
+        answered = null
+        show(screen, at, since)
+        if (find && screen != null && since == wentOn) found = true
     }
 
     /** The agent's status changed and tells of no prompt: one [found] before is over. */
@@ -124,12 +147,18 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         found = false
         wentOn++
         old = null
+        form = null
+        ticking = false
     }
 
     private fun reread() {
+        putAside()
+        found = false
+    }
+
+    private fun putAside() {
         (state as? State.Shown)?.let { old = it.takeIf { readAt == wentOn } }
         state = State.Reading
-        found = false
     }
 
     /**
@@ -153,6 +182,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             }
             if (shown == null) return if (blocked()) Result.failure(UnseenPromptException.Waiting()) else sendUnlessAsked(reply.input, blocked, claude, open)
         }
+        if (reply.ticks != null && shown != null) return tick(reply.ticks, shown, blocked, claude, open)
         return lock.withLock {
             // Answered already (a second tap), or replaced since the tap.
             if (shown != null && shown === retired) return@withLock Result.failure(AnsweredAlreadyException())
@@ -179,11 +209,83 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
                 if (it.isSuccess || it.exceptionOrNull() is KeysUnconfirmedException) {
                     answered = shown.screen
                     retired = shown
+                    form = null
                     answers++
                     reread()
                 }
             }
         }
+    }
+
+    /**
+     * Ticks or unticks box [number] of the question [shown], after the ticks before it. The pane must show that question,
+     * with the boxes as those left them, which also tells that they arrived: it can take a moment to draw the last one.
+     * If one fails or isn't confirmed, those after it don't go out.
+     */
+    private suspend fun tick(
+        number: Int, shown: State.Shown, blocked: () -> Boolean, claude: Boolean, open: suspend (suspend (PaneKeys) -> Result<Unit>) -> Result<Unit>,
+    ): Result<Unit> {
+        val form = form
+        if (form == null || shown.form !== form) return Result.failure(PromptChangedException())
+        ticksWaiting++
+        ticking = true
+        try {
+            return lock.withLock {
+                if (this.form !== form) return@withLock Result.failure(form.failure ?: PromptChangedException())
+                open { keys -> pressTick(number, form, keys, blocked, claude) }.also {
+                    val failure = it.exceptionOrNull() ?: return@also
+                    if (failure !is PromptChangedException) form.failure = UncheckedReplyException("a box ticked before it failed.")
+                    if (this.form === form) giveUp(form, failure is KeysUnconfirmedException)
+                }
+            }
+        } finally { ticksWaiting-- }
+    }
+
+    /** The ticks after one that failed don't count any more, but new ones do, on what the pane shows. */
+    private fun giveUp(form: Form, unconfirmed: Boolean) {
+        ticking = false
+        if (unconfirmed) {
+            answers++
+            putAside()
+        }
+        val shown = state as? State.Shown
+        unsettled = shown == null
+        this.form = shown?.let { Form(form.turn, it.screen) }
+        if (shown != null) state = State.Shown(shown.screen, shown.turn, answers, this.form)
+    }
+
+    private suspend fun pressTick(number: Int, form: Form, keys: PaneKeys, blocked: () -> Boolean, claude: Boolean): Result<Unit> {
+        for (attempt in 1..DRAWN_READS) {
+            val at = turn()
+            val since = wentOn
+            val look = readScreen(keys).getOrElse { return Result.failure(it) }
+            if (this.form !== form) return Result.failure(PromptChangedException())
+            val sameTurn = turn() == form.turn && (look.seq == null || form.turn == null || look.seq == form.turn.seq)
+            val goneOn = look.working && form.turn?.status != AgentStatus.WORKING
+            val current = look.prompt
+            if (current != null && sameTurn && !goneOn) {
+                if (current.isSameForm(form.screen)) {
+                    val pressed = keys.press(current.prompt.digitInput(number, claude), blocked())
+                    // Unconfirmed, it may have arrived and not be drawn yet.
+                    if (pressed.isSuccess || pressed.exceptionOrNull() is KeysUnconfirmedException) answered = current
+                    if (pressed.isSuccess) {
+                        form.before = current
+                        form.screen = current.ticked(number)
+                        ticking = true
+                        unsettled = true
+                        putAside()
+                    }
+                    return pressed
+                }
+                if (form.before?.let(current::isSameForm) == true) {
+                    if (attempt < DRAWN_READS) delay(DRAWN_INTERVAL_MS)
+                    continue
+                }
+            }
+            show(current, at, since)
+            return Result.failure(PromptChangedException())
+        }
+        return Result.failure(UncheckedReplyException("the last box ticked hasn't changed yet."))
     }
 
     /** Presses [input] unless the pane shows a prompt the agent's status doesn't tell of. */
@@ -251,14 +353,27 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
 
     /** [since]: [wentOn] as its read began. */
     private fun show(screen: ScreenPrompt?, turn: Turn?, since: Int) {
-        state = if (screen == null) State.Unrecognized else State.Shown(screen, turn, answers)
+        val last = form
+        if (screen == null || last == null || turn != last.turn || since != wentOn || !screen.isSameForm(last.screen)) {
+            // Another question, for all that is known: its answers wait to be read.
+            if (last?.before != null) answers++
+            form = screen?.let { Form(turn, it) }
+        }
+        state = if (screen == null) State.Unrecognized else State.Shown(screen, turn, answers, form)
         old = null
+        ticking = false
+        unsettled = false
         readAt = since
     }
 
     private companion object {
         const val READS = 4
         const val READ_INTERVAL_MS = 400L
+        /** After a tick, which is waited for as long as before the next one. */
+        const val TICK_READS = 6
+        /** How long the pane has to draw a tick before the next one goes. */
+        const val DRAWN_READS = 15
+        const val DRAWN_INTERVAL_MS = 100L
         const val CHECK_SHOWN_MS = 500L
         const val CHECK_LIMIT_MS = 5_000L
         /** Read of a pane whose height isn't known: a prompt at its end fits. */
