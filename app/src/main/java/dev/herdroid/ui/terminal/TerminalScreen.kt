@@ -84,6 +84,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -167,6 +168,7 @@ import dev.herdroid.ui.components.DiscardClosedPaneDrafts
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.ShellQuickReplies
 import dev.herdroid.ui.components.checkStillOpen
+import dev.herdroid.ui.components.rememberFinishOpening
 import dev.herdroid.ui.components.draftKey
 import dev.herdroid.ui.components.failedActionNotice
 import dev.herdroid.ui.components.rememberOpenPanes
@@ -659,7 +661,10 @@ private fun TerminalScreenContent(
     }
 
     longPress?.let { (line, link) ->
-        ModalBottomSheet(onDismissRequest = { longPress = null }) {
+        val sheetState = rememberModalBottomSheetState()
+        val opening = rememberFinishOpening(sheetState) { longPress = null }
+        ModalBottomSheet(onDismissRequest = opening.close, sheetState = sheetState) {
+            opening.Marker()
             Column(Modifier.padding(bottom = 24.dp)) {
                 if (line.isNotBlank()) {
                     Text(
@@ -686,26 +691,26 @@ private fun TerminalScreenContent(
                     )
                     if (safeWebLink != null) {
                         SheetItem(Icons.Outlined.OpenInBrowser, "Open link") {
-                            longPress = null
+                            opening.close()
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeWebLink))) }
                                 .onFailure { scope.launch { snackbar.showSnackbar("No app available to open this link") } }
                         }
                     }
                     SheetItem(Icons.Outlined.ContentCopy, "Copy link") {
-                        longPress = null
+                        opening.close()
                         clipboard.setText(AnnotatedString(link))
                     }
                 }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy line") {
-                    longPress = null
+                    opening.close()
                     clipboard.setText(AnnotatedString(line))
                 }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy screen") {
-                    longPress = null
+                    opening.close()
                     clipboard.setText(AnnotatedString(controller.model.screenText()))
                 }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy recent output (400 lines)") {
-                    longPress = null
+                    opening.close()
                     copyRecentOutput(paneId)
                 }
             }

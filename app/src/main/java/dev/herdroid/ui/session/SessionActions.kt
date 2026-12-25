@@ -51,7 +51,7 @@ import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.ConfirmDialog
 import dev.herdroid.ui.components.DiscardClosedPaneDrafts
 import dev.herdroid.ui.components.FieldSpec
-import dev.herdroid.ui.components.FinishOpening
+import dev.herdroid.ui.components.rememberFinishOpening
 import dev.herdroid.ui.components.FormDialog
 import dev.herdroid.ui.components.ImageAttachments
 import dev.herdroid.ui.components.PromptChangedException
@@ -331,8 +331,9 @@ private fun PaneActionsSheet(
 ) {
     // Its split rows come and go with the layout's readability, which can change while it opens.
     val sheetState = rememberModalBottomSheetState()
-    FinishOpening(sheetState)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    val opening = rememberFinishOpening(sheetState, onDismiss)
+    ModalBottomSheet(onDismissRequest = opening.close, sheetState = sheetState) {
+        opening.Marker()
         Column(Modifier.padding(bottom = 24.dp)) {
             Text(
                 pane.displayTitle,
