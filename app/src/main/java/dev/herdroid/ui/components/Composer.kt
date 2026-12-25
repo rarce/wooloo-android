@@ -207,7 +207,7 @@ internal fun ComposerSheet(
     }
     val sending = draft.sending
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    FinishOpening(sheetState)
+    val opening = rememberFinishOpening(sheetState, onDismiss)
     val text = draft.text
     val images = draft.images
     val focus = remember { FocusRequester() }
@@ -268,13 +268,14 @@ internal fun ComposerSheet(
 
     ModalBottomSheet(
         // Also while sending, which goes on without the sheet.
-        onDismissRequest = onDismiss,
+        onDismissRequest = opening.close,
         sheetState = sheetState,
         // Tall content (large text, the keyboard up) expands the sheet to the top of its edge-to-edge
         // window. Padded outside the surface, the sheet lays itself out in the window less the status
         // bar: its top edge and drag handle stay below it and its bottom still meets the keyboard.
         modifier = Modifier.statusBarsPadding(),
     ) {
+        opening.Marker()
         SheetSystemBarsFollowTheme()
         Box {
             Column(
@@ -453,7 +454,7 @@ internal fun ComposerSheet(
                                     }
                                     if (failure != null) sendError = failure
                                     // Only this sheet: by now another one may be open.
-                                    else if (isActive) onDismiss()
+                                    else if (isActive) opening.close()
                                 }
                             },
                         ) {

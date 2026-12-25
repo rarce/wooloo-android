@@ -45,8 +45,9 @@ class DefaultSheetOpeningTest {
         WoolooMobileTheme {
             if (open) {
                 val sheetState = rememberModalBottomSheetState().also { state = it }
-                FinishOpening(sheetState)
-                ModalBottomSheet(onDismissRequest = { open = false }, sheetState = sheetState) {
+                val opening = rememberFinishOpening(sheetState) { open = false }
+                ModalBottomSheet(onDismissRequest = opening.close, sheetState = sheetState) {
+                    opening.Marker()
                     Column(Modifier.padding(bottom = 24.dp)) {
                         Text("content", Modifier.fillMaxWidth().height(height.dp))
                         Text("end", Modifier.testTag("end").height(1.dp))
