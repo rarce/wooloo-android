@@ -219,8 +219,12 @@ internal fun SessionOverlays(
                     // snackbar no host shows never returns: use whichever host is up now.
                     // The agent may have asked something since what is on screen was drawn.
                     fun waiting() = (connection.snapshot.value?.agentFor(opened.paneId) ?: agent).agentStatus == AgentStatus.BLOCKED
-                    prompt.send(reply, shown, ::waiting, claude) { withPaneKeys(agent.paneId, it) }.onSuccess {
-                        if (blocked) launch { prompt.refresh() }
+                    val result = prompt.send(reply, shown, ::waiting, claude) { withPaneKeys(agent.paneId, it) }
+                    val unconfirmed = result.exceptionOrNull() is KeysUnconfirmedException
+                    // Unconfirmed, a question that the status doesn't tell of may still wait: nothing else would show it again.
+                    val asking = blocked || unconfirmed && shown != null
+                    if (asking && (result.isSuccess || unconfirmed)) launch { prompt.refresh(find = !blocked) }
+                    result.onSuccess {
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
                         ui.visibleSnackbar.showReplyFailed(

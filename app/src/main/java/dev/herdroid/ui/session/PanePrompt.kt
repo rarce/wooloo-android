@@ -8,6 +8,7 @@ import dev.herdroid.connection.PaneKeys
 import dev.herdroid.connection.PaneLook
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.KeysNotSentException
+import dev.herdroid.herdr.KeysUnconfirmedException
 import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.PromptChangedException
@@ -75,8 +76,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     private var wentOn = 0
     private var readAt = 0
 
-    /** Reads the prompt, giving the pane a moment to draw it. */
-    suspend fun refresh() {
+    /** Reads the prompt, giving the pane a moment to draw it. [find]: it is [found], as the agent's status doesn't tell of it. */
+    suspend fun refresh(find: Boolean = false) {
         // What it is about to show can be what that key would answer.
         abandonCheck()
         reread()
@@ -91,6 +92,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             }
             answered = null
             show(screen, at, since)
+            if (find && screen != null && since == wentOn) found = true
         }
     }
 
@@ -148,9 +150,12 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             }
             // Read in another turn: only looked at again, for the next tap.
             if (turn() != shown.turn) return@withLock ifStill(null)
-            open { ifStill(it) }.onSuccess {
-                answered = shown.screen
-                reread()
+            open { ifStill(it) }.also {
+                // It may have arrived: then another tap would answer what comes next.
+                if (it.isSuccess || it.exceptionOrNull() is KeysUnconfirmedException) {
+                    answered = shown.screen
+                    reread()
+                }
             }
         }
     }

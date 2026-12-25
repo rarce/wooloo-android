@@ -190,6 +190,7 @@ class CoreCreateUnconfirmedTest {
         for ((kind, message) in listOf(
             "unavailable" to "the core is stopping",
             "unavailable" to "no holder: the holder disconnected before the terminal could start",
+            "unavailable" to "this core has used every terminal id",
             "spawn_failed" to "No such file or directory",
             "name_taken" to "a live terminal is already named",
         )) refusedWith(kind, message).let { assertTrue("$message: $it", it is CoreRpcException) }

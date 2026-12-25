@@ -57,9 +57,9 @@ class CoreSendUnconfirmedTest {
     private fun refusing(kind: String, message: String) =
         answering("""{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"$message","data":{"kind":"$kind"}}}""" + "\n")
 
-    private fun assertUnconfirmed(error: Throwable) {
+    private fun assertUnconfirmed(error: Throwable, reason: String = "") {
         assertTrue("$error", error is MessageUnconfirmedException)
-        assertEquals("Delivery unconfirmed. Check the terminal output before sending again.", error.message)
+        assertEquals("Delivery unconfirmed. Check the terminal output before sending again.$reason", error.message)
     }
 
     @Test(timeout = 10_000) fun aConnectionThatEndsLeavesItUnconfirmedAndIsNotRetried() {
@@ -94,13 +94,17 @@ class CoreSendUnconfirmedTest {
             "blocked" to "t1 is blocked (permission)", "finished" to "t1 has finished", "cancelled" to "send cancelled before typing",
             "unavailable" to "t1 is still starting: its output has not settled",
             "unavailable" to "t1 is lost, waiting for its new shell",
+            "unavailable" to "box is unreachable: no route to host",
+            "unavailable" to "still connecting to box",
+            "unavailable" to "box needs a login typed by a person",
         )) assertEquals(message, (refusing(kind, message) as? CoreRpcException)?.message)
     }
 
     @Test(timeout = 10_000) fun anErrorFromAfterItWasTypedLeavesItUnconfirmed() {
-        assertUnconfirmed(refusing("unavailable", "registry persistence timed out; the operation may already have completed"))
-        assertUnconfirmed(refusing("unavailable", "lost the line to box during the call"))
-        assertUnconfirmed(refusing("internal", "task failed"))
+        assertUnconfirmed(refusing("unavailable", "registry persistence timed out; the operation may already have completed"),
+            " (registry persistence timed out; the operation may already have completed)")
+        assertUnconfirmed(refusing("unavailable", "lost the line to box during the call"), " (lost the line to box during the call)")
+        assertUnconfirmed(refusing("internal", "task failed"), " (task failed)")
     }
 
     @Test(timeout = 10_000) fun beforeItIsSentItJustFailed() {

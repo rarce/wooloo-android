@@ -31,14 +31,22 @@ class KeysNotSentException(why: String, cause: Throwable? = null) : IOException(
 class KeysUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED, cause)
 
 /** The agent may have the message: sending it again could give it twice. */
-class MessageUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED, cause)
+class MessageUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED + serverReason(cause), cause)
+
+/** What the server said, if it did: it can tell why, and what to do. */
+private fun serverReason(cause: Throwable?) =
+    cause?.takeIf { it is CoreRpcException || it is HerdrApiException }?.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
 
 /** What was to be created may be there: creating it again could leave two. */
 class CreateUnconfirmedException(cause: Throwable? = null) :
     IOException("Creation unconfirmed. Check whether it's there before trying again.", cause)
 
 /** Core's `unavailable` answers from before it does anything. */
-private val NOTHING_DONE = listOf("still starting", "waiting for its new shell", "core is stopping", "no holder")
+private val NOTHING_DONE = listOf(
+    "still starting", "waiting for its new shell", "core is stopping", "no holder:", "has used every terminal id",
+    // Another machine, not reached to pass the request on.
+    " is unreachable: ", "still connecting to ", " needs a login typed by a person",
+)
 
 private const val UNCONFIRMED = "Delivery unconfirmed. Check the terminal output before sending again."
 private const val KEYS_LIMIT_MS = 5_000L

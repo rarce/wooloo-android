@@ -229,6 +229,48 @@ class SpaceComposerTest {
         compose.onAllNodes(hasText("failed", substring = true), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 
+    /** The key arrived, and the pane goes on to what [next] shows. */
+    @Test fun aSecondTapAfterAnUnconfirmedAnswerDoesNotAnswerWhatComesNext() {
+        var screen = asking("npm run migrate")
+        show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(screen) }
+        waitForText("npm run migrate")
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("1 Yes").performClick()
+        compose.waitUntil(5_000) { compose.mainClock.advanceTimeByFrame(); compose.runOnIdle { sent.size == 1 } }
+        // Still drawn as it was: off, not gone.
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("1 Yes").assertIsNotEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+        screen = asking("rm -rf dist")
+        compose.mainClock.autoAdvance = true
+        waitForText("rm -rf dist")
+        compose.onNodeWithText("1 Yes").assertIsEnabled()
+        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+    }
+
+    @Test fun aQuestionStillWaitingAfterAnUnconfirmedAnswerGetsItsAnswersBack() {
+        show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
+        answerTwice()
+    }
+
+    @Test fun soDoesOneThatTheStatusDoesNotTellOf() {
+        show(agent.copy(agentStatus = AgentStatus.IDLE), Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
+        waitForText("Keys")
+        compose.onNodeWithText("⏎ Enter").performClick()
+        answerTwice()
+    }
+
+    private fun answerTwice() {
+        waitForText("npm run migrate")
+        for (taps in 1..2) {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("1 Yes") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("1 Yes").performClick()
+            compose.waitUntil(5_000) { compose.runOnIdle { sent == List(taps) { "1" } } }
+        }
+    }
+
     @Test fun oneItCannotShowLeadsToTheTerminalUntilItIsGone() {
         var screen = capturedScreens("claude-scrolled").getValue("bash-56x11").joinToString("\n")
         show(agent.copy(agentStatus = AgentStatus.IDLE)) { Result.success(screen) }

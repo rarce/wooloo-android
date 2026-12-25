@@ -2,13 +2,17 @@ package dev.herdroid.ui.session
 
 import android.os.Looper
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import dev.herdroid.WoolooMobileApp
 import dev.herdroid.connection.ConnectionStatus
@@ -21,8 +25,10 @@ import dev.herdroid.ui.hosts.waitUntilMain
 import dev.herdroid.ui.terminal.TerminalScreen
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -48,22 +54,27 @@ class UnconfirmedMessageTest {
 
     @After fun tearDown() = app.connections.disconnectAll()
 
-    private fun show(screen: @Composable (AgentInfo) -> Unit) {
+    private fun show(beforeTheReply: () -> Unit = {}, screen: @Composable (AgentInfo) -> Unit) {
         compose.waitUntilMain(10_000) { connection.status.value == ConnectionStatus.Connected && connection.snapshot.value != null }
-        val agent = connection.snapshot.value!!.agents.first { it.agentStatus == AgentStatus.IDLE || it.agentStatus == AgentStatus.DONE }
+        val agent = agent()
         compose.setContent { WoolooMobileTheme { screen(agent) } }
         compose.waitForIdle()
         // From here on herdr takes every request, and no reply comes back.
         HerdrConnection::class.java.getDeclaredField("api").apply { isAccessible = true }.set(connection, HerdrApi({
             object : CommandChannel {
                 override val stdin = ByteArrayOutputStream().also(requests::add)
-                override val stdout = "".byteInputStream()
+                override val stdout = object : InputStream() {
+                    override fun read(): Int { beforeTheReply(); return -1 }
+                }
                 override val stderr = "".byteInputStream()
                 override val isOpen = true
                 override fun close() = Unit
             }
         }, "default", null))
     }
+
+    private fun agent() =
+        connection.snapshot.value!!.agents.first { it.agentStatus == AgentStatus.IDLE || it.agentStatus == AgentStatus.DONE }
 
     private fun sent(method: String) = requests.map { it.toString() }.filter { "\"$method\"" in it }
 
@@ -92,6 +103,22 @@ class UnconfirmedMessageTest {
         sendAndCheck()
     }
 
+    /** The sheet can't say it: the screen's notice does, without calling it failed. */
+    @Test fun fromASheetThatClosedMeanwhile() {
+        val reply = CountDownLatch(1)
+        show({ reply.await() }) { SpaceScreen(host, it.workspaceId, {}, {}, {}) }
+        openTheSheet()
+        compose.onNode(hasSetTextAction()).performTextInput("fix the test")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitUntil(10_000) { sent("agent.prompt").isNotEmpty() }
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).onFirst().performSemanticsAction(SemanticsActions.Dismiss)
+        compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty() }
+        reply.countDown()
+        waitFor("Delivery to ${agent().displayName} unconfirmed. Check its terminal before sending again. Draft kept.")
+        openTheSheet()
+        compose.onNode(hasSetTextAction()).assertTextContains("fix the test")
+    }
+
     @Test fun aKeyFromTheSpace() {
         show { SpaceScreen(host, it.workspaceId, {}, {}, {}) }
         openTheSheet()
@@ -101,8 +128,7 @@ class UnconfirmedMessageTest {
     }
 
     private fun openTheSheet() {
-        val agent = connection.snapshot.value!!.agents.first { it.agentStatus == AgentStatus.IDLE || it.agentStatus == AgentStatus.DONE }
-        compose.onNodeWithContentDescription("Message ${agent.displayName}").performClick()
+        compose.onNodeWithContentDescription("Message ${agent().displayName}").performClick()
         compose.waitForIdle()
     }
 
