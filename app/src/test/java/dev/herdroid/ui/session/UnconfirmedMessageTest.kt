@@ -123,7 +123,7 @@ class UnconfirmedMessageTest {
         show { SpaceScreen(host, it.workspaceId, {}, {}, {}) }
         openTheSheet()
         compose.onNodeWithText("Esc").performClick()
-        waitFor(UNCONFIRMED)
+        waitFor("Delivery of Esc to ${agent().displayName} unconfirmed. Check its terminal before sending again.")
         assertEquals("${sent("pane.send_text")}", 1, sent("pane.send_text").size)
     }
 

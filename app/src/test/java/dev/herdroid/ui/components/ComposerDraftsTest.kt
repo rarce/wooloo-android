@@ -228,6 +228,18 @@ class ComposerDraftsTest {
         }
     }
 
+    @Test fun anUnconfirmedReplySaysWhichOne() {
+        assertEquals("Delivery of 1 Yes to reviewer unconfirmed. Check its terminal before sending again.", unconfirmedReplyNotice("1 Yes", "reviewer"))
+        assertEquals("Delivery of 2 No, and… to a reviewer with… unconfirmed. Check its terminal before sending again.",
+            unconfirmedReplyNotice("2 No, and tell Claude what to do", "a reviewer with a long name"))
+        for (name in listOf("r", "auth-refactor-service-worker", "🙂".repeat(40))) for (label in listOf("Esc", "2 " + "x".repeat(200), "3 " + "🙂".repeat(90))) {
+            val notice = unconfirmedReplyNotice(label, name)
+            assertTrue(notice, notice.length <= 100 && notice.startsWith("Delivery of ${label.take(3)}") &&
+                notice.endsWith(" unconfirmed. Check its terminal before sending again."))
+            assertEquals(notice, notice.encodeToByteArray().decodeToString())
+        }
+    }
+
     @Test fun aLongNoticeKeepsItsReason() {
         val unconfirmed = "Delivery unconfirmed. Check the terminal output before sending again."
         assertEquals("Message to reviewer failed: Delivery unconfirmed. Check the terminal output before… Draft kept.",

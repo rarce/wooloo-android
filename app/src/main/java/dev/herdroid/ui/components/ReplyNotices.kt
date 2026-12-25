@@ -51,6 +51,15 @@ internal fun unconfirmedMessageNotice(recipient: String, paneClosed: Boolean): S
     return notice(recipient).takeIf { it.length <= NOTICE_LIMIT } ?: notice(recipient.shortened(NOTICE_NAME_LIMIT))
 }
 
+/** The same for a quick reply: [label] tells which one, as taps after it can have been dropped. */
+internal fun unconfirmedReplyNotice(label: String, recipient: String): String {
+    fun notice(label: String, name: String) = "Delivery of $label to $name unconfirmed. Check its terminal before sending again."
+    val whole = notice(label, recipient)
+    if (whole.length <= NOTICE_LIMIT) return whole
+    val name = recipient.shortened(NOTICE_NAME_LIMIT)
+    return notice(label.shortened(NOTICE_LIMIT - notice("", name).length), name)
+}
+
 /** Why a message didn't go through, for its composer. */
 internal fun Throwable.sendFailure(): String = message ?: "Couldn't send the message"
 

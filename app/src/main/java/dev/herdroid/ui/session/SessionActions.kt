@@ -65,6 +65,7 @@ import dev.herdroid.ui.components.rememberOpenPanes
 import dev.herdroid.ui.components.showMessageFailed
 import dev.herdroid.ui.components.showReplyFailed
 import dev.herdroid.ui.components.showReplySent
+import dev.herdroid.ui.components.unconfirmedReplyNotice
 import dev.herdroid.ui.terminal.PromptOptions
 import dev.herdroid.ui.terminal.composerAnswers
 import dev.herdroid.ui.terminal.isClaudeAgent
@@ -229,8 +230,9 @@ internal fun SessionOverlays(
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
                         if (it !is AnsweredAlreadyException) ui.visibleSnackbar.showReplyFailed(
-                            if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException ||
-                                it is KeysNotSentException || it is KeysUnconfirmedException) it.message.orEmpty()
+                            if (unconfirmed) unconfirmedReplyNotice(reply.label, agent.displayName)
+                            else if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException ||
+                                it is KeysNotSentException) it.message.orEmpty()
                             else "Send to ${agent.displayName} failed: ${it.message}")
                     }
                 }
