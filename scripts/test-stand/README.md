@@ -15,6 +15,9 @@ scripts/test-stand/stand.sh core ran        # did the command run?
 scripts/test-stand/stand.sh core stop
 ```
 
+Turn the emulator's Wi-Fi off first (`adb shell svc wifi disable`, afterwards `enable`): the simulated Wi-Fi can drop
+everything for about 20 s at a time, which looks like a fault in the app.
+
 `classic` instead of `core` for classic herdr. Two scripted agents, on `core` only, for races, started with
 `stand.sh core run quiz` or `flip`:
 
