@@ -75,7 +75,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     private var answered: ScreenPrompt? = null
     // The one in [state] when it was answered.
     private var retired: State.Shown? = null
-    // How many keys went out, or may have.
+    // Goes up as a key goes out, and again once it has arrived or failed. Not for an answer, which no [refresh] overlaps.
     private var keysOut = 0
     // How often the agent went on without a prompt, and that number when the read of the one in [state] began.
     private var wentOn = 0
@@ -139,7 +139,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         if (reply in AgentKeyReplies) {
             if (reply.input in CancelInputs) {
                 abandonCheck()
-                return open { it.pressed(reply.input, false) }
+                return open { it.pressRaw(reply.input) }
             }
             if (shown == null) return if (blocked()) Result.failure(UnseenPromptException.Waiting()) else sendUnlessAsked(reply.input, blocked, claude, open)
         }
@@ -158,7 +158,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
                 val sameTurn = turn() == shown.turn && (look.seq == null || shown.turn == null || look.seq == shown.turn.seq)
                 // Nor does the turn change as the agent goes on after an answer given elsewhere, still drawn or not.
                 val goneOn = look.working && shown.turn?.status != AgentStatus.WORKING
-                if (keys != null && sameTurn && !goneOn && current == shown.screen) return keys.pressed(reply.input, blocked())
+                if (keys != null && sameTurn && !goneOn && current == shown.screen) return keys.press(reply.input, blocked())
                 show(current, at, since)
                 return Result.failure(PromptChangedException())
             }
@@ -190,7 +190,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
                     open { keys ->
                         val unseen = findUnseen(keys, own, blocked, claude)
                         end()
-                        if (unseen == null) keys.pressed(input, false) else Result.failure(unseen)
+                        if (unseen == null) keys.pressRaw(input) else Result.failure(unseen)
                     }
                 } finally { slow.cancel() }
             }
@@ -222,9 +222,10 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         checking = false
     }
 
-    private suspend fun PaneKeys.pressed(input: String, answers: Boolean): Result<Unit> {
+    /** Presses a key that is no answer. A read that began while it was on its way can still show what it ended. */
+    private suspend fun PaneKeys.pressRaw(input: String): Result<Unit> {
         keysOut++
-        return press(input, answers)
+        try { return press(input, false) } finally { keysOut++ }
     }
 
     private class Look(val prompt: ScreenPrompt?, val seq: Long?, val working: Boolean)

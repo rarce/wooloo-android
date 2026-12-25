@@ -16,6 +16,7 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.TestScope
@@ -379,9 +380,73 @@ class PanePromptTest {
     }
 
     @Test fun norAfterAKeyWentOut() = runTest {
-        answeredAndReadAgain(Result.failure(IOException("lost"))) { send(AgentKeyReplies.first { it.input == "\u001b" }) }
+        answeredAndReadAgain(Result.failure(IOException("lost"))) { send(esc) }
         assertEquals(listOf("1", "\u001b"), sent)
         assertEquals(PanePrompt.State.Unrecognized, prompt.state)
+    }
+
+    private val esc = AgentKeyReplies.first { it.input == "\u001b" }
+
+    @Test fun norAfterAnotherKeyWentOut() = runTest {
+        answeredAndReadAgain(Result.failure(IOException("lost"))) {
+            val pressed = prompt.send(enter, null, { false }, claude = true) { use ->
+                use(PaneKeys(press = { input, _ -> sent += input; Result.success(Unit) }, look = { Result.success(PaneLook("$ ")) }))
+            }
+            assertTrue("$pressed", pressed.isSuccess)
+        }
+        assertEquals(listOf("1", "\r"), sent)
+        assertEquals(PanePrompt.State.Unrecognized, prompt.state)
+    }
+
+    /** Reads 400 ms apart: three show the question, the fourth fails. [key] is sent meanwhile. */
+    private fun TestScope.keyDuringTheReads(readTakes: Long, key: suspend (PanePrompt) -> Unit): PanePrompt.State {
+        val asked = asking("npm test")
+        var number = 0
+        val prompt = PanePrompt({ 50 }) {
+            number++
+            delay(readTakes)
+            if (number <= 5) Result.success(asked) else Result.failure(IOException("lost"))
+        }
+        launch {
+            prompt.refresh()
+            prompt.send(yes, prompt.state as PanePrompt.State.Shown, { true }, open = pressing { Result.success(Unit) })
+            launch { key(prompt) }
+            prompt.refresh()
+        }
+        testScheduler.advanceUntilIdle()
+        assertEquals("all were read", 6, number)
+        return prompt.state
+    }
+
+    @Test fun norAfterAKeyThatWentOutDuringThatRead() = runTest {
+        // Reads begin at 0, 500, 1000 and 1500 ms, and take 100.
+        assertEquals(PanePrompt.State.Unrecognized, keyDuringTheReads(readTakes = 100) {
+            delay(1_050)
+            it.send(esc, null, { true }, open = pressing { Result.success(Unit) })
+        })
+    }
+
+    @Test fun norWhileAKeyWasStillOnItsWay() = runTest {
+        // Sent before the read at 800 ms begins, it arrives after.
+        for (arrives in listOf(Result.success(Unit), Result.failure(IOException("lost")))) assertEquals("$arrives", PanePrompt.State.Unrecognized,
+            keyDuringTheReads(readTakes = 0) {
+                delay(700)
+                it.send(esc, null, { true }, open = pressing { delay(300); arrives })
+            })
+    }
+
+    @Test fun norWhileItStillIsAtTheEnd() = runTest {
+        assertEquals(PanePrompt.State.Unrecognized, keyDuringTheReads(readTakes = 0) {
+            delay(900)
+            it.send(esc, null, { true }, open = pressing { delay(20_000); Result.success(Unit) })
+        })
+    }
+
+    @Test fun aKeyFromBeforeThatReadDoesNotMatter() = runTest {
+        assertTrue(keyDuringTheReads(readTakes = 0) {
+            delay(500)
+            it.send(esc, null, { true }, open = pressing { delay(100); Result.success(Unit) })
+        } is PanePrompt.State.Shown)
     }
 
     @Test fun norAfterTheAgentWentOn() = runTest {
