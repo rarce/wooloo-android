@@ -3,6 +3,7 @@ package dev.herdroid.ui.components
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarVisuals
+import dev.herdroid.herdr.CreateUnconfirmedException
 
 /** Nothing was sent: the answer was for a prompt that is no longer the one on screen. */
 internal class PromptChangedException : IllegalStateException("The prompt changed, so nothing was sent.")
@@ -19,6 +20,10 @@ internal sealed class UnseenPromptException(message: String) : Exception(message
 
 /** A key wasn't sent: whether it would answer a question couldn't be told, or no longer matters. */
 internal class UncheckedReplyException(why: String) : Exception("Not sent: $why")
+
+/** What to say when [action] didn't go through. One that may have isn't called failed. */
+internal fun failedActionNotice(action: String, error: Throwable): String =
+    if (error is CreateUnconfirmedException) error.message.orEmpty() else "$action failed: ${error.message}"
 
 /**
  * A message that failed once its composer was closed, so the sheet couldn't say it. No longer than fits over a small
