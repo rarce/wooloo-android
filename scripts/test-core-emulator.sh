@@ -20,19 +20,22 @@ tunnel_pid=""
 tunnel_log=""
 wifi_was_on=no
 cleanup() {
-    if [[ "$wifi_was_on" == yes ]]; then
-        adb "${device[@]}" shell svc wifi enable || echo "Turn the emulator's Wi-Fi back on: adb shell svc wifi enable" >&2
-    fi
     if [[ -n "$tunnel_pid" ]]; then kill "$tunnel_pid" 2>/dev/null || true; wait "$tunnel_pid" 2>/dev/null || true; fi
     if [[ -n "$tunnel_log" ]]; then rm -f "$tunnel_log"; fi
-    docker stop -t 1 "$fixture" >/dev/null
+    docker stop -t 1 "$fixture" >/dev/null || true
+    # Last: an adb that hangs must not keep the rest running.
+    if [[ "$wifi_was_on" == yes ]]; then
+        adb "${device[@]}" shell svc wifi enable ||
+            echo "Turn the emulator's Wi-Fi back on: adb ${device[*]} shell svc wifi enable" >&2
+    fi
 }
 trap cleanup EXIT
 # The emulator's simulated Wi-Fi can drop everything for about 20 s at a time; its wired eth0 doesn't.
-if [[ "$(adb "${device[@]}" shell settings get global wifi_on | tr -d '\r')" != 0 ]]; then
-    wifi_was_on=yes
-    adb "${device[@]}" shell svc wifi disable
-fi
+case "$(adb "${device[@]}" shell settings get global wifi_on | tr -d '\r')" in
+    1|2) # 2: on in airplane mode. 0 and 3 are off.
+        wifi_was_on=yes
+        adb "${device[@]}" shell svc wifi disable ;;
+esac
 docker cp "$core_binary" "$fixture:/usr/local/bin/hc"
 docker cp "$tui_binary" "$fixture:/usr/local/bin/herdr"
 docker exec "$fixture" sh -ec '
