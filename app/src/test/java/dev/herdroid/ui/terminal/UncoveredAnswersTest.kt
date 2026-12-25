@@ -66,6 +66,23 @@ class UncoveredAnswersTest {
         assertPress("the first ones", false, 500)
     }
 
+    @Test fun tapsOnTheLastAnswersKeepTheFirstOnesPlaceWaiting() {
+        show(400, 5_000)
+        show(800, 400)
+        answers.gone()
+        repeat(10) { assertPress("tap $it", false, 900); time += 150 }
+        assertPress("the first ones", false, 500)
+    }
+
+    @Test fun whereThereAreAnswersNowTheyDecide() {
+        show(400, 5_000)
+        show(600, 100, bottom = 800)
+        assertPress("on the new ones", true, 700)
+        assertPress("under them", false, 900)
+        answers.gone()
+        assertPress("once those went too", false, 700)
+    }
+
     @Test fun redrawsDoNotStartAgain() {
         show(400, 5_000)
         show(800, 0)
