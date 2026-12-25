@@ -45,6 +45,7 @@ import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.WorkspaceInfo
+import dev.herdroid.ui.components.AnsweredAlreadyException
 import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.ConfirmDialog
@@ -219,11 +220,15 @@ internal fun SessionOverlays(
                     // snackbar no host shows never returns: use whichever host is up now.
                     // The agent may have asked something since what is on screen was drawn.
                     fun waiting() = (connection.snapshot.value?.agentFor(opened.paneId) ?: agent).agentStatus == AgentStatus.BLOCKED
-                    prompt.send(reply, shown, ::waiting, claude) { withPaneKeys(agent.paneId, it) }.onSuccess {
-                        if (blocked) launch { prompt.refresh() }
+                    val result = prompt.send(reply, shown, ::waiting, claude) { withPaneKeys(agent.paneId, it) }
+                    val unconfirmed = result.exceptionOrNull() is KeysUnconfirmedException
+                    // Unconfirmed, a question that the status doesn't tell of may still wait: nothing else would show it again.
+                    val asking = blocked || unconfirmed && shown != null
+                    if (asking && (result.isSuccess || unconfirmed)) launch { prompt.refresh(find = !blocked) }
+                    result.onSuccess {
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
-                        ui.visibleSnackbar.showReplyFailed(
+                        if (it !is AnsweredAlreadyException) ui.visibleSnackbar.showReplyFailed(
                             if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException ||
                                 it is KeysNotSentException || it is KeysUnconfirmedException) it.message.orEmpty()
                             else "Send to ${agent.displayName} failed: ${it.message}")

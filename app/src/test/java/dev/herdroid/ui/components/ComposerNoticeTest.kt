@@ -160,8 +160,8 @@ class ComposerNoticeTest {
         open(2f)
         val reasons = listOf("Delivery unconfirmed. Check the terminal output before sending again.", "word ".repeat(60), "No such file: /home/tester/.cache/herdr/uploads/2026-12-24/screenshot-of-the-settings.png",
             "Couldn't store screenshot-2026.png on the machine", "considerable misunderstandings notwithstanding ".repeat(4))
-        for (closed in listOf(true, false)) for (name in listOf("reviewer", "a reviewer with a long name", "auth-refactor-service-worker")) for (reason in reasons) {
-            val text = failedMessageNotice(name, reason, closed)
+        for (closed in listOf(true, false)) for (name in listOf("reviewer", "a reviewer with a long name", "auth-refactor-service-worker")) for (text in
+            reasons.map { failedMessageNotice(name, it, closed) } + unconfirmedMessageNotice(name, closed)) {
             notice(text)
             val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
             compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()

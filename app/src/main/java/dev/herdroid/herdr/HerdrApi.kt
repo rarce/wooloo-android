@@ -95,23 +95,35 @@ class HerdrApi internal constructor(
         }
     }
 
-    /**
-     * A [request] that makes something new. Once herdr may have it, only its own refusal says that nothing was made.
-     * herdr undoes a creation that fails, but it also answers [SERVER_UNAVAILABLE] if it goes away halfway.
-     */
+    /** A [request] that makes something new. herdr undoes one that fails before it says so. */
     internal suspend fun <T> create(
         method: String,
         params: JsonObject,
         timeoutMs: Long = REQUEST_TIMEOUT_MS,
+        read: (JsonObject) -> T,
+    ): T = unrepeatable(method, params, timeoutMs, ::CreateUnconfirmedException, read = read)
+
+    /**
+     * A [request] that must not be repeated if herdr may have carried it out: then it ends as [unconfirmed]. Once
+     * herdr may have it, only its own refusal says that nothing was done. Not [SERVER_UNAVAILABLE], which it also
+     * answers if it goes away halfway, nor the error codes [alsoAfter], which it also gives when it had begun.
+     */
+    internal suspend fun <T> unrepeatable(
+        method: String,
+        params: JsonObject,
+        timeoutMs: Long = REQUEST_TIMEOUT_MS,
+        unconfirmed: (Throwable) -> Exception,
+        alsoAfter: Set<String> = emptySet(),
         read: (JsonObject) -> T,
     ): T {
         var sent = false
         try {
             return read(request(method, params, timeoutMs) { sent = true })
         } catch (e: Exception) {
-            val refused = e is HerdrApiException && (e.code != SERVER_UNAVAILABLE || "shutting down" in e.message.orEmpty())
+            val refused = e is HerdrApiException && e.code !in alsoAfter &&
+                (e.code != SERVER_UNAVAILABLE || "shutting down" in e.message.orEmpty())
             if (!sent || refused || e is CancellationException || e is HerdrNotFoundException) throw e
-            throw CreateUnconfirmedException(e)
+            throw unconfirmed(e)
         }
     }
 
@@ -216,7 +228,8 @@ class HerdrApi internal constructor(
         request("pane.rename", buildJsonObject { put("pane_id", paneId); put("label", label) })
 
     suspend fun sendText(paneId: String, text: String) =
-        request("pane.send_text", buildJsonObject { put("pane_id", paneId); put("text", text) })
+        unrepeatable("pane.send_text", buildJsonObject { put("pane_id", paneId); put("text", text) },
+            unconfirmed = ::KeysUnconfirmedException) { it }
 
     suspend fun sendKeys(paneId: String, keys: List<String>) =
         request("pane.send_keys", buildJsonObject {
@@ -233,9 +246,13 @@ class HerdrApi internal constructor(
 
     // ---- Agents ------------------------------------------------------------------------
 
-    /** Types a prompt into an agent and submits it, the way `herdr agent prompt` does. */
+    /**
+     * Types a prompt into an agent and submits it, the way `herdr agent prompt` does. Its `agent_prompt_failed` and
+     * `timeout` don't tell whether the text, or part of it, was typed.
+     */
     suspend fun promptAgent(target: String, text: String) =
-        request("agent.prompt", buildJsonObject { put("target", target); put("text", text) })
+        unrepeatable("agent.prompt", buildJsonObject { put("target", target); put("text", text) },
+            unconfirmed = ::MessageUnconfirmedException, alsoAfter = setOf("agent_prompt_failed", "timeout")) { it }
 
     // ---- Plumbing ----------------------------------------------------------------------
 

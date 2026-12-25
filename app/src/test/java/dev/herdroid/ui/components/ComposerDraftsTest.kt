@@ -172,7 +172,7 @@ class ComposerDraftsTest {
                 shownFor?.let { key ->
                     ComposerSheet("Message", null, true, onDismiss = { shownFor = null }, onQuickReply = {},
                         onSend = { _, _, _ -> delivered.await(); Result.failure(IOException("offline")) },
-                        onFailedAfterClose = { reason, closed -> failures += reason to closed }, drafts = drafts, draftKey = key)
+                        onFailedAfterClose = { error, closed -> failures += error.message!! to closed }, drafts = drafts, draftKey = key)
                 }
             }
         }
@@ -215,6 +215,17 @@ class ComposerDraftsTest {
         assertEquals("Message to reviewer failed: offline. Open its composer to try again.", failedMessageNotice("reviewer", "offline.", false))
         assertEquals("Message to reviewer failed: offline. Its pane closed, so the draft is gone.",
             failedMessageNotice("reviewer", "offline", true))
+    }
+
+    @Test fun anUnconfirmedMessageIsNotCalledFailed() {
+        assertEquals("Delivery to reviewer unconfirmed. Check its terminal before sending again. Draft kept.",
+            unconfirmedMessageNotice("reviewer", false))
+        assertEquals("Delivery to reviewer unconfirmed. Its pane closed, so the draft is gone.", unconfirmedMessageNotice("reviewer", true))
+        for (name in listOf("a reviewer with a long name", "auth-refactor-service-worker", "🙂".repeat(40))) for (closed in listOf(true, false)) {
+            val notice = unconfirmedMessageNotice(name, closed)
+            assertTrue(notice, notice.length <= 100 && name.take(6) in notice)
+            assertTrue(notice, closed || "Check its terminal before sending again. Draft kept." in notice)
+        }
     }
 
     @Test fun aLongNoticeKeepsItsReason() {
