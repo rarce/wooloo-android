@@ -62,6 +62,17 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
         !observing && bytes.size <= 65536 && outgoing.trySend(Frame(stream, 0, bytes)).isSuccess
 
     /**
+     * [text] that answers a question on screen, in line with what is typed. Core takes a digit that a person
+     * types for a draft and holds the next message up to a minute: an answer is none, so it goes like a query's
+     * reply, as [CoreKeys.press] sends it. Without negotiated AUTOMATIC_INPUT, as typed.
+     */
+    fun answer(text: String): Boolean {
+        val bytes = text.toByteArray()
+        return !observing && bytes.size <= 65536 &&
+            outgoing.trySend(Frame(stream, if (automaticInput) 6 else 0, bytes)).isSuccess
+    }
+
+    /**
      * Sends the emulator's answer to a query Core forwarded (the kitty graphics support query).
      * Without negotiated AUTOMATIC_INPUT it goes as DATA, Core's documented legacy behaviour.
      * An observer answers nothing: the active viewer does.

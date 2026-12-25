@@ -14,6 +14,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -371,6 +373,8 @@ class TerminalRecoveryTest {
         val observers = CopyOnWriteArrayList<Boolean>()
         val sizes = CopyOnWriteArrayList<Pair<Int, Int>>()
         val replies = CopyOnWriteArrayList<String>()
+        /** What went as an answer ([TerminalStream.tryAnswer]) and what as typed, in order. */
+        val inputs = CopyOnWriteArrayList<String>()
         @Volatile var refuse = 0
         /** Each stream renders one frame, then its channel dies without terminal.closed. */
         @Volatile var flapping = false
@@ -389,6 +393,9 @@ class TerminalRecoveryTest {
             }
             return object : TerminalStream by stream {
                 override fun reply(bytes: ByteArray) { replies += bytes.decodeToString() }
+                override fun input(text: String) { inputs += "typed $text"; stream.input(text) }
+                override fun tryInput(text: String) = stream.tryInput(text).also { inputs += "typed $text" }
+                override fun tryAnswer(text: String) = stream.tryAnswer(text).also { inputs += "answer $text" }
             }
         }
     }
@@ -402,6 +409,39 @@ class TerminalRecoveryTest {
         fun frame() = record("""{"type":"terminal.frame","width":80,"height":24,"bytes":"cmVhZHk="}""")
         override fun close() { isOpen = false; runCatching { remote.close() }; runCatching { stdout.close() } }
     }
+
+    /** Core takes a typed digit for a draft and holds the next message: only the answers go as answers. */
+    @Test(timeout = 10_000) fun theComposerSendsAnswersAsAnswersAndKeysAsTyped(): Unit = runBlocking {
+        startLive()
+        drawPrompt()
+        val lock = AnswerLock { 0L }
+        assertTrue(controller.sendReply(QuickReply("2 No", "2"), claude = true, lock).isSuccess)
+        assertTrue(controller.sendReply(QuickReply("Esc", "\u001b"), claude = true, lock).isSuccess)
+        assertEquals(listOf("answer 2", "typed \u001b"), connection.inputs.toList())
+    }
+
+    @Test(timeout = 10_000) fun anAnswerThatAdvancesGoesAsAnAnswer(): Unit = runBlocking {
+        startLive()
+        connection.opened.last().record(frame("❯ 1. [ ] Apple\r\n  2. [ ] Banana\r\n     Next\r\n  3. Chat about this"))
+        await { controller.promptOptions.advanceInput != null }
+        val shown = controller.promptOptions
+        val submit = composerAnswers(shown, claude = true).last()
+        assertTrue(controller.sendReply(submit, claude = true, AnswerLock { 0L }).isSuccess)
+        assertEquals(listOf("answer ${shown.advanceInput}"), connection.inputs.toList())
+    }
+
+    @Test(timeout = 10_000) fun whatComesInWhileAnsweringIsAnAnswerAndNothingElseIs(): Unit = runBlocking {
+        startLive()
+        controller.input("a")
+        assertEquals(true, controller.asAnswer { controller.input("1"); true })
+        controller.input("b")
+        assertEquals(listOf("typed a", "answer 1", "typed b"), connection.inputs.toList())
+    }
+
+    private fun frame(text: String) = buildJsonObject {
+        put("type", "terminal.frame"); put("width", 80); put("height", 24); put("full", true)
+        put("bytes", java.util.Base64.getEncoder().encodeToString(text.toByteArray()))
+    }.toString()
 
     @Test(timeout = 10_000) fun aComposerAnswerToAnotherPromptWithTheSameLabelsIsNotSent(): Unit = runBlocking {
         startLive()
