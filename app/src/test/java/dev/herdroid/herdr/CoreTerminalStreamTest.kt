@@ -258,6 +258,97 @@ class CoreTerminalStreamTest {
         }
     }
 
+    /**
+     * Opens a stream over pipes, answering hello with [features] and the attach with [automatic], and returns it
+     * with what the client sends from there on, as (kind, text) frames.
+     */
+    private fun answering(features: String, automatic: Boolean?, readOnly: Boolean = false,
+                          use: suspend (CoreTerminalStream, () -> Pair<Int, String>) -> Unit): Unit = runBlocking {
+        val serverToClientOut = PipedOutputStream()
+        val serverToClientIn = PipedInputStream(serverToClientOut)
+        val clientToServerIn = PipedInputStream()
+        val clientToServerOut = PipedOutputStream(clientToServerIn)
+        val channel = object : CommandChannel {
+            @Volatile var closed = false
+            override val stdout: InputStream = serverToClientIn
+            override val stdin: OutputStream = clientToServerOut
+            override val stderr: InputStream = ByteArray(0).inputStream()
+            override val isOpen: Boolean get() = !closed
+            override fun close() {
+                closed = true
+                runCatching { serverToClientOut.close() }
+                runCatching { clientToServerIn.close() }
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val stream = CoreTerminalStream.fromChannel(channel, scope, "t1", 80, 24, readOnly = readOnly)
+            val fromClient = DataInputStream(clientToServerIn)
+            while (fromClient.readUnsignedByte() != 10) Unit
+            val toClient = DataOutputStream(serverToClientOut)
+            toClient.writeBytes("""{"id":1,"result":{"generation":1,"framed":true,"features":[$features]}}""" + "\n")
+            toClient.flush()
+            fun next(): Pair<Int, String> {
+                Integer.reverseBytes(fromClient.readInt())
+                val kind = fromClient.readUnsignedByte()
+                val bytes = ByteArray(Integer.reverseBytes(fromClient.readInt())).also(fromClient::readFully)
+                return kind to bytes.decodeToString()
+            }
+            next() // terminal.attach
+            val flag = automatic?.let { ""","automatic_input":$it""" }.orEmpty()
+            toClient.writeFrame(0, 0, """{"id":2,"result":{"channel":5$flag,"terminal":{"cols":80,"rows":24}}}""".toByteArray())
+            toClient.flush()
+            if (!readOnly) withTimeout(1000) { while (!stream.tryInput("a")) delay(5) }
+            else delay(100)
+            use(stream, ::next)
+            toClient.writeFrame(5, 2, byteArrayOf())
+            toClient.flush()
+            stream.events.toList()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun anAnswerGoesAsAutomaticInputInLineWithWhatIsTyped() = answering("\"automatic_input\"", automatic = true) { stream, next ->
+        assertEquals(0 to "a", next())
+        assertTrue(stream.tryAnswer("1"))
+        assertTrue(stream.tryInput("b"))
+        assertTrue(stream.tryAnswer("\u001b[B\r"))
+        stream.inputBytes("c".toByteArray())
+        assertEquals(listOf(6 to "1", 0 to "b", 0 to "\u001b[B\r", 0 to "c"), List(4) { next() })
+    }
+
+    /**
+     * Only typed input moves Core's draft, and a typed Enter sends it: Submit under text typed in "Type something" goes
+     * as typed, or the text would hold the next message a minute. The toggle before it stays an answer.
+     */
+    @Test(timeout = 5000)
+    fun aSubmitUnderTypedTextGoesAsTyped() = answering("\"automatic_input\"", automatic = true) { stream, next ->
+        assertEquals(0 to "a", next())
+        assertTrue(stream.tryInput("pear"))
+        assertTrue(stream.tryAnswer("\u001b[A1"))
+        assertTrue(stream.tryAnswer("\u001b[B\u001b[B\r"))
+        assertEquals(listOf(0 to "pear", 6 to "\u001b[A1", 0 to "\u001b[B\u001b[B\r"), List(3) { next() })
+    }
+
+    @Test(timeout = 5000)
+    fun withoutAutomaticInputOnBothSidesAnAnswerGoesAsTyped() {
+        for ((features, automatic) in listOf("\"automatic_input\"" to false, "\"automatic_input\"" to null, "" to true)) {
+            answering(features, automatic) { stream, next ->
+                assertEquals(0 to "a", next())
+                assertTrue(stream.tryAnswer("1"))
+                assertEquals("$features $automatic", 0 to "1", next())
+            }
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun anObserverSendsNoAnswer() = answering("\"automatic_input\"", automatic = true, readOnly = true) { stream, _ ->
+        assertFalse(stream.tryAnswer("1"))
+        assertTrue(stream.tryAnswer(""))
+    }
+
     @Test(timeout = 5000)
     fun explicitCloseEndsStreamWithoutInterruptedError(): Unit = runBlocking {
         val serverToClientOut = PipedOutputStream()

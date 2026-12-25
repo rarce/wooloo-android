@@ -345,6 +345,31 @@ class QuickAnswersResizeTest {
         assertSent("4")
     }
 
+    /** Core takes a typed digit for a draft and holds the next message: the bar's answer goes as one, what is typed doesn't. */
+    @Test fun aQuickAnswerGoesAsAnAnswerAndTypingDoesNot() {
+        show(BashPrompt)
+        val listener = terminal().listener!!
+        val controller = listener.javaClass.declaredFields.first { it.type == TerminalController::class.java }
+            .apply { isAccessible = true }.get(listener) as TerminalController
+        val streamField = TerminalController::class.java.getDeclaredField("stream").apply { isAccessible = true }
+        val real = streamField.get(controller) as dev.herdroid.herdr.TerminalStream
+        val answers = CopyOnWriteArrayList<String>()
+        val typed = CopyOnWriteArrayList<String>()
+        streamField.set(controller, object : dev.herdroid.herdr.TerminalStream by real {
+            override fun tryAnswer(text: String): Boolean { answers += text; return real.tryAnswer(text) }
+            override fun input(text: String) { typed += text; real.input(text) }
+            override fun tryInput(text: String): Boolean { typed += text; return real.tryInput(text) }
+        })
+        compose.onNodeWithText("No").performClick()
+        settle(200)
+        assertSent("4")
+        assertEquals(listOf("4"), answers.toList())
+        assertEquals(emptyList<String>(), typed.toList())
+        terminal().sendRaw("x")
+        assertEquals(listOf("4"), answers.toList())
+        assertEquals(listOf("x"), typed.toList())
+    }
+
     /** The bar's height, from the terminal's bottom edge up. */
     private val covered get() = terminal().coveredBottom
 

@@ -63,6 +63,8 @@ interface TerminalStream {
 
     fun input(text: String)
     fun tryInput(text: String): Boolean
+    /** [text] that answers a question on screen: as [tryInput], unless the server tells answers from typing. */
+    fun tryAnswer(text: String): Boolean = tryInput(text)
     fun inputBytes(bytes: ByteArray)
     /** The emulator's answer to a terminal query the server forwarded; streams whose server answers itself drop it. */
     fun reply(bytes: ByteArray) = Unit

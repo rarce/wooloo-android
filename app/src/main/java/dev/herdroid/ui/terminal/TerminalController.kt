@@ -315,11 +315,31 @@ class TerminalController internal constructor(
         }
     }
 
+    /** Set while [asAnswer] runs: what comes to [input] then answers a question. */
+    private var answering = false
+
     fun input(data: String) {
-        stream?.input(data)
+        if (answering) stream?.tryAnswer(data) else stream?.input(data)
     }
 
     fun tryInput(data: String): Boolean = stream?.tryInput(data) ?: false
+
+    /** [data] that answers a question on screen; see [TerminalStream.tryAnswer]. */
+    fun tryAnswer(data: String): Boolean = stream?.tryAnswer(data) ?: false
+
+    /**
+     * Runs [block], on the main thread, with what it hands to [input] going as an answer: the quick answers reach
+     * the pane through the terminal view, which also starts the keyboard's text over.
+     */
+    fun <T> asAnswer(block: () -> T): T {
+        val outer = answering
+        answering = true
+        try {
+            return block()
+        } finally {
+            answering = outer
+        }
+    }
 
     fun scroll(up: Boolean, lines: Int, column: Int, row: Int) {
         val active = stream ?: return

@@ -23,6 +23,15 @@ import java.nio.ByteOrder
 internal class CoreAttachRejectedException(message: String) : IOException(message)
 
 /**
+ * The frame kind for keys that answer a question. Core takes a digit that a person types for a draft, and holds the
+ * next message up to a minute: an answer is none, so it goes as AUTOMATIC_INPUT (6), which counts for nothing, if the
+ * attach [automatic]ally takes it. But only typed input (0) moves the draft, and an Enter typed sends it: an answer
+ * with Enter, such as a Submit under text typed in "Type something", goes as typed, or that text would hold the next
+ * message. Typed, an Enter leaves no draft of its own, also from another attach than the text's.
+ */
+internal fun answerKind(input: String, automatic: Boolean): Int = if (automatic && '\r' !in input) 6 else 0
+
+/**
  * The end of a terminal's output, as `terminal.read`, and what Core knew of it then: its `turn` and its status's
  * [state]. Each is the attach's only if Core doesn't tell a newer one.
  */
@@ -60,6 +69,13 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
 
     fun writeBytes(bytes: ByteArray): Boolean =
         !observing && bytes.size <= 65536 && outgoing.trySend(Frame(stream, 0, bytes)).isSuccess
+
+    /** [text] that answers a question on screen, in line with what is typed, as [answerKind] tells. */
+    fun answer(text: String): Boolean {
+        val bytes = text.toByteArray()
+        return !observing && bytes.size <= 65536 &&
+            outgoing.trySend(Frame(stream, answerKind(text, automaticInput), bytes)).isSuccess
+    }
 
     /**
      * Sends the emulator's answer to a query Core forwarded (the kitty graphics support query).
@@ -195,9 +211,7 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
             private fun JsonObject.state() = ((this["status"] as? JsonObject)?.get("state") as? JsonPrimitive)?.contentOrNull
 
             override suspend fun press(input: String, answers: Boolean) {
-                // Core takes a digit that a person types for a draft, and holds the next message up to a minute.
-                // An answer is none, so it goes like a query's reply, which counts for nothing.
-                write(Frame(stream, if (answers && automaticInput) 6 else 0, input.toByteArray()))
+                write(Frame(stream, if (answers) answerKind(input, automaticInput) else 0, input.toByteArray()))
                 // A channel that closes before Core took the keys loses them: wait for its reply to this.
                 write(Frame(stream, 2, byteArrayOf()))
                 while (true) {

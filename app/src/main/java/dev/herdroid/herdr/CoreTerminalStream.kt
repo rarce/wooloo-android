@@ -152,6 +152,12 @@ class CoreTerminalStream private constructor(
         return attachment.type(text)
     }
 
+    override fun tryAnswer(text: String): Boolean {
+        if (text.isEmpty()) return true
+        if (readOnly || isClosed || !ready) return false
+        return attachment.answer(text)
+    }
+
     override fun inputBytes(bytes: ByteArray) {
         if (bytes.isEmpty() || readOnly || isClosed || !ready) return
         attachment.writeBytes(bytes)
