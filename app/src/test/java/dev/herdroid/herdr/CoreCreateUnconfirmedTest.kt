@@ -8,6 +8,11 @@ import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.net.SocketTimeoutException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -34,6 +39,8 @@ class CoreCreateUnconfirmedTest {
         @Volatile private var broken = false
         var refuses: String? = null
         var reachable = true
+        var installed = true
+        val asked = CompletableDeferred<Unit>()
 
         override val isConnected = true
         override fun close() = Unit
@@ -44,7 +51,7 @@ class CoreCreateUnconfirmedTest {
             val appWrites = PipedOutputStream()
             val requests = PipedInputStream(appWrites, 1 shl 16).bufferedReader()
             var open = true
-            if (broken && how == Break.GONE) toApp.close()
+            if (broken && how == Break.GONE || !installed) toApp.close()
             else Thread {
                 runCatching {
                     while (true) {
@@ -53,6 +60,7 @@ class CoreCreateUnconfirmedTest {
                         val reply = answer(method, request["params"]?.jsonObject ?: JsonObject(emptyMap()))
                         if (method == breakAt && !broken) {
                             broken = true
+                            asked.complete(Unit)
                             if (how != Break.SILENT) break
                         }
                         if (broken && how == Break.SILENT) continue
@@ -65,7 +73,7 @@ class CoreCreateUnconfirmedTest {
             return object : CommandChannel {
                 override val stdin: OutputStream = appWrites
                 override val stdout: InputStream = appReads
-                override val stderr = "".byteInputStream()
+                override val stderr = (if (installed) "" else RemoteCommand.CORE_NOT_FOUND_MESSAGE).byteInputStream()
                 override val isOpen get() = open
                 override fun close() {
                     open = false
@@ -137,6 +145,24 @@ class CoreCreateUnconfirmedTest {
     @Test(timeout = 30_000) fun withoutAChannelItJustFailed() {
         val error = failure(Core(breakAt = null).apply { reachable = false }) { newTerminal() }
         assertEquals("No channel", error.message)
+    }
+
+    @Test(timeout = 30_000) fun withoutCoreThatIsWhatItSays() {
+        val error = failure(Core(breakAt = null).apply { installed = false }) { newTerminal() }
+        assertTrue("$error", error is HerdrNotFoundException)
+    }
+
+    @Test(timeout = 30_000) fun cancellingStaysACancellation(): Unit = runBlocking {
+        for ((what, breakAt) in listOf("asked for" to "terminal.run", "being placed" to "doc.set")) {
+            val core = Core(breakAt, Core.Break.SILENT)
+            var ended: Throwable? = null
+            val split = launch(Dispatchers.IO) {
+                try { CoreSession(core, "qa").splitPane("t1", "right") } catch (e: Throwable) { ended = e; throw e }
+            }
+            core.asked.await()
+            split.cancelAndJoin()
+            assertTrue("$what: $ended", ended is CancellationException)
+        }
     }
 
     @Test(timeout = 30_000) fun coresRefusalIsAFailure() {

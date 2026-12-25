@@ -7,11 +7,13 @@ import dev.herdroid.data.SecretStore
 import dev.herdroid.data.SshKeyManager
 import dev.herdroid.herdr.AgentAskingException
 import dev.herdroid.herdr.CoreSession
+import dev.herdroid.herdr.CreateUnconfirmedException
 import dev.herdroid.herdr.HerdrApi
 import dev.herdroid.herdr.HerdrApiException
 import dev.herdroid.herdr.KeysNotSentException
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -101,6 +103,15 @@ class AgentInputTest {
             assertTrue("$used", used.isSuccess)
             assertEquals(state, listOf("the screen", 7L, state == "blocked", state == "working"), look!!.run { listOf(text, seq, blocked, working) })
         }
+    }
+
+    /** It may be there: the refresh shows it. */
+    @Test fun aNewTerminalIsLookedForAlsoWhenUnconfirmed(): Unit = runBlocking {
+        val connection = core(ByteArray(0))
+        val created = connection.newTerminal()
+        assertTrue("$created", created.exceptionOrNull() is CreateUnconfirmedException)
+        val refreshes = HerdrConnection::class.java.getDeclaredField("refreshRequests").apply { isAccessible = true }.get(connection) as Channel<*>
+        assertTrue(refreshes.tryReceive().isSuccess)
     }
 
     @Test fun aMessageRefusedForAQuestionSaysSo(): Unit = runBlocking {

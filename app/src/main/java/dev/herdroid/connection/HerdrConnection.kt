@@ -294,6 +294,9 @@ class HerdrConnection(
         if (api != null) action { splitPane(paneId, direction)?.paneId }
         else coreAction { splitPane(paneId, direction) }
 
+    /** Only herdr-core: a terminal in no space, for a session whose layout can't be edited. */
+    suspend fun newTerminal(): Result<Unit> = coreAction { newTerminal(); Unit }
+
     suspend fun zoomPane(paneId: String): Result<Unit> =
         action { zoomPane(paneId); Unit }
 
