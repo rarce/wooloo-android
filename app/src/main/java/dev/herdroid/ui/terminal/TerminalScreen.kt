@@ -528,7 +528,7 @@ private fun TerminalScreenContent(
                         QuickAnswers(options, prompt.advance, prompt.asks, prompt.appearance, claude = claudeAgent, lock = answerLock,
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
                             oneRow = oneRow,
-                            onAnswer = { terminalView?.sendRaw(it) == true })
+                            onAnswer = { controller.asAnswer { terminalView?.sendRaw(it) == true } })
                     }
                 }
                 // Over the top rows of the terminal: the switcher, quick answers, extra keys and the
@@ -1089,8 +1089,9 @@ internal fun TerminalController.sendReply(
     if (!key && lock.held) return Result.failure(IllegalStateException("Not sent: the last input is still going through."))
     val sent = state == PaneState.Live && !readOnly && when {
         key -> tryInput(reply.input)
-        option != null -> lock.digit(current, option.number, claude, shown, ::tryInput)
-        else -> lock.advance(current, shown, ::tryInput)
+        // An answer, unlike a key: Core would take a typed digit for a draft (see [TerminalStream.tryAnswer]).
+        option != null -> lock.digit(current, option.number, claude, shown, ::tryAnswer)
+        else -> lock.advance(current, shown, ::tryAnswer)
     }
     if (!sent) return Result.failure(IllegalStateException("Not sent: this pane isn't taking input."))
     // Also for the answers of agents and prompts that [AnswerLock.digit] doesn't hold.
