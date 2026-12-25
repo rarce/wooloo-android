@@ -157,6 +157,7 @@ import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.RemoteCommand
 import dev.herdroid.terminal.PerPrompt
 import dev.herdroid.terminal.PromptAsks
+import dev.herdroid.terminal.TerminalModel
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
 import dev.herdroid.ui.components.AgentKeyReplies
@@ -310,7 +311,7 @@ private fun TerminalScreenContent(
     var composer by remember { mutableStateOf(false) }
     var readingTerminal by remember(controller) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var longPress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var longPress by remember { mutableStateOf<PressedText?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
@@ -481,15 +482,22 @@ private fun TerminalScreenContent(
                             }
                             override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) =
                                 controller.scroll(up, lines, column, row)
+                            // A link read when the tap came, so the sheet shows the one that left the keyboard as it was.
+                            private var tappedLink: PressedText? = null
+                            override fun tapOpensOwn(column: Int, row: Int): Boolean {
+                                tappedLink = controller.model.pressedAt(column, row).takeIf { it.link != null }
+                                return tappedLink != null
+                            }
                             override fun onTap(column: Int, row: Int) {
-                                val link = controller.model.linkAt(column, row)
-                                if (link != null) longPress = column to row else {
+                                val link = tappedLink ?: controller.model.pressedAt(column, row).takeIf { it.link != null }
+                                tappedLink = null
+                                if (link != null) longPress = link else {
                                     answerLock.inputSent(controller.promptOptions) // a click can move the focus
                                     controller.tap(column, row)
                                 }
                             }
                             override fun onReadScreen() { readingTerminal = true }
-                            override fun onLongPress(column: Int, row: Int) { longPress = column to row }
+                            override fun onLongPress(column: Int, row: Int) { longPress = controller.model.pressedAt(column, row) }
                             override fun onFontSizeChanged(sp: Float) = app.preferences.setFontSize(sp)
                         }
                         // Re-report the grid so a freshly created controller (pane switch) opens its stream.
@@ -650,9 +658,7 @@ private fun TerminalScreenContent(
         )
     }
 
-    longPress?.let { (col, row) ->
-        val link = controller.model.linkAt(col, row)
-        val line = controller.model.rowText(row)
+    longPress?.let { (line, link) ->
         ModalBottomSheet(onDismissRequest = { longPress = null }) {
             Column(Modifier.padding(bottom = 24.dp)) {
                 if (line.isNotBlank()) {
@@ -734,6 +740,12 @@ private fun TerminalScreenContent(
         }
     }
 }
+
+/** The line and link under the finger, read when pressed: the screen can scroll on under the sheet. */
+private data class PressedText(val line: String, val link: String?)
+
+/** The line at [row] and the link at the cell, from the same frame. */
+private fun TerminalModel.pressedAt(column: Int, row: Int) = synchronized(lock) { PressedText(rowText(row), linkAt(column, row)) }
 
 @Composable
 internal fun TerminalTopBar(
