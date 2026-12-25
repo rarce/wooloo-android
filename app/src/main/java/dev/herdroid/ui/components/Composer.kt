@@ -311,7 +311,7 @@ internal fun ComposerSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     @Composable
-                    fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier, accepts: () -> Boolean = { true }, allowed: (QuickReply) -> Boolean = { true }) {
+                    fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier, accepts: (ago: Long) -> Boolean = { true }, allowed: (QuickReply) -> Boolean = { true }) {
                         // Wrapped, never scrolled sideways: every answer (and "No, and tell Claude…") stays in
                         // view, its whole label wrapping (a chip is as wide as the sheet at most), never cut short.
                         FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -349,7 +349,7 @@ internal fun ComposerSheet(
                                 }
                                 // While it is read again, it isn't known yet what is asked.
                                 if (asking != null && !readingPrompt) SideEffect { guard.show(asking) }
-                                replies(answers, accepts = { asking == null || guard.press() }) { !readingPrompt && !questionCovered }
+                                replies(answers, accepts = { ago -> asking == null || guard.press(ago) }) { !readingPrompt && !questionCovered }
                             } else if (readingPrompt) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)

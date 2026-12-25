@@ -1,5 +1,9 @@
 package dev.herdroid.ui.terminal
 
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -8,6 +12,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
@@ -31,6 +36,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /** Taps on the answers of a question that has just appeared, in the terminal's bar and in the composer. */
 @RunWith(RobolectricTestRunner::class)
@@ -38,6 +44,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NewQuestionTapTest {
     @get:Rule val compose = createComposeRule()
+    @get:Rule val touches = TouchesArriveAtOnce()
     private var time = 10_000L
     private var input: InputModeManager? = null
     private val sent = mutableListOf<String>()
@@ -194,4 +201,32 @@ class NewQuestionTapTest {
         compose.onNodeWithText("Apple").performClick()
         assertSent("both", "2", "1")
     }
+
+    /** A tap on [no] whose finger came down [ago] milliseconds before the app gets it. */
+    private fun lateTap(no: String, ago: Long, view: () -> View) {
+        val at = compose.onNodeWithText(no).fetchSemanticsNode().boundsInWindow.center
+        compose.runOnIdle {
+            val began = SystemClock.uptimeMillis() - ago
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP))
+                MotionEvent.obtain(began, began, action, at.x, at.y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }.let { view().dispatchTouchEvent(it); it.recycle() }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun countsFromWhenTheFingerCameDown(no: String, view: () -> View) {
+        later(NewQuestionMillis + 100)
+        lateTap(no, ago = 200, view)
+        assertSent("it came down 400 ms after the question")
+        later(NewQuestionMillis - 200)
+        lateTap(no, ago = 0, view)
+        assertSent("500 ms after that one", "2")
+    }
+
+    @Test fun aBusyAppDoesNotMakeATapInTheBarCount() {
+        lateinit var root: View
+        compose.setContent { root = LocalView.current.rootView; WoolooMobileTheme { QuickAnswers(prompt.options, lock = remember { AnswerLock { time } }) { sent += it; true } } }
+        countsFromWhenTheFingerCameDown("No") { root }
+    }
+
+    @Test fun norInTheComposer() { sheet(); countsFromWhenTheFingerCameDown("2 No") { ShadowDialog.getLatestDialog().window!!.decorView } }
 }

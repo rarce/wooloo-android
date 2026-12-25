@@ -40,6 +40,7 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], qualifiers = "w393dp-h851dp-night", application = android.app.Application::class)
 class TerminalCritiqueTest {
     @get:Rule val compose = createComposeRule()
+    @get:Rule val touches = TouchesArriveAtOnce()
 
     // The demo's permission prompt, between its rules.
     private val bashPrompt = listOf(

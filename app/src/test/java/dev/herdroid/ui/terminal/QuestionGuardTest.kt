@@ -48,6 +48,19 @@ class QuestionGuardTest {
         assertEquals("one that counts doesn't", true, guard.press())
     }
 
+    /** As measured on a busy emulator. */
+    @Test fun aTapCountsFromWhenItBeganNotFromWhenTheAppGotToIt() {
+        show(yesNo)
+        time += 300
+        assertEquals("from before the question", false, guard.press(ago = 350))
+        time += 199
+        assertEquals("499 ms", false, guard.press(ago = 0))
+        time += 526
+        assertEquals("421 ms after the last one", false, guard.press(ago = 105))
+        time += 395
+        assertEquals("500 ms after that one began", true, guard.press())
+    }
+
     @Test fun ignoredTapsDoNotChangeHowLateAStatusCanBe() {
         show(yesNo, turn = 5)
         repeat(4) { time += 400; assertEquals(false, guard.press()) }

@@ -134,4 +134,32 @@ class PressedClickTest {
         button.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
         assertDone("first")
     }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test fun itIsToldHowLongAgoAPressBegan() {
+        val told = mutableListOf<Long>()
+        compose.setContent {
+            val click = rememberPressedClick({ told += it; true }) {}
+            Box(Modifier.testTag("button").size(80.dp).then(click.modifier).clickable(onClick = click))
+        }
+        // The app's clock goes on without the one of the test's touches: they arrive later and later.
+        fun later(ms: Long) { compose.waitForIdle(); org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(ms)) }
+        later(1_000)
+        button.requestFocus()
+        button.performKeyInput { keyDown(Key.Enter) }
+        later(700)
+        button.performKeyInput { keyUp(Key.Enter); keyDown(Key.Enter) }
+        button.performKeyInput { keyUp(Key.Enter) }
+        later(700)
+        button.performTouchInput { down(center); up() }
+        accessibilityClick()
+        later(3_600_000)
+        button.performTouchInput { down(center); up() }
+        compose.runOnIdle {
+            assertEquals("$told", 5, told.size)
+            assertEquals("a key, $told", 700.0, (told[1] - told[0]).toDouble(), 100.0)
+            assertEquals("a finger, $told", 700.0, (told[2] - told[1]).toDouble(), 100.0)
+            assertEquals("a screen reader's click, and a clock that can't be the same", listOf(0L, 0L), told.drop(3))
+        }
+    }
 }

@@ -34,6 +34,7 @@ import dev.herdroid.data.SshKeyManager
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.ui.components.ComposerDrafts
+import dev.herdroid.ui.terminal.TouchesArriveAtOnce
 import dev.herdroid.ui.terminal.capturedScreens
 import dev.herdroid.ui.terminal.readQuestion
 import dev.herdroid.ui.theme.WoolooMobileTheme
@@ -55,6 +56,7 @@ import java.io.File
 @Config(sdk = [35], qualifiers = "w393dp-h851dp", application = android.app.Application::class)
 class SpaceComposerTest {
     @get:Rule val compose = createComposeRule()
+    @get:Rule val touches = TouchesArriveAtOnce()
     @get:Rule val temporary = TemporaryFolder()
 
     private val agent = AgentInfo("p1", workspaceId = "w1", tabId = "t1", agent = "claude",

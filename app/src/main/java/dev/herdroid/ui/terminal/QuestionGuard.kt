@@ -29,12 +29,13 @@ internal class QuestionGuard(private val now: () -> Long = SystemClock::uptimeMi
     private var before: Shown? = null
     private var leftAt = 0L
 
-    /** A tap starts now. Whether it counts. */
-    fun press(): Boolean {
+    /** A tap that started [ago] milliseconds ago. Whether it counts. */
+    fun press(ago: Long = 0): Boolean {
         val question = shown ?: return false
-        val time = now()
+        val time = now() - ago
         if (time - question.quietSince >= NewQuestionMillis) return true
-        question.quietSince = time
+        // It can be from before the question.
+        question.quietSince = maxOf(question.quietSince, time)
         return false
     }
 

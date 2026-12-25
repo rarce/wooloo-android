@@ -1,5 +1,6 @@
 package dev.herdroid.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
@@ -26,24 +27,29 @@ import androidx.compose.ui.input.pointer.pointerInput
  * then does nothing: it would be a second action, on whatever the first one brought up.
  *
  * A press that begins while the button doesn't [accept][accepts] one does nothing, however late it ends. Nor does
- * a TalkBack click then. It is asked once for each.
+ * a TalkBack click then. It is asked once for each, with how many milliseconds ago it began: a busy app gets to it late.
  */
 @Stable
-internal class PressedClick(internal var latest: () -> Unit, internal var accepts: () -> Boolean = { true }) : () -> Unit {
+internal class PressedClick(internal var latest: () -> Unit, internal var accepts: (ago: Long) -> Boolean = { true }) : () -> Unit {
     /** [done]: it has had its action. */
     private class Press(val action: () -> Unit) { var releasing = false; var done = false }
 
     private var finger: Press? = null
     private var key: Press? = null
 
-    private fun action(): () -> Unit = if (accepts()) latest else ({})
+    /** For a press that began at [began] by the clock of input events, or just now. */
+    private fun action(began: Long? = null): () -> Unit {
+        // Android gives up on an app that takes longer: then it is another clock, as in Compose's tests.
+        val ago = began?.let { SystemClock.uptimeMillis() - it }?.takeIf { it in 0..LONGEST_INPUT_DELAY_MILLIS } ?: 0
+        return if (accepts(ago)) latest else ({})
+    }
 
     val modifier: Modifier = Modifier
         .onFocusChanged { if (!it.hasFocus) key = null }
         .onPreviewKeyEvent {
             if (it.key in ClickKeys) when {
                 it.type == KeyEventType.KeyUp -> key?.releasing = true
-                it.nativeKeyEvent.repeatCount == 0 -> key = Press(action())
+                it.nativeKeyEvent.repeatCount == 0 -> key = Press(action(it.nativeKeyEvent.eventTime))
                 // Held since before the button had the focus.
                 key == null -> key = Press {}
             }
@@ -53,8 +59,8 @@ internal class PressedClick(internal var latest: () -> Unit, internal var accept
         .onKeyEvent { if (it.key in ClickKeys && it.type == KeyEventType.KeyUp) key = null; false }
         .pointerInput(this) {
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val press = Press(action())
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val press = Press(action(down.uptimeMillis))
                 finger = press
                 try {
                     // The click comes with the finger's release, between these two passes of it.
@@ -78,11 +84,13 @@ internal class PressedClick(internal var latest: () -> Unit, internal var accept
     }
 }
 
+private const val LONGEST_INPUT_DELAY_MILLIS = 5_000L
+
 private val ClickKeys = setOf(Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar)
 
 /** [onClick], the button's own as last composed, as a [PressedClick] for the presses it [accepts]. */
 @Composable
-internal fun rememberPressedClick(accepts: () -> Boolean = { true }, onClick: () -> Unit): PressedClick {
+internal fun rememberPressedClick(accepts: (ago: Long) -> Boolean = { true }, onClick: () -> Unit): PressedClick {
     val click = remember { PressedClick(onClick, accepts) }
     SideEffect { click.latest = onClick; click.accepts = accepts }
     return click

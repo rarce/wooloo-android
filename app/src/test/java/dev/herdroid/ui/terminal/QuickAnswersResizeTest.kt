@@ -76,6 +76,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Config(sdk = [35], qualifiers = "w393dp-h851dp")
 class QuickAnswersResizeTest {
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    @get:Rule val touches = TouchesArriveAtOnce()
 
     private val app get() = RuntimeEnvironment.getApplication() as WoolooMobileApp
     private val shell = FoldingShell()

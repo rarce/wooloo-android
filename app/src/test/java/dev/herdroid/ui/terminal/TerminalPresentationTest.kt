@@ -42,6 +42,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TerminalPresentationTest {
     @get:Rule val compose = createComposeRule()
+    @get:Rule val touches = TouchesArriveAtOnce()
 
     @Test fun finalReviewButtonsSendTheNumberOfTheChosenOption() {
         val keys = mutableListOf<String>()

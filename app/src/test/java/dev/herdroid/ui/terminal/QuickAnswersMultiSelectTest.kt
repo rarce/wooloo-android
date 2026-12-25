@@ -25,6 +25,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class QuickAnswersMultiSelectTest {
     @get:Rule val compose = createComposeRule()
+    @get:Rule val touches = TouchesArriveAtOnce()
 
     private fun prompt(vararg rows: String) = parsePrompt(rows.asSequence())
 
