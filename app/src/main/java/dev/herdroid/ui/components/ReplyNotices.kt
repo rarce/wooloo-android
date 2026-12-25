@@ -7,7 +7,10 @@ import dev.herdroid.herdr.CreateUnconfirmedException
 import dev.herdroid.herdr.MessageUnconfirmedException
 
 /** Nothing was sent: the answer was for a prompt that is no longer the one on screen. */
-internal class PromptChangedException : IllegalStateException("The prompt changed, so nothing was sent.")
+internal open class PromptChangedException : IllegalStateException("The prompt changed, so nothing was sent.")
+
+/** The same, as an earlier tap answered it, or may have: what became of that one is what to say, not this. */
+internal class AnsweredAlreadyException : PromptChangedException()
 
 /** A key that could answer an agent's question wasn't sent, as the question wasn't shown. */
 internal sealed class UnseenPromptException(message: String) : Exception(message) {

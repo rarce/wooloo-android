@@ -45,6 +45,7 @@ import dev.herdroid.herdr.PaneInfo
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.WorkspaceInfo
+import dev.herdroid.ui.components.AnsweredAlreadyException
 import dev.herdroid.ui.components.ComposerDrafts
 import dev.herdroid.ui.components.ComposerSheet
 import dev.herdroid.ui.components.ConfirmDialog
@@ -227,7 +228,7 @@ internal fun SessionOverlays(
                     result.onSuccess {
                         ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
-                        ui.visibleSnackbar.showReplyFailed(
+                        if (it !is AnsweredAlreadyException) ui.visibleSnackbar.showReplyFailed(
                             if (it is PromptChangedException || it is UnseenPromptException || it is UncheckedReplyException ||
                                 it is KeysNotSentException || it is KeysUnconfirmedException) it.message.orEmpty()
                             else "Send to ${agent.displayName} failed: ${it.message}")
