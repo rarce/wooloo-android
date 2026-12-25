@@ -6,6 +6,13 @@ import android.os.SystemClock
 internal const val NewQuestionMillis = 500L
 
 /**
+ * Null if a press at [time] counts, where there had been none since [quietSince]. If not, since when there have
+ * been none now: the wait starts again. The press can be from before [quietSince].
+ */
+internal fun quietAfterPress(quietSince: Long, time: Long): Long? =
+    if (time - quietSince >= NewQuestionMillis) null else maxOf(quietSince, time)
+
+/**
  * What a place with answers shows: [prompt], asked in the agent's [turn] if its status tells of it.
  * [answered] is the [PromptOptions.appearance] of the last one the app answered, if any.
  */
@@ -32,10 +39,7 @@ internal class QuestionGuard(private val now: () -> Long = SystemClock::uptimeMi
     /** A tap that started [ago] milliseconds ago. Whether it counts. */
     fun press(ago: Long = 0): Boolean {
         val question = shown ?: return false
-        val time = now() - ago
-        if (time - question.quietSince >= NewQuestionMillis) return true
-        // It can be from before the question.
-        question.quietSince = maxOf(question.quietSince, time)
+        question.quietSince = quietAfterPress(question.quietSince, now() - ago) ?: return true
         return false
     }
 

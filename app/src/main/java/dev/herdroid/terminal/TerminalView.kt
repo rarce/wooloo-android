@@ -25,6 +25,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
@@ -35,8 +36,10 @@ import android.view.inputmethod.TextAttribute
 import android.widget.OverScroller
 import androidx.annotation.RequiresApi
 import dev.herdroid.data.TerminalInputMode
+import dev.herdroid.ui.components.millisSinceInput
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -75,6 +78,12 @@ interface TerminalViewListener {
      */
     fun tapOpensOwn(column: Int, row: Int): Boolean = false
     fun onLongPress(column: Int, row: Int)
+
+    /**
+     * Asked as a finger comes down, [yInWindow] pixels down the window and [ago] milliseconds ago. If not, it was
+     * meant for something that was there: it is no tap and no long press, only a drag or a pinch.
+     */
+    fun pressCounts(yInWindow: Int, ago: Long): Boolean = true
     fun onReadScreen() {}
     fun onFontSizeChanged(sp: Float)
 }
@@ -662,6 +671,13 @@ class TerminalView(
     private var lastFlingY = 0
     private var scaling = false
 
+    /** This gesture's press didn't count ([TerminalViewListener.pressCounts]). */
+    private var stray = false
+    /** A [stray] one went so far that it can't be a tap that slipped. */
+    private var strayDrag = false
+    private val strayDragDistance = STRAY_DRAG_SLOPS * ViewConfiguration.get(context).scaledTouchSlop
+    private val locationInWindow = IntArray(2)
+
     private val scaleDetector = ScaleGestureDetector(context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
@@ -697,7 +713,7 @@ class TerminalView(
         }
 
         override fun onLongPress(e: MotionEvent) {
-            if (scaling) return
+            if (scaling || stray) return
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             val (col, row) = cellAt(e.x, e.y)
             listener?.onLongPress(col, row)
@@ -705,6 +721,10 @@ class TerminalView(
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scaling) return true
+            if (stray && !strayDrag) {
+                strayDrag = e1 != null && hypot(e2.x - e1.x, e2.y - e1.y) >= strayDragDistance
+                if (!strayDrag) return true
+            }
             val axis = dragAxis ?: WideContent.axis(
                 (e1?.x ?: e2.x) - e2.x, (e1?.y ?: e2.y) - e2.y, slop = 0f, canPan = canPan(),
             ).also { dragAxis = it }
@@ -775,10 +795,32 @@ class TerminalView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { stray = !pressCounts(event); strayDrag = false }
+            // Never a tap, but one more of the quick ones.
+            MotionEvent.ACTION_POINTER_DOWN -> pressCounts(event)
+            // Neither a tap nor the first one of a double tap, which would take the next one that counts.
+            MotionEvent.ACTION_UP -> if (stray && !strayDrag) {
+                val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                detectGestures(cancel)
+                cancel.recycle()
+                return true
+            }
+        }
+        detectGestures(event)
+        return true
+    }
+
+    private fun detectGestures(event: MotionEvent) {
         scaleDetector.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) scaling = false
         if (!scaleDetector.isInProgress) gestureDetector.onTouchEvent(event)
-        return true
+    }
+
+    private fun pressCounts(event: MotionEvent): Boolean {
+        getLocationInWindow(locationInWindow)
+        val y = locationInWindow[1] + event.getY(event.actionIndex).toInt()
+        return listener?.pressCounts(y, millisSinceInput(event.eventTime)) ?: true
     }
 
     fun cellAt(px: Float, py: Float): Pair<Int, Int> = synchronized(model.lock) {
@@ -1197,6 +1239,8 @@ class TerminalView(
          * then goes on within the restart, so that loss is rare; it remains possible.
          */
         internal const val MODE_QUIET_MS = 2_000L
+        /** Quick taps slip by one or two touch slops. */
+        private const val STRAY_DRAG_SLOPS = 3
         private const val MIN_COLS = 20
         private const val MIN_ROWS = 6
     }

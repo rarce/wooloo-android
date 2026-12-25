@@ -46,6 +46,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * A tap on a link opens its sheet and leaves the keyboard as it was: raised by the tap first, it came up under the
  * sheet, which then opened over a moving keyboard.
+ *
+ * Nor does a quick tap meant for the answers that were there: the next ones would type on the keyboard.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE) // the terminal's cells have their size
@@ -101,17 +103,19 @@ class TerminalLinkTapTest {
     }
 
     /** What the pane shows, as its stream would bring it: through the screen's controller, which reads its prompt. */
-    private fun screen(question: Boolean, link: String? = null) {
+    private fun screen(question: Boolean, link: String? = null) =
+        screen(if (question) listOf("Yes", "Yes, and don't ask again", "No, and tell Claude what to do") else emptyList(), link)
+
+    private fun screen(answers: List<String>, link: String? = null) {
         compose.runOnUiThread {
             val controller = field<TerminalController>(terminal().listener!!, "\$controller")
             val rule = text("─".repeat(60), Style.DIM)
             val rows = listOfNotNull(
                 text(" pressed line"),
                 link?.let { listOf(dev.herdroid.demo.Span("\u001b]8;;$it\u001b\\open me\u001b]8;;\u001b\\")) },
-            ) + if (question) listOf(
+            ) + if (answers.isNotEmpty()) listOf(
                 rule, text(" Bash", Style.BOLD), text("   npm run migrate"), text(" Do you want to proceed?"),
-                text(" ❯ 1. Yes", Style.BLUE), text("   2. Yes, and don't ask again"), text("   3. No, and tell Claude what to do"), rule,
-            ) else listOf(text(" ❯ "))
+            ) + answers.mapIndexed { i, label -> text(if (i == 0) " ❯ 1. $label" else "   ${i + 1}. $label") } + listOf(rule) else listOf(text(" ❯ "))
             val bytes = DemoScreen(rows + List(20 - rows.size) { emptyList() }, 0, 0).ansi()
             controller.applyFrame(field(controller, "generation"), TerminalEvent.Frame(1, 60, 20, true, bytes))
         }
@@ -155,6 +159,72 @@ class TerminalLinkTapTest {
         frames(2)
         assertTrue(keyboardUp())
         assertEquals(0, compose.onAllNodesWithText("Copy link").fetchSemanticsNodes().size)
+    }
+
+    private val five = List(5) { "Do part ${it + 1} of the plan as it was written" }
+
+    /** Both clocks: the taps', and the one that keeps the answers for a moment after a frame without them. */
+    private fun later(ms: Long) = repeat((ms / 50).toInt()) {
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(50))
+        compose.mainClock.advanceTimeBy(50)
+        compose.waitForIdle()
+    }
+
+    private fun touch(action: Int, y: Float) = compose.runOnUiThread {
+        val now = android.os.SystemClock.uptimeMillis()
+        val root = compose.activity.window.decorView
+        android.view.MotionEvent.obtain(now, now, action, root.width / 2f, y, 0).let {
+            it.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            root.dispatchTouchEvent(it)
+            it.recycle()
+        }
+    }
+
+    /** A quick tap [y] pixels down the window. Whether it raised the keyboard, which is down again afterwards. */
+    private fun raisesTheKeyboard(y: Float): Boolean {
+        touch(android.view.MotionEvent.ACTION_DOWN, y)
+        touch(android.view.MotionEvent.ACTION_UP, y)
+        compose.waitForIdle()
+        return keyboardUp().also { compose.runOnUiThread { terminal().hideKeyboard() } }
+    }
+
+    private fun middleOf(label: String) =
+        compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().boundsInWindow.center.y
+
+    @Test fun quickTapsGoOnWhereTheAnswersWere() {
+        screen(five)
+        later(5_000)
+        val first = middleOf(five.first())
+        val last = middleOf(five.last())
+        screen(listOf("Yes", "No"))
+        frames(2)
+        assertEquals("the new answers are where the last one was", last, middleOf("Yes"), 20f)
+        repeat(8) { assertFalse("tap $it after they shrank", raisesTheKeyboard(first)); later(150) }
+        assertTrue("above them", raisesTheKeyboard(first - 250))
+        later(5_000)
+        assertTrue("after a pause", raisesTheKeyboard(first))
+
+        later(5_000)
+        screen(emptyList())
+        later(PromptGapMillis)
+        frames(2)
+        compose.onNodeWithText("Yes", useUnmergedTree = true).assertDoesNotExist()
+        repeat(8) { assertFalse("tap $it after the last ones went", raisesTheKeyboard(last)); later(150) }
+        assertTrue("where only the first ones were", raisesTheKeyboard(first))
+        later(5_000)
+        assertTrue("after a pause", raisesTheKeyboard(last))
+    }
+
+    /** Answers that come up with fewer than the ones long before cover nothing more. */
+    @Test fun newAnswersDoNotHoldWhereOlderOnesWere() {
+        screen(five)
+        later(5_000)
+        val first = middleOf(five.first())
+        screen(emptyList())
+        later(5_000)
+        screen(listOf("Yes", "No"))
+        frames(2)
+        assertTrue(raisesTheKeyboard(first))
     }
 
     /** A finger lifted at once on the cell [column], [row] of the terminal. */

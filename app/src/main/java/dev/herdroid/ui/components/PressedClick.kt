@@ -39,9 +39,7 @@ internal class PressedClick(internal var latest: () -> Unit, internal var accept
 
     /** For a press that began at [began] by the clock of input events, or just now. */
     private fun action(began: Long? = null): () -> Unit {
-        // Android gives up on an app that takes longer: then it is another clock, as in Compose's tests.
-        val ago = began?.let { SystemClock.uptimeMillis() - it }?.takeIf { it in 0..LONGEST_INPUT_DELAY_MILLIS } ?: 0
-        return if (accepts(ago)) latest else ({})
+        return if (accepts(began?.let(::millisSinceInput) ?: 0)) latest else ({})
     }
 
     val modifier: Modifier = Modifier
@@ -83,6 +81,11 @@ internal class PressedClick(internal var latest: () -> Unit, internal var accept
         (released?.action ?: action())()
     }
 }
+
+/** How long ago an input event of [eventTime] was, for an app that gets to it late. */
+internal fun millisSinceInput(eventTime: Long): Long =
+    // Android gives up on an app that takes longer: then it is another clock, as in Compose's tests.
+    (SystemClock.uptimeMillis() - eventTime).takeIf { it in 0..LONGEST_INPUT_DELAY_MILLIS } ?: 0
 
 private const val LONGEST_INPUT_DELAY_MILLIS = 5_000L
 
