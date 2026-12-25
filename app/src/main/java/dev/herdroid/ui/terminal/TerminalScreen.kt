@@ -126,7 +126,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -198,6 +200,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * The terminal is always dark, whatever the system theme: light chrome around a dark terminal
@@ -451,6 +454,8 @@ private fun TerminalScreenContent(
             // Only what was read from the screen: a number alone wouldn't say what it answers.
             val answering = controller.state == PaneState.Live && !controller.readOnly && options.isNotEmpty() && (claudeReview || blocked)
             var answersHeight by remember { mutableStateOf(0) }
+            // Of the screen, not of a pane: it is where the fingers are.
+            val uncovered = remember { UncoveredAnswers() }
             // This view's own row height, whatever size the pane has.
             var rowHeight by remember { mutableStateOf(0) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -482,6 +487,7 @@ private fun TerminalScreenContent(
                                 rowHeight = cellHeightPx
                                 controller.onGridSize(cols, rows, cellWidthPx, cellHeightPx)
                             }
+                            override fun pressCounts(yInWindow: Int, ago: Long) = uncovered.press(yInWindow, ago)
                             override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) =
                                 controller.scroll(up, lines, column, row)
                             // A link read when the tap came, so the sheet shows the one that left the keyboard as it was.
@@ -523,7 +529,7 @@ private fun TerminalScreenContent(
                 // it resized the pane, an agent that folds its list to fit would loop forever.
                 if (answering) {
                     QuickAnswersBar(
-                        rowHeight, onHeight = { answersHeight = it }, asks = prompt.asks,
+                        rowHeight, onHeight = { answersHeight = it }, asks = prompt.asks, uncovered = uncovered,
                     ) { oneRow ->
                         QuickAnswers(options, prompt.advance, prompt.asks, prompt.appearance, claude = claudeAgent, lock = answerLock,
                             turn = agent?.stateChangeSeq?.takeIf { blocked },
@@ -1225,7 +1231,7 @@ internal fun steadyPrompt(read: PromptOptions, source: Any): PromptOptions {
     return if (read.options.isEmpty()) last else read
 }
 
-private const val PromptGapMillis = 250L
+internal const val PromptGapMillis = 250L
 
 /**
  * Holds the quick answers over the bottom of the terminal, opaque; [onHeight] gets how much they cover.
@@ -1234,15 +1240,17 @@ private const val PromptGapMillis = 250L
  * [ShortTerminalRows] rows of [rowHeight] pixels (a phone on its side) would lose the command that way:
  * there they are a single row, which [content] scrolls sideways with the state it gets. The form only
  * depends on this view's size, not on what the pane shows. A prompt that [asks] something else starts at its
- * first answer.
+ * first answer. [uncovered] learns where they are and when they go.
  */
 @Composable
 internal fun QuickAnswersBar(
     rowHeight: Int,
     onHeight: (Int) -> Unit,
     asks: PromptAsks? = null,
+    uncovered: UncoveredAnswers? = null,
     content: @Composable (oneRow: ScrollState?) -> Unit,
 ) {
+    DisposableEffect(uncovered) { onDispose { uncovered?.gone() } }
     val (scroll, sideways) = remember { PerPrompt { ScrollState(0) to ScrollState(0) } }.at(asks)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         val area = constraints.maxHeight
@@ -1252,7 +1260,12 @@ internal fun QuickAnswersBar(
         Surface(
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxWidth().heightIn(max = with(LocalDensity.current) { max.toDp() })
-                .onSizeChanged { onHeight(it.height) },
+                .onSizeChanged { onHeight(it.height) }
+                // Told here, not from the height above: that reaches the terminal a frame later.
+                .onGloballyPositioned { at ->
+                    val top = at.positionInWindow().y.roundToInt()
+                    uncovered?.cover(top, top + at.size.height)
+                },
         ) {
             Box(Modifier.verticalFadingEdges(scroll).verticalScroll(scroll)) { content(sideways.takeIf { short }) }
         }
