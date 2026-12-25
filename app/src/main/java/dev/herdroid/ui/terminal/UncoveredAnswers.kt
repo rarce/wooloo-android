@@ -3,10 +3,11 @@ package dev.herdroid.ui.terminal
 import android.os.SystemClock
 
 /**
- * Where the quick answers just were, over the terminal: taps meant for them must not land on it when they
- * shrink, move or go away. A press there doesn't count until [NewQuestionMillis] after they left, and after the
- * last one that didn't count, as on a new question (see [QuestionGuard]). The rest of the terminal isn't affected,
- * nor is a place where they only showed for a moment ([BLINK_MILLIS]). Positions are pixels down the window.
+ * Where the answers just were, over the terminal or in the composer: taps meant for them must not land on something
+ * else when they shrink, move or go away. A press there doesn't count until [NewQuestionMillis] after they left, and
+ * after the last one that didn't count, as on a new question (see [QuestionGuard]). The rest isn't affected, nor is a
+ * place where they only showed for a moment ([BLINK_MILLIS]), nor one where there are answers now, which have their
+ * own guard. Positions are pixels down the window, or for the composer down the screen.
  */
 internal class UncoveredAnswers(private val now: () -> Long = SystemClock::uptimeMillis) {
     /** The answers were from [top] until [bottom] since [from], and until [until] if they aren't now. */
@@ -36,11 +37,13 @@ internal class UncoveredAnswers(private val now: () -> Long = SystemClock::uptim
 
     /** A press at [y] that began [ago] milliseconds ago. Whether it counts. */
     fun press(y: Int, ago: Long = 0): Boolean {
+        val onAnswers = covers.lastOrNull()?.let { it.until == null && y in it } == true
         val time = now() - ago
         val waiting = covers.filter { it.until != null && quietAfterPress(it.quietSince, time) != null }
-        if (waiting.none { y in it && it.lastedAt(y) }) return true
+        if (!onAnswers && waiting.none { y in it && it.lastedAt(y) }) return true
+        // Also from a press on answers: they can go again too soon to leave a wait of their own.
         for (cover in waiting) cover.quietSince = quietAfterPress(cover.quietSince, time) ?: cover.quietSince
-        return false
+        return onAnswers
     }
 
     /** Whether the answers were at [y] for longer than a blink when this one ended, whatever their shape and with gaps no longer. */

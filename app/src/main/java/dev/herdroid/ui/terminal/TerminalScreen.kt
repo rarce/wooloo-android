@@ -126,6 +126,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
@@ -170,6 +172,7 @@ import dev.herdroid.ui.components.DiscardClosedPaneDrafts
 import dev.herdroid.ui.components.PromptChangedException
 import dev.herdroid.ui.components.ShellQuickReplies
 import dev.herdroid.ui.components.checkStillOpen
+import dev.herdroid.ui.components.millisSinceInput
 import dev.herdroid.ui.components.rememberFinishOpening
 import dev.herdroid.ui.components.draftKey
 import dev.herdroid.ui.components.failedActionNotice
@@ -1240,7 +1243,7 @@ internal const val PromptGapMillis = 250L
  * [ShortTerminalRows] rows of [rowHeight] pixels (a phone on its side) would lose the command that way:
  * there they are a single row, which [content] scrolls sideways with the state it gets. The form only
  * depends on this view's size, not on what the pane shows. A prompt that [asks] something else starts at its
- * first answer. [uncovered] learns where they are and when they go.
+ * first answer. [uncovered] learns where they are, when they go, and of the presses on them.
  */
 @Composable
 internal fun QuickAnswersBar(
@@ -1251,6 +1254,7 @@ internal fun QuickAnswersBar(
     content: @Composable (oneRow: ScrollState?) -> Unit,
 ) {
     DisposableEffect(uncovered) { onDispose { uncovered?.gone() } }
+    val topInWindow = remember { intArrayOf(0) }
     val (scroll, sideways) = remember { PerPrompt { ScrollState(0) to ScrollState(0) } }.at(asks)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         val area = constraints.maxHeight
@@ -1264,7 +1268,16 @@ internal fun QuickAnswersBar(
                 // Told here, not from the height above: that reaches the terminal a frame later.
                 .onGloballyPositioned { at ->
                     val top = at.positionInWindow().y.roundToInt()
+                    topInWindow[0] = top
                     uncovered?.cover(top, top + at.size.height)
+                }
+                // They don't get to the terminal, which tells of its own.
+                .pointerInput(uncovered) {
+                    awaitPointerEventScope {
+                        while (true) for (finger in awaitPointerEvent(PointerEventPass.Initial).changes) {
+                            if (finger.changedToDownIgnoreConsumed()) uncovered?.press(topInWindow[0] + finger.position.y.toInt(), millisSinceInput(finger.uptimeMillis))
+                        }
+                    }
                 },
         ) {
             Box(Modifier.verticalFadingEdges(scroll).verticalScroll(scroll)) { content(sideways.takeIf { short }) }

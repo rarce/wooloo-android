@@ -32,6 +32,7 @@ class TerminalViewStrayPressTest {
     private val done = mutableListOf<String>()
     private val asked = mutableListOf<Pair<Int, Long>>()
     private var counts = false
+    private var scrolled = 0
     private val slop get() = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
     private val imm get() = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 
@@ -41,7 +42,7 @@ class TerminalViewStrayPressTest {
         view.listener = object : TerminalViewListener {
             override fun onInput(data: String) { done += "input" }
             override fun onGridSizeChanged(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {}
-            override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) { if (done.lastOrNull() != "scroll") done += "scroll" }
+            override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) { scrolled += lines; if (done.lastOrNull() != "scroll") done += "scroll" }
             override fun tapOpensOwn(column: Int, row: Int): Boolean { done += "link?"; return false }
             override fun onTap(column: Int, row: Int) { done += "tap" }
             override fun onLongPress(column: Int, row: Int) { done += "long press" }
@@ -74,12 +75,15 @@ class TerminalViewStrayPressTest {
         event.recycle()
     }
 
-    private fun drag(distance: Float) {
+    /** How many lines it scrolled once the finger was up. */
+    private fun drag(distance: Float): Int {
         touch(MotionEvent.ACTION_DOWN, 200f to 300f)
         for (i in 1..10) { idle(8); touch(MotionEvent.ACTION_MOVE, 200f to 300f - distance * i / 10) }
         idle(8)
+        val dragged = scrolled
         touch(MotionEvent.ACTION_UP, 200f to 300f - distance)
         idle(1_000)
+        return scrolled - dragged
     }
 
     private fun tap() { touch(MotionEvent.ACTION_DOWN, 200f to 300f); idle(40); touch(MotionEvent.ACTION_UP, 200f to 300f); idle(100) }
@@ -116,8 +120,9 @@ class TerminalViewStrayPressTest {
     }
 
     @Test fun aRealDragStillScrolls() {
-        drag(8 * slop)
+        val flung = drag(8 * slop)
         assertEquals(listOf("scroll"), done)
+        assertTrue("and goes on by itself", flung > 0)
     }
 
     @Test fun aTapThatSlipsDoesNot() {

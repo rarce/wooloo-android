@@ -36,6 +36,7 @@ import android.view.inputmethod.TextAttribute
 import android.widget.OverScroller
 import androidx.annotation.RequiresApi
 import dev.herdroid.data.TerminalInputMode
+import dev.herdroid.ui.components.STRAY_DRAG_SLOPS
 import dev.herdroid.ui.components.millisSinceInput
 import kotlin.math.abs
 import kotlin.math.floor
@@ -799,22 +800,14 @@ class TerminalView(
             MotionEvent.ACTION_DOWN -> { stray = !pressCounts(event); strayDrag = false }
             // Never a tap, but one more of the quick ones.
             MotionEvent.ACTION_POINTER_DOWN -> pressCounts(event)
-            // Neither a tap nor the first one of a double tap, which would take the next one that counts.
-            MotionEvent.ACTION_UP -> if (stray && !strayDrag) {
-                val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
-                detectGestures(cancel)
-                cancel.recycle()
-                return true
-            }
+            // Neither a tap nor the first one of a double tap, which would take the next one that counts. The
+            // detectors start over at the next press.
+            MotionEvent.ACTION_UP -> if (stray && !strayDrag) return true
         }
-        detectGestures(event)
-        return true
-    }
-
-    private fun detectGestures(event: MotionEvent) {
         scaleDetector.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) scaling = false
         if (!scaleDetector.isInProgress) gestureDetector.onTouchEvent(event)
+        return true
     }
 
     private fun pressCounts(event: MotionEvent): Boolean {
@@ -1239,8 +1232,6 @@ class TerminalView(
          * then goes on within the restart, so that loss is rare; it remains possible.
          */
         internal const val MODE_QUIET_MS = 2_000L
-        /** Quick taps slip by one or two touch slops. */
-        private const val STRAY_DRAG_SLOPS = 3
         private const val MIN_COLS = 20
         private const val MIN_ROWS = 6
     }

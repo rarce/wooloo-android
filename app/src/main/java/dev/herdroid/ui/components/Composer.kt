@@ -2,7 +2,6 @@ package dev.herdroid.ui.components
 
 import androidx.compose.runtime.DisposableEffect
 import androidx.core.view.WindowCompat
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.height
@@ -24,6 +23,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.SideEffect
 import dev.herdroid.ui.terminal.AskedQuestion
 import dev.herdroid.ui.terminal.QuestionGuard
+import dev.herdroid.ui.terminal.UncoveredAnswers
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,7 +64,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.VisualTransformation
@@ -118,6 +122,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.BottomSheetDefaults
 import dev.herdroid.ui.theme.Mono
 import androidx.compose.ui.unit.dp
 import dev.herdroid.herdr.AgentStatus
@@ -167,7 +172,8 @@ internal val CancelInputs = setOf("\u001b", "\u0003")
  * or when it can't be ([onOpenTerminal], which leads to it), no answer can be given and only the keys
  * that cancel work: the others would answer it unseen. [answers] given while reading are the last
  * question's, which stay where they are, turned off. Those of a question that has just appeared, as [asking] tells
- * it from others, ignore taps at first (see [QuestionGuard]); the keys don't.
+ * it from others, ignore taps at first (see [QuestionGuard]); the keys don't. Nothing takes the taps that go on
+ * where the answers were, here or under the sheet once it closed (see [StrayTouches]).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -267,6 +273,10 @@ internal fun ComposerSheet(
     val readingAgain = readingPrompt && answers.isNotEmpty()
     // Its own: here a question appears as the sheet opens, whatever the terminal showed before.
     val guard = remember { QuestionGuard(now) }
+    // Where the answers were, for this sheet's touches and for those of the screen under it once it closed.
+    val screen = LocalContext.current.activity()?.window
+    val uncovered = remember(screen) { screen?.let { StrayTouches.of(it).answers } ?: UncoveredAnswers() }
+    val handle = remember { arrayOfNulls<LayoutCoordinates>(1) }
     // Of what is in view of the question, and of the notices.
     var questionAt by remember { mutableStateOf(Rect.Zero) }
     var noticeAt by remember { mutableStateOf(Rect.Zero) }
@@ -284,8 +294,16 @@ internal fun ComposerSheet(
         // window. Padded outside the surface, the sheet lays itself out in the window less the status
         // bar: its top edge and drag handle stay below it and its bottom still meets the keyboard.
         modifier = Modifier.statusBarsPadding(),
+        dragHandle = { Box(Modifier.onPlaced { handle[0] = it }) { BottomSheetDefaults.DragHandle() } },
     ) {
         opening.Marker()
+        val view = LocalView.current
+        DisposableEffect(view, uncovered) {
+            view.dialogWindow()?.let { StrayTouches.of(it, uncovered) }?.canDrag = { y ->
+                handle[0]?.takeIf { it.isAttached }?.let { y >= it.positionOnScreen().y } == true
+            }
+            onDispose {}
+        }
         SheetSystemBarsFollowTheme()
         Box {
             Column(
@@ -349,7 +367,14 @@ internal fun ComposerSheet(
                                 }
                                 // While it is read again, it isn't known yet what is asked.
                                 if (asking != null && !readingPrompt) SideEffect { guard.show(asking) }
-                                replies(answers, accepts = { ago -> asking == null || guard.press(ago) }) { !readingPrompt && !questionCovered }
+                                DisposableEffect(uncovered) { onDispose { uncovered.gone() } }
+                                val place = Modifier.onGloballyPositioned {
+                                    // What is scrolled out of view isn't there.
+                                    val inView = it.boundsInWindow()
+                                    val window = (it.positionOnScreen().y - it.positionInWindow().y).toInt()
+                                    if (inView.isEmpty) uncovered.gone() else uncovered.cover(window + inView.top.toInt(), window + inView.bottom.toInt())
+                                }
+                                replies(answers, place, accepts = { ago -> asking == null || guard.press(ago) }) { !readingPrompt && !questionCovered }
                             } else if (readingPrompt) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -619,8 +644,7 @@ private fun SheetSystemBarsFollowTheme() {
     val view = LocalView.current
     val lightBars = MaterialTheme.colorScheme.surface.luminance() > 0.5f
     DisposableEffect(view, lightBars) {
-        val window = generateSequence(view.parent) { it.parent }
-            .filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
+        val window = view.dialogWindow()
         window?.let { WindowCompat.getInsetsController(it, it.decorView) }?.apply {
             isAppearanceLightStatusBars = lightBars
             isAppearanceLightNavigationBars = lightBars
