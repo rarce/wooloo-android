@@ -2,6 +2,7 @@ package dev.herdroid.herdr
 
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -65,7 +66,9 @@ class HerdrApi internal constructor(
         method: String,
         params: JsonObject = JsonObject(emptyMap()),
         timeoutMs: Long = REQUEST_TIMEOUT_MS,
-    ): JsonObject {
+    ): JsonObject = request(method, params, timeoutMs) {}
+
+    private suspend fun request(method: String, params: JsonObject, timeoutMs: Long, onSending: () -> Unit): JsonObject {
         try {
             return withTimeout(timeoutMs) {
                 concurrency.withPermit {
@@ -73,6 +76,7 @@ class HerdrApi internal constructor(
                     try {
                         channel.channelIo {
                             val id = "herdroid_${ids.incrementAndGet()}"
+                            onSending()
                             channel.writeLine(requestLine(id, method, params))
                             val line = channel.stdoutReader().readBoundedLine(4 * 1024 * 1024)
                                 ?: throw channel.failure("herdr closed the API connection")
@@ -88,6 +92,26 @@ class HerdrApi internal constructor(
             // a transport failure so the connection loop can report it and retry.
             if (!currentCoroutineContext().isActive) throw e
             throw SocketTimeoutException("herdr $method timed out after ${timeoutMs}ms").apply { initCause(e) }
+        }
+    }
+
+    /**
+     * A [request] that makes something new. Once herdr may have it, only its own refusal says that nothing was made.
+     * herdr undoes a creation that fails, but it also answers [SERVER_UNAVAILABLE] if it goes away halfway.
+     */
+    internal suspend fun <T> create(
+        method: String,
+        params: JsonObject,
+        timeoutMs: Long = REQUEST_TIMEOUT_MS,
+        read: (JsonObject) -> T,
+    ): T {
+        var sent = false
+        try {
+            return read(request(method, params, timeoutMs) { sent = true })
+        } catch (e: Exception) {
+            val refused = e is HerdrApiException && (e.code != SERVER_UNAVAILABLE || "shutting down" in e.message.orEmpty())
+            if (!sent || refused || e is CancellationException || e is HerdrNotFoundException) throw e
+            throw CreateUnconfirmedException(e)
         }
     }
 
@@ -143,11 +167,11 @@ class HerdrApi internal constructor(
     // ---- Workspaces & tabs -------------------------------------------------------------
 
     suspend fun createWorkspace(label: String?, cwd: String?, focus: Boolean = false) =
-        request("workspace.create", buildJsonObject {
+        create("workspace.create", buildJsonObject {
             label?.takeIf { it.isNotBlank() }?.let { put("label", it) }
             cwd?.takeIf { it.isNotBlank() }?.let { put("cwd", it) }
             put("focus", focus)
-        })
+        }) { it }
 
     suspend fun renameWorkspace(workspaceId: String, label: String) =
         request("workspace.rename", buildJsonObject {
@@ -158,11 +182,11 @@ class HerdrApi internal constructor(
         request("workspace.close", buildJsonObject { put("workspace_id", workspaceId) })
 
     suspend fun createTab(workspaceId: String, label: String?, focus: Boolean = false) =
-        request("tab.create", buildJsonObject {
+        create("tab.create", buildJsonObject {
             put("workspace_id", workspaceId)
             label?.takeIf { it.isNotBlank() }?.let { put("label", it) }
             put("focus", focus)
-        })
+        }) { it }
 
     suspend fun renameTab(tabId: String, label: String) =
         request("tab.rename", buildJsonObject { put("tab_id", tabId); put("label", label) })
@@ -172,14 +196,12 @@ class HerdrApi internal constructor(
 
     // ---- Panes -------------------------------------------------------------------------
 
-    suspend fun splitPane(paneId: String, direction: String): PaneInfo? {
-        val result = request("pane.split", buildJsonObject {
+    suspend fun splitPane(paneId: String, direction: String): PaneInfo? =
+        create("pane.split", buildJsonObject {
             put("target_pane_id", paneId)
             put("direction", direction)
             put("focus", true)
-        })
-        return result["pane"]?.let { herdrJson.decodeFromJsonElement<PaneInfo>(it) }
-    }
+        }) { result -> result["pane"]?.let { herdrJson.decodeFromJsonElement<PaneInfo>(it) } }
 
     suspend fun closePane(paneId: String) =
         request("pane.close", buildJsonObject { put("pane_id", paneId) })
@@ -238,6 +260,7 @@ class HerdrApi internal constructor(
 
     companion object {
         private const val MAX_CONCURRENT_REQUESTS = 4
+        private const val SERVER_UNAVAILABLE = "server_unavailable"
         const val REQUEST_TIMEOUT_MS = 20_000L
 
         /** Every lifecycle event that can change what the app displays. */
