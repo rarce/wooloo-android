@@ -80,10 +80,12 @@ internal fun paneRows(snapshot: SessionSnapshot?, paneId: String): Int {
         ?: paneRectIn(snapshot.layout(pane.tabId), paneId)?.height ?: 0
 }
 
-/** The terminal composer's answers, also marking what is checked: here no terminal shows it. */
+/** The terminal composer's answers, also marking what is checked: here no terminal shows it. All boxes have room for the mark. */
 internal fun paneAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
     composerAnswers(prompt, claude).mapIndexed { index, reply ->
-        if (prompt.options.getOrNull(index)?.checked == true) reply.copy(label = reply.label + " ✓") else reply
+        val checked = prompt.options.getOrNull(index)?.checked ?: return@mapIndexed reply
+        val marked = reply.label + " ✓"
+        reply.copy(label = if (checked) marked else reply.label, widest = marked)
     }
 
 /** A pending dialog on the spaces or space screen. */

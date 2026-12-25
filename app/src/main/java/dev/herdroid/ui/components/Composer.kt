@@ -130,9 +130,9 @@ import dev.herdroid.herdr.AgentStatus
 /**
  * A quick reply that is typed straight into the pane (raw terminal input). A [quiet] one, an answer
  * granting a standing permission, is shown with less weight than the others. [ticks] is the number of the box
- * that it ticks or unticks, for one that answers nothing yet.
+ * that it ticks or unticks, for one that answers nothing yet. Its button always has room for [widest], so that none moves as the label changes.
  */
-data class QuickReply(val label: String, val input: String, val quiet: Boolean = false, val ticks: Int? = null)
+data class QuickReply(val label: String, val input: String, val quiet: Boolean = false, val ticks: Int? = null, val widest: String = label)
 
 /** The raw keys offered to an agent after its answers. */
 val AgentKeyReplies = listOf(
@@ -344,8 +344,11 @@ internal fun ComposerSheet(
                                     enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
                                     onClick = click,
                                     label = {
-                                        Text(reply.label, fontWeight = if (reply.quiet) FontWeight.Normal else null,
-                                            modifier = Modifier.padding(vertical = 4.dp))
+                                        val weight = if (reply.quiet) FontWeight.Normal else null
+                                        Box(Modifier.padding(vertical = 4.dp)) {
+                                            if (reply.widest != reply.label) Text(reply.widest, Modifier.alpha(0f).clearAndSetSemantics {}, fontWeight = weight)
+                                            Text(reply.label, fontWeight = weight)
+                                        }
                                     },
                                     // A standing grant reads as the lesser answer, as in the terminal's bar.
                                     colors = if (reply.quiet) AssistChipDefaults.assistChipColors(

@@ -163,6 +163,30 @@ class QuickAnswersMultiSelectTest {
         assertEquals(listOf(next, "2"), keys)
     }
 
+    /** Drawn with Apple unticked; by the time the tap gets there, the screen says otherwise. */
+    @Test fun aTapOnBoxesThatChangedSinceSaysSo() {
+        val keys = mutableListOf<String>()
+        var changed = 0
+        val drawn = prompt(*fruits)
+        var latest = drawn
+        compose.setContent { WoolooMobileTheme {
+            QuickAnswers(drawn.options, drawn.advance, current = { latest }, onChanged = { changed++ }) { keys.add(it) }
+        } }
+        compose.readQuestion()
+        latest = prompt(*fruits.map { it.replace("[ ] Apple", "[✔] Apple") }.toTypedArray())
+        compose.onNodeWithText("Next").performClick()
+        assertEquals(1, changed)
+        compose.onNodeWithText("Apple").performClick()
+        assertEquals("a box too", 2, changed)
+        assertEquals(emptyList<String>(), keys)
+        latest = drawn
+        val tap = compose.onNodeWithText("Next").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        // Both before the button turns off.
+        compose.runOnUiThread { tap(); latest = prompt(*fruitsFocusOnNext); tap() }
+        assertEquals("sent, and then on its way", 2, changed)
+        assertEquals(1, keys.size)
+    }
+
     @Test fun aLostNextStopsWaitingAfterATimeout() {
         val keys = mutableListOf<String>()
         val lock = AnswerLock { compose.mainClock.currentTime }

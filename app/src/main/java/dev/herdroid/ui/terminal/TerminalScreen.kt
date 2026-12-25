@@ -538,6 +538,11 @@ private fun TerminalScreenContent(
                             turn = agent?.stateChangeSeq?.takeIf { blocked },
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
                             oneRow = oneRow,
+                            onChanged = {
+                                val notice = PromptChangedException().message.orEmpty()
+                                // Once for quick taps.
+                                if (snackbar.currentSnackbarData?.visuals?.message != notice) scope.launch { snackbar.showReplyFailed(notice) }
+                            },
                             onAnswer = { controller.asAnswer { terminalView?.sendRaw(it) == true } })
                     }
                 }
@@ -1318,6 +1323,8 @@ internal fun QuickAnswers(
     oneRow: ScrollState? = null,
     // The agent's, while its status says that it waits: another one is another question, even in the same words.
     turn: Long? = null,
+    // A box, Next or Submit was tapped on a prompt that changed since, so nothing went out.
+    onChanged: () -> Unit = {},
     onAnswer: (String) -> Boolean,
 ) {
     val blocked = LocalStatusColors.current.blocked
@@ -1448,7 +1455,11 @@ internal fun QuickAnswers(
                     role = if (checked == null) Role.Button else Role.Checkbox,
                     clickLabel = if (checked == null) "Answer ${option.number}" else "Toggle ${option.number}",
                     enabled = holds.all { it.ticked } && prompt.ticks(option.number, claude) || !pending,
-                    onClick = { lock.digit(latest(), option.number, claude, prompt, onAnswer) },
+                    onClick = {
+                        val now = latest()
+                        if (!lock.digit(now, option.number, claude, prompt, onAnswer) && checked != null &&
+                            !lock.holds(tick = true) && !lock.stillOffers(prompt, option.number, now)) onChanged()
+                    },
                 ) {
                     if (checked != null) {
                         Icon(
@@ -1497,7 +1508,10 @@ internal fun QuickAnswers(
                     role = Role.Button,
                     clickLabel = clickLabel,
                     enabled = !pending,
-                    onClick = { lock.advance(latest(), prompt, onAnswer) },
+                    onClick = {
+                        val now = latest()
+                        if (!lock.advance(now, prompt, onAnswer) && !lock.held && !prompt.stillAdvances(now)) onChanged()
+                    },
                 ) {
                     Text(
                         advance.label,

@@ -531,6 +531,34 @@ class SpaceComposerTest {
         compose.waitUntil(5_000) { compose.onAllNodes(hasText("Submit") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /** With a row that is just full while nothing is ticked, and descriptions, which put the boxes in the question too. */
+    private fun nothingMovesWhileTicking(fontScale: Float) {
+        RuntimeEnvironment.setFontScale(fontScale)
+        val labels = listOf("Red", "Blue", "Lime", "Gold", "Type something else")
+        var ticked = emptySet<Int>()
+        fun form() = "${"─".repeat(60)}\n  Ask · Pick\n\n  Which ones?\n" + labels.mapIndexed { i, label ->
+            "  ${if (i == 0) "❯" else " "} ${i + 1}. [${if (i + 1 in ticked) "✔" else " "}] $label" + if (i < 4) "\n         ${label.lowercase()}" else ""
+        }.joinToString("\n") + "\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel"
+        show { ticked = sent.fold(emptySet()) { all, key -> key.toInt().let { if (it in all) all - it else all + it } }; Result.success(form()) }
+        waitForQuestion("Which ones?")
+        fun chip(number: Int) = compose.onNode(hasText("$number ${labels[number - 1]}", substring = true) and androidx.compose.ui.test.hasClickAction())
+        fun places() = (1..5).map { chip(it).getBoundsInRoot() } + (listOf("Submit", "Esc").map { compose.onNodeWithText(it).getBoundsInRoot() })
+        val before = places()
+        var marked = emptySet<Int>()
+        for (number in listOf(1, 2, 3, 4, 1, 4)) {
+            chip(number).performClick()
+            marked = if (number in marked) marked - number else marked + number
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText(" ✓", substring = true) and androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes().size == marked.size
+            }
+            assertEquals("with $marked", before, places())
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h1600dp") fun nothingMovesWhileTicking() = nothingMovesWhileTicking(1f)
+
+    @Test @Config(qualifiers = "w411dp-h2400dp") fun nothingMovesWhileTickingAtLargeText() = nothingMovesWhileTicking(2f)
+
     @Test fun quickTapsDoNotAnswerTheNextQuestion() = tapsOnTheNextQuestion("rm -rf dist")
 
     @Test fun norOneThatReadsTheSame() = tapsOnTheNextQuestion("npm test")
