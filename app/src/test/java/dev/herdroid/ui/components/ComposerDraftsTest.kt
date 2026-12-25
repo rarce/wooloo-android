@@ -172,7 +172,7 @@ class ComposerDraftsTest {
                 shownFor?.let { key ->
                     ComposerSheet("Message", null, true, onDismiss = { shownFor = null }, onQuickReply = {},
                         onSend = { _, _, _ -> delivered.await(); Result.failure(IOException("offline")) },
-                        onFailedAfterClose = { reason, closed -> failures += reason to closed }, drafts = drafts, draftKey = key)
+                        onFailedAfterClose = { error, closed -> failures += error.message!! to closed }, drafts = drafts, draftKey = key)
                 }
             }
         }
@@ -215,6 +215,29 @@ class ComposerDraftsTest {
         assertEquals("Message to reviewer failed: offline. Open its composer to try again.", failedMessageNotice("reviewer", "offline.", false))
         assertEquals("Message to reviewer failed: offline. Its pane closed, so the draft is gone.",
             failedMessageNotice("reviewer", "offline", true))
+    }
+
+    @Test fun anUnconfirmedMessageIsNotCalledFailed() {
+        assertEquals("Delivery to reviewer unconfirmed. Check its terminal before sending again. Draft kept.",
+            unconfirmedMessageNotice("reviewer", false))
+        assertEquals("Delivery to reviewer unconfirmed. Its pane closed, so the draft is gone.", unconfirmedMessageNotice("reviewer", true))
+        for (name in listOf("a reviewer with a long name", "auth-refactor-service-worker", "🙂".repeat(40))) for (closed in listOf(true, false)) {
+            val notice = unconfirmedMessageNotice(name, closed)
+            assertTrue(notice, notice.length <= 100 && name.take(6) in notice)
+            assertTrue(notice, closed || "Check its terminal before sending again. Draft kept." in notice)
+        }
+    }
+
+    @Test fun anUnconfirmedReplySaysWhichOne() {
+        assertEquals("Delivery of 1 Yes to reviewer unconfirmed. Check its terminal before sending again.", unconfirmedReplyNotice("1 Yes", "reviewer"))
+        assertEquals("Delivery of 2 No, and… to a reviewer with… unconfirmed. Check its terminal before sending again.",
+            unconfirmedReplyNotice("2 No, and tell Claude what to do", "a reviewer with a long name"))
+        for (name in listOf("r", "auth-refactor-service-worker", "🙂".repeat(40))) for (label in listOf("Esc", "2 " + "x".repeat(200), "3 " + "🙂".repeat(90))) {
+            val notice = unconfirmedReplyNotice(label, name)
+            assertTrue(notice, notice.length <= 100 && notice.startsWith("Delivery of ${label.take(3)}") &&
+                notice.endsWith(" unconfirmed. Check its terminal before sending again."))
+            assertEquals(notice, notice.encodeToByteArray().decodeToString())
+        }
     }
 
     @Test fun aLongNoticeKeepsItsReason() {

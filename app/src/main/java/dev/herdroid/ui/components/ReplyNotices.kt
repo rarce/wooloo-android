@@ -4,9 +4,13 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarVisuals
 import dev.herdroid.herdr.CreateUnconfirmedException
+import dev.herdroid.herdr.MessageUnconfirmedException
 
 /** Nothing was sent: the answer was for a prompt that is no longer the one on screen. */
-internal class PromptChangedException : IllegalStateException("The prompt changed, so nothing was sent.")
+internal open class PromptChangedException : IllegalStateException("The prompt changed, so nothing was sent.")
+
+/** The same, as an earlier tap answered it, or may have: what became of that one is what to say, not this. */
+internal class AnsweredAlreadyException : PromptChangedException()
 
 /** A key that could answer an agent's question wasn't sent, as the question wasn't shown. */
 internal sealed class UnseenPromptException(message: String) : Exception(message) {
@@ -39,6 +43,25 @@ internal fun failedMessageNotice(recipient: String, reason: String, paneClosed: 
     val fitting = why.shortened(NOTICE_LIMIT - start.length - end.length - 2)
     return start + fitting + (if (fitting.endsWith("…")) " " else ". ") + end
 }
+
+/** The same for a message that may have arrived: it isn't called failed, and the draft isn't offered to be sent again. */
+internal fun unconfirmedMessageNotice(recipient: String, paneClosed: Boolean): String {
+    fun notice(name: String) = "Delivery to $name unconfirmed. " +
+        if (paneClosed) "Its pane closed, so the draft is gone." else "Check its terminal before sending again. Draft kept."
+    return notice(recipient).takeIf { it.length <= NOTICE_LIMIT } ?: notice(recipient.shortened(NOTICE_NAME_LIMIT))
+}
+
+/** The same for a quick reply: [label] tells which one, as taps after it can have been dropped. */
+internal fun unconfirmedReplyNotice(label: String, recipient: String): String {
+    fun notice(label: String, name: String) = "Delivery of $label to $name unconfirmed. Check its terminal before sending again."
+    val whole = notice(label, recipient)
+    if (whole.length <= NOTICE_LIMIT) return whole
+    val name = recipient.shortened(NOTICE_NAME_LIMIT)
+    return notice(label.shortened(NOTICE_LIMIT - notice("", name).length), name)
+}
+
+/** Why a message didn't go through, for its composer. */
+internal fun Throwable.sendFailure(): String = message ?: "Couldn't send the message"
 
 /** Cut between words, unless that leaves too little. */
 private fun String.shortened(limit: Int): String {
@@ -74,8 +97,10 @@ internal suspend fun SnackbarHostState.showReplyFailed(message: String) {
     showSnackbar(message)
 }
 
-/** [failedMessageNotice], for long enough to read it. */
-internal suspend fun SnackbarHostState.showMessageFailed(recipient: String, reason: String, paneClosed: Boolean) {
+/** [failedMessageNotice] or [unconfirmedMessageNotice], for long enough to read it. */
+internal suspend fun SnackbarHostState.showMessageFailed(recipient: String, error: Throwable, paneClosed: Boolean) {
     dropSentNotice()
-    showSnackbar(failedMessageNotice(recipient, reason, paneClosed), duration = SnackbarDuration.Long)
+    val notice = if (error is MessageUnconfirmedException) unconfirmedMessageNotice(recipient, paneClosed)
+    else failedMessageNotice(recipient, error.sendFailure(), paneClosed)
+    showSnackbar(notice, duration = SnackbarDuration.Long)
 }

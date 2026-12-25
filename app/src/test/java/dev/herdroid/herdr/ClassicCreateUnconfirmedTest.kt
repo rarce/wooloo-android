@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.io.OutputStream
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CancellationException
@@ -60,6 +61,21 @@ class ClassicCreateUnconfirmedTest {
         val api = HerdrApi({ Channel(Silent()) }, "default", null)
         val error = runCatching { api.create("pane.split", JsonObject(emptyMap()), timeoutMs = 200) { it } }.exceptionOrNull()
         assertTrue("$error", error is CreateUnconfirmedException && error.cause is SocketTimeoutException)
+    }
+
+    /** Some of it can have arrived. */
+    @Test(timeout = 10_000) fun aWriteThatBreaksOffLeavesItUnconfirmed() = assertUnconfirmed(failures {
+        object : CommandChannel by Channel("".byteInputStream()) {
+            override val stdin = object : OutputStream() {
+                override fun write(b: Int) = throw IOException("Broken pipe")
+            }
+        }
+    })
+
+    @Test(timeout = 10_000) fun aPaneThatCannotBeReadLeavesItUnconfirmed(): Unit = runBlocking {
+        val api = HerdrApi({ Channel("""{"id":"1","result":{"pane":{"pane_id":["?"]}}}""".byteInputStream()) }, "default", null)
+        val error = runCatching { api.splitPane("w1:p1", "right") }.exceptionOrNull()
+        assertTrue("$error", error is CreateUnconfirmedException)
     }
 
     /** It took the request, and may have carried it out. */

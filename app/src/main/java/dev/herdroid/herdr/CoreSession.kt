@@ -30,15 +30,33 @@ class KeysNotSentException(why: String, cause: Throwable? = null) : IOException(
 /** The keys may have been pressed: never press them again on its account. */
 class KeysUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED, cause)
 
+/** The agent may have the message: sending it again could give it twice. */
+class MessageUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED + serverReason(cause), cause)
+
+/** What the server said, if it did: it can tell why, and what to do. */
+private fun serverReason(cause: Throwable?) =
+    cause?.takeIf { it is CoreRpcException || it is HerdrApiException }?.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+
 /** What was to be created may be there: creating it again could leave two. */
 class CreateUnconfirmedException(cause: Throwable? = null) :
     IOException("Creation unconfirmed. Check whether it's there before trying again.", cause)
+
+/** Core's `unavailable` answers from before it does anything. */
+private val NOTHING_DONE = listOf(
+    "still starting", "waiting for its new shell", "core is stopping", "no holder:", "has used every terminal id",
+    // Another machine, not reached to pass the request on.
+    " is unreachable: ", "still connecting to ", " needs a login typed by a person",
+)
 
 private const val UNCONFIRMED = "Delivery unconfirmed. Check the terminal output before sending again."
 private const val KEYS_LIMIT_MS = 5_000L
 
 /** JSON-RPC client for `herdr-core`, reusing one SSH exec channel across calls. */
-class CoreSession(private val ssh: RemoteShell, private val session: String) {
+class CoreSession(
+    private val ssh: RemoteShell,
+    private val session: String,
+    private val sendLimitMs: Long = 75_000,
+) {
     private class RpcConnection(
         val channel: CommandChannel,
         val reader: BufferedReader = channel.stdoutReader(),
@@ -362,17 +380,49 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         if (closed) throw IOException("Core session closed")
         // Core can wait up to a minute for another viewer to finish their draft. Run on a
         // dedicated channel so waiting does not block snapshots, reads, or layout mutations.
-        withTimeoutOrNull(75_000) {
-            val conn = RpcConnection(ssh.exec(RemoteCommand.coreConnect(session)))
-            try {
-                conn.call("terminal.send", buildJsonObject {
-                    put("terminal", terminal)
-                    put("text", text)
-                })
-            } finally {
-                withContext(NonCancellable) { conn.channel.closeBounded() }
-            }
-        } ?: throw SocketTimeoutException(UNCONFIRMED)
+        unrepeatable(::MessageUnconfirmedException) { sending ->
+            withTimeoutOrNull(sendLimitMs) {
+                val conn = RpcConnection(ssh.exec(RemoteCommand.coreConnect(session)))
+                try {
+                    sending()
+                    conn.call("terminal.send", buildJsonObject {
+                        put("terminal", terminal)
+                        put("text", text)
+                    })
+                } finally {
+                    withContext(NonCancellable) { conn.channel.closeBounded() }
+                }
+            } ?: throw SocketTimeoutException("Core request timed out")
+        }
+    }
+
+    /**
+     * A [request] that must not be repeated if Core may have carried it out: then it ends as [unconfirmed]. From when
+     * it says that it's sending, only Core's own refusal tells that nothing was done.
+     */
+    private suspend fun <T> unrepeatable(
+        unconfirmed: (Throwable) -> Exception,
+        request: suspend (sending: () -> Unit) -> T,
+    ): T {
+        var sent = false
+        try {
+            return request { sent = true }
+        } catch (e: Exception) {
+            val refused = e is CoreRpcException && !e.mayBeDone()
+            if (!sent || refused || e is CancellationException || e is HerdrNotFoundException) throw e
+            throw unconfirmed(e)
+        }
+    }
+
+    /**
+     * Core refuses before it does anything, but it also answers `unavailable` once it's done and can't be saved, or
+     * lost the machine that it passed the request on to. Only its text tells those from the ones in [NOTHING_DONE].
+     * And a kept terminal stays if its start isn't confirmed.
+     */
+    private fun CoreRpcException.mayBeDone() = when (kind) {
+        "unavailable", "internal" -> NOTHING_DONE.none { it in message.orEmpty() }
+        "spawn_failed" -> "holder did not answer" in message.orEmpty()
+        else -> false
     }
 
     /**
@@ -422,17 +472,10 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         putJsonObject("labels") { put("herdr.seen", "0") }
     })
 
-    /** Once Core may have the request, only its own refusal says that there is no new terminal. */
-    private suspend fun runTerminal(params: JsonObject): String {
-        var sent = false
-        try {
-            return withRpc(retryable = false, timeoutMs = 8_000) { conn ->
-                sent = true
-                conn.call("terminal.run", params).getValue("address").jsonPrimitive.content
-            }
-        } catch (e: Exception) {
-            if (!sent || e is CancellationException || e is CoreRpcException || e is HerdrNotFoundException) throw e
-            throw CreateUnconfirmedException(e)
+    private suspend fun runTerminal(params: JsonObject): String = unrepeatable(::CreateUnconfirmedException) { sending ->
+        withRpc(retryable = false, timeoutMs = 8_000) { conn ->
+            sending()
+            conn.call("terminal.run", params).getValue("address").jsonPrimitive.content
         }
     }
 

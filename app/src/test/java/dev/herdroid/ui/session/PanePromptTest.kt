@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -349,6 +350,51 @@ class PanePromptTest {
         screen = Result.success(asking("npm run lint"))
         refresh.join()
         assertEquals(question("npm run lint"), shown?.question)
+    }
+
+    /** Answers it, then reads it anew: [last] is what the last of the reads gives, after [meanwhile]. */
+    private suspend fun TestScope.answeredAndReadAgain(last: Result<String>, find: Boolean = false, meanwhile: suspend () -> Unit = {}) {
+        prompt.refresh()
+        send(yes)
+        val before = reads
+        val refresh = launch { prompt.refresh(find) }
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("all but the last", before + 3, reads)
+        meanwhile()
+        screen = last
+        refresh.join()
+        assertEquals(before + 4, reads)
+    }
+
+    @Test fun aLastReadThatFailsKeepsTheQuestionReadBefore() = runTest {
+        answeredAndReadAgain(Result.failure(IOException("lost")))
+        assertEquals(question("npm test"), shown?.question)
+        screen = Result.success(asking("npm test"))
+        assertTrue(send(yes).isSuccess)
+    }
+
+    @Test fun butNotOnceItIsGone() = runTest {
+        answeredAndReadAgain(Result.success("$ "))
+        assertEquals(PanePrompt.State.Unrecognized, prompt.state)
+    }
+
+    @Test fun norAfterAKeyWentOut() = runTest {
+        answeredAndReadAgain(Result.failure(IOException("lost"))) { send(AgentKeyReplies.first { it.input == "\u001b" }) }
+        assertEquals(listOf("1", "\u001b"), sent)
+        assertEquals(PanePrompt.State.Unrecognized, prompt.state)
+    }
+
+    @Test fun norAfterTheAgentWentOn() = runTest {
+        answeredAndReadAgain(Result.failure(IOException("lost"))) { prompt.forget() }
+        assertEquals(PanePrompt.State.Unrecognized, prompt.state)
+    }
+
+    /** What is still drawn then can be the one that is over. */
+    @Test fun aQuestionLookedForIsNotFoundOnceTheAgentWentOn() = runTest {
+        answeredAndReadAgain(Result.success(asking("npm test")), find = true)
+        assertTrue(prompt.found)
+        answeredAndReadAgain(Result.success(asking("npm test")), find = true) { prompt.forget() }
+        assertFalse(prompt.found)
     }
 
     /** For its answers to stay in place, until the read tells. */

@@ -61,6 +61,8 @@ class SpaceComposerTest {
     private val sent = mutableListOf<String>()
     private val opened = mutableListOf<String>()
     private var reads = 0
+    /** What a key waits for once it is sent. */
+    private var delivering: CompletableDeferred<Unit>? = null
     private lateinit var ui: SessionUi
 
     /** Synthetic. */
@@ -92,7 +94,7 @@ class SpaceComposerTest {
                 SnackbarHost(screen)
                 SessionOverlays(ui, connection, onOpenPane = { opened += it }, drafts = drafts,
                     readPane = { _, _ -> reads++; read() }, screenRows = { _, _ -> 50 }) { _, use ->
-                    use(PaneKeys(press = { input, _ -> sent += input; reply }, look = { opening(connection); read().map { PaneLook(it) } }))
+                    use(PaneKeys(press = { input, _ -> sent += input; delivering?.await(); reply }, look = { opening(connection); read().map { PaneLook(it) } }))
                 }
             }
         }
@@ -225,8 +227,81 @@ class SpaceComposerTest {
         show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
         waitForText("npm run migrate")
         compose.onNodeWithText("1 Yes").performClick()
-        waitForText("Delivery unconfirmed. Check the terminal output before sending again.")
+        waitForText("Delivery of 1 Yes to reviewer unconfirmed. Check its terminal before sending again.")
         compose.onAllNodes(hasText("failed", substring = true), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size) }
+    }
+
+    /** The key arrived, and the pane goes on to what [next] shows. */
+    @Test fun aSecondTapAfterAnUnconfirmedAnswerDoesNotAnswerWhatComesNext() {
+        var screen = asking("npm run migrate")
+        show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(screen) }
+        waitForText("npm run migrate")
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("1 Yes").performClick()
+        compose.waitUntil(5_000) { compose.mainClock.advanceTimeByFrame(); compose.runOnIdle { sent.size == 1 } }
+        // Still drawn as it was: off, not gone.
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("1 Yes").assertIsNotEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+        screen = asking("rm -rf dist")
+        compose.mainClock.autoAdvance = true
+        waitForText("rm -rf dist")
+        compose.onNodeWithText("1 Yes").assertIsEnabled()
+        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+    }
+
+    @Test fun aQuestionStillWaitingAfterAnUnconfirmedAnswerGetsItsAnswersBack() {
+        show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
+        answerTwice()
+    }
+
+    @Test fun soDoesOneThatTheStatusDoesNotTellOf() {
+        show(agent.copy(agentStatus = AgentStatus.IDLE), Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
+        waitForText("Keys")
+        compose.onNodeWithText("⏎ Enter").performClick()
+        answerTwice()
+    }
+
+    /** Quick [taps], the later ones while the first is on its way; every notice shown until long after. */
+    private fun noticesAfter(taps: Int): Set<String> {
+        waitForText("npm run migrate")
+        compose.mainClock.autoAdvance = false
+        repeat(taps) { compose.onNodeWithText("1 Yes").performClick() }
+        compose.runOnIdle { delivering?.complete(Unit) }
+        val notices = mutableSetOf<String>()
+        repeat(150) {
+            compose.mainClock.advanceTimeBy(100)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+            compose.runOnIdle { ui.visibleSnackbar.currentSnackbarData?.let { notices += it.visuals.message } }
+        }
+        return notices
+    }
+
+    @Test fun tapsAfterAnUnconfirmedAnswerDoNotSayThatNothingWasSent() {
+        delivering = CompletableDeferred()
+        show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
+        assertEquals(setOf("Delivery of 1 Yes to reviewer unconfirmed. Check its terminal before sending again."), noticesAfter(taps = 3))
+        compose.runOnIdle { assertEquals(listOf("1"), sent) }
+    }
+
+    @Test fun aTapOnAQuestionThatReallyChangedStillSaysSo() {
+        var screen = asking("npm run migrate")
+        show { Result.success(screen) }
+        waitForText("npm run migrate")
+        screen = asking("rm -rf dist")
+        assertEquals(setOf("The prompt changed, so nothing was sent."), noticesAfter(taps = 1))
+        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+    }
+
+    private fun answerTwice() {
+        waitForText("npm run migrate")
+        for (taps in 1..2) {
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("1 Yes") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("1 Yes").performClick()
+            compose.waitUntil(5_000) { compose.runOnIdle { sent == List(taps) { "1" } } }
+        }
     }
 
     @Test fun oneItCannotShowLeadsToTheTerminalUntilItIsGone() {
