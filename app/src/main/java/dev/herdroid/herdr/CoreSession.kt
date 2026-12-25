@@ -30,6 +30,9 @@ class KeysNotSentException(why: String, cause: Throwable? = null) : IOException(
 /** The keys may have been pressed: never press them again on its account. */
 class KeysUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED, cause)
 
+/** The agent may have the message: sending it again could give it twice. */
+class MessageUnconfirmedException(cause: Throwable? = null) : IOException(UNCONFIRMED, cause)
+
 /** What was to be created may be there: creating it again could leave two. */
 class CreateUnconfirmedException(cause: Throwable? = null) :
     IOException("Creation unconfirmed. Check whether it's there before trying again.", cause)
