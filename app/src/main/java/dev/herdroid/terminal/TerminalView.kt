@@ -68,6 +68,12 @@ interface TerminalViewListener {
     fun onGridSizeChanged(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int)
     fun onScroll(up: Boolean, lines: Int, column: Int, row: Int)
     fun onTap(column: Int, row: Int)
+
+    /**
+     * A tap at a cell, before [onTap]: true when it opens something of its own (a link's sheet), which then decides
+     * about the keyboard; otherwise the tap raises the terminal's keyboard.
+     */
+    fun tapOpensOwn(column: Int, row: Int): Boolean = false
     fun onLongPress(column: Int, row: Int)
     fun onReadScreen() {}
     fun onFontSizeChanged(sp: Float)
@@ -685,7 +691,7 @@ class TerminalView(
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val (col, row) = cellAt(e.x, e.y)
             requestFocus()
-            showKeyboard()
+            if (listener?.tapOpensOwn(col, row) != true) showKeyboard()
             listener?.onTap(col, row)
             return true
         }
