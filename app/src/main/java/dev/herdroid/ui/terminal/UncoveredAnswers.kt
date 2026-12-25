@@ -37,12 +37,13 @@ internal class UncoveredAnswers(private val now: () -> Long = SystemClock::uptim
 
     /** A press at [y] that began [ago] milliseconds ago. Whether it counts. */
     fun press(y: Int, ago: Long = 0): Boolean {
-        if (covers.lastOrNull()?.let { it.until == null && y in it } == true) return true
+        val onAnswers = covers.lastOrNull()?.let { it.until == null && y in it } == true
         val time = now() - ago
         val waiting = covers.filter { it.until != null && quietAfterPress(it.quietSince, time) != null }
-        if (waiting.none { y in it && it.lastedAt(y) }) return true
+        if (!onAnswers && waiting.none { y in it && it.lastedAt(y) }) return true
+        // Also from a press on answers: they can go again too soon to leave a wait of their own.
         for (cover in waiting) cover.quietSince = quietAfterPress(cover.quietSince, time) ?: cover.quietSince
-        return false
+        return onAnswers
     }
 
     /** Whether the answers were at [y] for longer than a blink when this one ended, whatever their shape and with gaps no longer. */

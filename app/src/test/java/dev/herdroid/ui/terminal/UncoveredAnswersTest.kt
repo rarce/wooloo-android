@@ -83,6 +83,43 @@ class UncoveredAnswersTest {
         assertPress("once those went too", false, 700)
     }
 
+    @Test fun answersThatComeBackBrieflyDoNotEndTheWaitUnderTaps() {
+        show(400, 5_000)
+        answers.gone()
+        repeat(4) { time += 150; assertPress("tap $it while they are gone", false, 500) }
+        answers.cover(400, 1000)
+        repeat(2) { time += 170; assertPress("tap $it on them", true, 500) }
+        // Too soon for a wait of their own, and by the next tap the one before would be over.
+        answers.gone()
+        repeat(4) { time += 170; assertPress("tap $it after they went again", false, 500) }
+    }
+
+    /** Whatever the answers do, once they were read, taps without a pause only ever count on them. */
+    @Test fun noHistoryOfTheAnswersLetsATapThroughWithoutAPause() {
+        for (seed in 0 until 3_000) {
+            val random = kotlin.random.Random(seed)
+            val answers = UncoveredAnswers { time }
+            answers.cover(400, 1000)
+            time += 1_000
+            answers.gone()
+            var there = false
+            var quiet = 0L
+            repeat(60) {
+                val step = random.nextLong(1, 200)
+                quiet += step
+                time += step
+                if (random.nextInt(3) == 0) {
+                    there = !there
+                    if (there) answers.cover(random.nextInt(400, 501), 1000) else answers.gone()
+                }
+                if (quiet > 299 || random.nextBoolean()) {
+                    quiet = 0
+                    assertEquals("seed $seed, step $it", there, answers.press(500))
+                }
+            }
+        }
+    }
+
     @Test fun redrawsDoNotStartAgain() {
         show(400, 5_000)
         show(800, 0)

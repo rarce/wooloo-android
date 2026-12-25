@@ -174,26 +174,69 @@ class TapsUnderSheetAnswersTest {
         assertSent("beside another one")
     }
 
-    /** The first finger's button would wait for it for ever. */
-    @Test fun aSecondFingerThatDoesNotCountEndsTheFirstOnesTouch() {
-        val got = mutableListOf<Int>()
-        val answers = UncoveredAnswers()
+    /** What a window gets of [touches], in which the answers just left 300 to 400 pixels down. */
+    private fun passedOn(vararg touches: () -> MotionEvent): List<Pair<Int, Float>> {
+        val got = mutableListOf<Pair<Int, Float>>()
         compose.runOnUiThread {
             val window = android.app.Dialog(compose.activity).window!!
             val callback = window.callback
             window.callback = object : android.view.Window.Callback by callback {
-                override fun dispatchTouchEvent(event: MotionEvent): Boolean { got += event.actionMasked; return true }
+                override fun dispatchTouchEvent(event: MotionEvent): Boolean { got += event.actionMasked to event.y; return true }
             }
-            val touches = StrayTouches.of(window, answers)
+            val answers = UncoveredAnswers()
+            val stray = StrayTouches.of(window, answers)
             answers.cover(300, 400)
             ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
             answers.gone()
-            val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
-            for (event in listOf(event(MotionEvent.ACTION_DOWN, 50f to 100f), event(MotionEvent.ACTION_POINTER_DOWN or second, 50f to 100f, 50f to 350f),
-                event(MotionEvent.ACTION_MOVE, 50f to 100f, 50f to 900f), event(MotionEvent.ACTION_POINTER_UP or second, 50f to 100f, 50f to 900f),
-                event(MotionEvent.ACTION_UP, 50f to 100f), event(MotionEvent.ACTION_DOWN, 50f to 100f), event(MotionEvent.ACTION_UP, 50f to 100f))) touches.dispatchTouchEvent(event)
+            for (touch in touches) touch().let { stray.dispatchTouchEvent(it); it.recycle() }
         }
-        assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), got)
+        return got
+    }
+
+    /** The first finger's button would wait for it for ever. */
+    @Test fun aSecondFingerThatDoesNotCountEndsTheFirstOnesTouch() {
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        val first = 50f to 100f
+        assertEquals(
+            listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP),
+            passedOn(
+                { event(MotionEvent.ACTION_DOWN, first) }, { event(MotionEvent.ACTION_POINTER_DOWN or second, first, 50f to 350f) },
+                { event(MotionEvent.ACTION_MOVE, first, 50f to 900f) }, { event(MotionEvent.ACTION_POINTER_UP or second, first, 50f to 900f) },
+                { event(MotionEvent.ACTION_UP, first) }, { event(MotionEvent.ACTION_DOWN, first) }, { event(MotionEvent.ACTION_UP, first) },
+            ).map { it.first },
+        )
+    }
+
+    @Test fun aDragIsPassedOnFromWhereItBeganAndOnlyUpOrDown() {
+        val far = 350f + 3 * slop
+        assertEquals(
+            listOf(MotionEvent.ACTION_DOWN to 350f, MotionEvent.ACTION_MOVE to far, MotionEvent.ACTION_UP to far),
+            passedOn({ event(MotionEvent.ACTION_DOWN, 50f to 350f) }, { event(MotionEvent.ACTION_MOVE, 50f to 350f + slop) },
+                { event(MotionEvent.ACTION_MOVE, 50f to far) }, { event(MotionEvent.ACTION_UP, 50f to far) }),
+        )
+        assertEquals("sideways", emptyList<Any>(),
+            passedOn({ event(MotionEvent.ACTION_DOWN, 50f to 350f) }, { event(MotionEvent.ACTION_MOVE, 50f + 20 * slop to 350f) },
+                { event(MotionEvent.ACTION_UP, 50f + 20 * slop to 350f) }))
+    }
+
+    @Test fun aWindowIsWrappedOnce() = compose.runOnUiThread {
+        val window = android.app.Dialog(compose.activity).window!!
+        val touches = StrayTouches.of(window)
+        assertTrue(touches === StrayTouches.of(window) && touches === window.callback)
+    }
+
+    /** Too short to leave a wait of their own, they must not end the one before. */
+    @Test fun answersThatComeBackBrieflyDoNotEndTheWaitUnderTaps() {
+        val at = answerTheLast()
+        repeat(4) { tap(at); later(150) }
+        tap(at)
+        show(two)
+        later(100)
+        tap(at)
+        show(emptyList())
+        // By the next tap, the wait before them would be over.
+        repeat(4) { later(300); tap(at) }
+        assertFalse("Enter among $sent", "\r" in sent)
     }
 
     @Test fun aDragDownStillClosesTheSheet() {

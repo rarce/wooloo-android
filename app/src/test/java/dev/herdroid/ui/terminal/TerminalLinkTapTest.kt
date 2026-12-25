@@ -215,6 +215,30 @@ class TerminalLinkTapTest {
         assertTrue("after a pause", raisesTheKeyboard(last))
     }
 
+    /** Too short to leave a wait of their own, they must not end the one before. */
+    @Test fun tapsOnAnswersThatComeBackBrieflyKeepTheWait() {
+        screen(five)
+        later(5_000)
+        val y = middleOf(five.last())
+        fun tap(why: String) = assertFalse(why, raisesTheKeyboard(y))
+        fun shown() = compose.onAllNodesWithText(five.last(), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        screen(emptyList())
+        repeat(6) { later(100); tap("tap $it as they go") }
+        assertFalse(shown())
+        // In a single frame, which the terminal then keeps for a moment.
+        screen(five)
+        frames(2)
+        screen(emptyList())
+        later(50)
+        assertTrue(shown())
+        tap("on them, back")
+        // Now, or the taps' clock would be ahead by more than a moment.
+        compose.mainClock.advanceTimeBy(PromptGapMillis)
+        frames(2)
+        assertFalse(shown())
+        repeat(4) { later(300); assertFalse(shown()); tap("tap $it after they went again") }
+    }
+
     /** Answers that come up with fewer than the ones long before cover nothing more. */
     @Test fun newAnswersDoNotHoldWhereOlderOnesWere() {
         screen(five)
