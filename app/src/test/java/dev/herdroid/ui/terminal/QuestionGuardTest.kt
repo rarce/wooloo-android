@@ -22,17 +22,39 @@ class QuestionGuardTest {
         guard.show(AskedQuestion(first, turn))
         time += after
         guard.show(AskedQuestion(next, nextTurn, answered))
-        return !guard.open
+        return !guard.press()
     }
 
     @Test fun itOpensHalfASecondAfterTheQuestionAppeared() {
-        assertEquals(false, guard.open)
+        assertEquals(false, guard.press())
         show(yesNo)
         time += NewQuestionMillis - 1
-        assertEquals(false, guard.open)
         show(yesNo)
         time += 1
-        assertEquals(true, guard.open)
+        assertEquals(true, guard.press())
+        assertEquals("from then on", true, guard.press())
+    }
+
+    @Test fun everyIgnoredTapStartsTheWaitAgain() {
+        show(yesNo)
+        repeat(20) {
+            time += NewQuestionMillis - 1
+            assertEquals(false, guard.press())
+            show(yesNo)
+        }
+        time += NewQuestionMillis
+        assertEquals(true, guard.press())
+        time += 1
+        assertEquals("one that counts doesn't", true, guard.press())
+    }
+
+    @Test fun ignoredTapsDoNotChangeHowLateAStatusCanBe() {
+        show(yesNo, turn = 5)
+        repeat(4) { time += 400; assertEquals(false, guard.press()) }
+        time += 100
+        show(yesNo, turn = 7)
+        time += 400
+        assertEquals("another question, 400 ms ago", false, guard.press())
     }
 
     @Test fun theSameQuestionGoesOn() {
@@ -69,10 +91,10 @@ class QuestionGuardTest {
         show(prompt("Red", "Blue", asks = "Which?"))
         time += 100
         show(yesNo)
-        assertEquals(true, guard.open)
+        assertEquals(true, guard.press())
         show(prompt("Red", "Blue", asks = "Which?"))
         time += 1_000
         show(yesNo)
-        assertEquals("it was another", false, guard.open)
+        assertEquals("it was another", false, guard.press())
     }
 }

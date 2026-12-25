@@ -26,7 +26,7 @@ import androidx.compose.ui.input.pointer.pointerInput
  * then does nothing: it would be a second action, on whatever the first one brought up.
  *
  * A press that begins while the button doesn't [accept][accepts] one does nothing, however late it ends. Nor does
- * a TalkBack click then.
+ * a TalkBack click then. It is asked once for each.
  */
 @Stable
 internal class PressedClick(internal var latest: () -> Unit, internal var accepts: () -> Boolean = { true }) : () -> Unit {
@@ -44,6 +44,8 @@ internal class PressedClick(internal var latest: () -> Unit, internal var accept
             if (it.key in ClickKeys) when {
                 it.type == KeyEventType.KeyUp -> key?.releasing = true
                 it.nativeKeyEvent.repeatCount == 0 -> key = Press(action())
+                // Held since before the button had the focus.
+                key == null -> key = Press {}
             }
             false
         }

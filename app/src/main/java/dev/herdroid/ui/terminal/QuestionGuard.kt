@@ -2,7 +2,7 @@ package dev.herdroid.ui.terminal
 
 import android.os.SystemClock
 
-/** How long the answers of a question that has just appeared ignore taps. */
+/** How long the answers of a question that has just appeared ignore taps, and again after each of those. */
 internal const val NewQuestionMillis = 500L
 
 /**
@@ -13,20 +13,30 @@ internal class AskedQuestion(val prompt: PromptOptions, val turn: Long? = null, 
 
 /**
  * Ignores the taps on a question nobody can have read yet: quick repeated taps on the one before would answer it.
+ * Each ignored tap starts the wait again, so they never do while they go on; one after a pause does.
  * One for each place that shows answers, kept while they are gone: the same question, drawn again, scrolled
  * or resized, goes on from when it first appeared.
  */
 internal class QuestionGuard(private val now: () -> Long = SystemClock::uptimeMillis) {
-    /** [first]: its appearance when it came up, at [since]. */
-    private class Shown(var asked: AskedQuestion, val since: Long) { val first = asked.prompt.appearance }
+    /** [first]: its appearance when it came up, at [since]. [quietSince]: then, or the last ignored tap. */
+    private class Shown(var asked: AskedQuestion, val since: Long) {
+        val first = asked.prompt.appearance
+        var quietSince = since
+    }
 
     private var shown: Shown? = null
     // A frame can catch the screen half redrawn, reading as another question for a moment.
     private var before: Shown? = null
     private var leftAt = 0L
 
-    /** Whether a tap that starts now counts. */
-    val open: Boolean get() = shown?.let { now() - it.since >= NewQuestionMillis } ?: false
+    /** A tap starts now. Whether it counts. */
+    fun press(): Boolean {
+        val question = shown ?: return false
+        val time = now()
+        if (time - question.quietSince >= NewQuestionMillis) return true
+        question.quietSince = time
+        return false
+    }
 
     /** The answers on screen are those of [asked]. */
     fun show(asked: AskedQuestion) {

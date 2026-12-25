@@ -349,7 +349,7 @@ internal fun ComposerSheet(
                                 }
                                 // While it is read again, it isn't known yet what is asked.
                                 if (asking != null && !readingPrompt) SideEffect { guard.show(asking) }
-                                replies(answers, accepts = { asking == null || guard.open }) { !readingPrompt && !questionCovered }
+                                replies(answers, accepts = { asking == null || guard.press() }) { !readingPrompt && !questionCovered }
                             } else if (readingPrompt) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)

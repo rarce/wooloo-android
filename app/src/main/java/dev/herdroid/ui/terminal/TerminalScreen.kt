@@ -1359,7 +1359,7 @@ internal fun QuickAnswers(
             content: @Composable RowScope.() -> Unit,
         ) {
             val interactions = remember { MutableInteractionSource() }
-            val click = rememberPressedClick({ lock.guard.open }, onClick)
+            val click = rememberPressedClick({ lock.guard.press() }, onClick)
             Row(
                 modifier
                     .then(semantics)

@@ -1,12 +1,14 @@
 package dev.herdroid.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -110,5 +112,26 @@ class PressedClickTest {
         assertDone("first")
         accessibilityClick()
         assertDone("first", "second")
+    }
+
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test fun aKeyHeldSinceBeforeTheButtonHadTheFocusDoesNothing() {
+        var other: androidx.compose.ui.focus.FocusRequester? = null
+        compose.setContent {
+            val shown = prompt
+            val click = rememberPressedClick { done += shown }
+            val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }.also { other = it }
+            androidx.compose.foundation.layout.Column {
+                Box(Modifier.testTag("other").size(80.dp).focusRequester(focus).focusable())
+                Box(Modifier.testTag("button").size(80.dp).then(click.modifier).clickable(onClick = click))
+            }
+        }
+        compose.runOnIdle { other!!.requestFocus() }
+        compose.onNodeWithTag("other").performKeyInput { keyDown(Key.Enter) }
+        button.requestFocus()
+        button.performKeyInput { advanceEventTime(2_000); keyUp(Key.Enter) }
+        assertDone()
+        button.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+        assertDone("first")
     }
 }

@@ -90,6 +90,35 @@ class NewQuestionTapTest {
         assertSent("once read", "2", "2")
     }
 
+    private fun ignoresTapsWhileTheyGoOn(no: String) {
+        val button = compose.onNodeWithText(no)
+        repeat(20) { later(150); button.performClick() }
+        assertSent("taps")
+        repeat(3) { later(400); button.performSemanticsAction(SemanticsActions.OnClick) }
+        assertSent("a screen reader's clicks")
+        // From when the last one began, not ended.
+        button.performTouchInput { down(center) }
+        later(NewQuestionMillis)
+        button.performTouchInput { up() }
+        button.performClick()
+        assertSent("one after a pause", "2")
+        button.performClick()
+        assertSent("and the next", "2", "2")
+    }
+
+    @Test fun theBarIgnoresTapsWhileTheyGoOn() { bar(); ignoresTapsWhileTheyGoOn("No") }
+
+    @Test fun andSoDoesTheComposer() { sheet(); ignoresTapsWhileTheyGoOn("2 No") }
+
+    @Test fun otherKeysDoNotDelayAnAnswer() {
+        sheet()
+        later(NewQuestionMillis - 100)
+        for (key in listOf("Esc", "⇧Tab")) compose.onNodeWithText(key).performClick()
+        later(100)
+        compose.onNodeWithText("2 No").performClick()
+        assertSent("all of them", "\u001b", "\u001b[Z", "2")
+    }
+
     @Test fun theBarIgnoresTapsOnAQuestionThatHasJustAppeared() { bar(); ignoresUntilRead("No") }
 
     @Test fun soDoesTheComposer() { sheet(); ignoresUntilRead("2 No") }
@@ -112,6 +141,18 @@ class NewQuestionTapTest {
         later(NewQuestionMillis)
         button.performKeyInput { keyUp(Key.Enter) }
         assertSent("a key that went down too early")
+        change { prompt = asking("rm") }
+        repeat(3) {
+            later(400)
+            button.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+        }
+        assertSent("keys while they go on")
+        later(400)
+        // Held, it repeats.
+        button.performKeyInput { keyDown(Key.Enter); repeat(5) { time += 300; advanceEventTime(300) } }
+        assertSent("a key held down")
+        button.performKeyInput { keyUp(Key.Enter) }
+        assertSent("a held key let go")
         button.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
         assertSent("once read", "2")
     }
