@@ -38,6 +38,7 @@ class CoreCreateUnconfirmedTest {
         private var version = 1
         @Volatile private var broken = false
         var refuses: String? = null
+        var refusal = "refused" to "refused"
         var reachable = true
         var installed = true
         val asked = CompletableDeferred<Unit>()
@@ -84,7 +85,7 @@ class CoreCreateUnconfirmedTest {
         }
 
         @Synchronized private fun answer(method: String, params: JsonObject): String {
-            if (method == refuses) return """"error":{"code":-32000,"message":"refused","data":{"kind":"refused"}}"""
+            if (method == refuses) return """"error":{"code":-32000,"message":"${refusal.second}","data":{"kind":"${refusal.first}"}}"""
             return """"result":""" + when (method) {
                 "doc.get" ->
                     if (params["name"]?.jsonPrimitive?.content == CoreStructure.HERDR_APP_DOC) """{"version":$version,"value":$doc}"""
@@ -170,6 +171,28 @@ class CoreCreateUnconfirmedTest {
             val error = failure(Core(breakAt = null).apply { refuses = "terminal.run" }, create)
             assertTrue("$what: $error", error is CoreRpcException)
         }
+    }
+
+    private fun refusedWith(kind: String, message: String) = failure(
+        Core(breakAt = null).apply { refuses = "terminal.run"; refusal = kind to message },
+    ) { newTerminal() }
+
+    @Test(timeout = 30_000) fun anErrorThatCanFollowTheStartLeavesItUnconfirmed() {
+        for ((kind, message) in listOf(
+            "unavailable" to "cannot save terminals: disk full; the operation may already have completed",
+            "unavailable" to "lost the line to box during the call",
+            "internal" to "task failed",
+            "spawn_failed" to "the holder did not answer",
+        )) refusedWith(kind, message).let { assertTrue("$message: $it", it is CreateUnconfirmedException) }
+    }
+
+    @Test(timeout = 30_000) fun anErrorFromBeforeTheStartIsAFailure() {
+        for ((kind, message) in listOf(
+            "unavailable" to "the core is stopping",
+            "unavailable" to "no holder: the holder disconnected before the terminal could start",
+            "spawn_failed" to "No such file or directory",
+            "name_taken" to "a live terminal is already named",
+        )) refusedWith(kind, message).let { assertTrue("$message: $it", it is CoreRpcException) }
     }
 
     @Test(timeout = 30_000) fun oneTakenBackJustFailed() {

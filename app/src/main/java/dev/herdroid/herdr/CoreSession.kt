@@ -37,6 +37,9 @@ class MessageUnconfirmedException(cause: Throwable? = null) : IOException(UNCONF
 class CreateUnconfirmedException(cause: Throwable? = null) :
     IOException("Creation unconfirmed. Check whether it's there before trying again.", cause)
 
+/** Core's `unavailable` answers from before it does anything. */
+private val NOTHING_DONE = listOf("still starting", "waiting for its new shell", "core is stopping", "no holder")
+
 private const val UNCONFIRMED = "Delivery unconfirmed. Check the terminal output before sending again."
 private const val KEYS_LIMIT_MS = 5_000L
 
@@ -369,12 +372,11 @@ class CoreSession(
         if (closed) throw IOException("Core session closed")
         // Core can wait up to a minute for another viewer to finish their draft. Run on a
         // dedicated channel so waiting does not block snapshots, reads, or layout mutations.
-        var sent = false
-        try {
+        unrepeatable(::MessageUnconfirmedException) { sending ->
             withTimeoutOrNull(sendLimitMs) {
                 val conn = RpcConnection(ssh.exec(RemoteCommand.coreConnect(session)))
                 try {
-                    sent = true
+                    sending()
                     conn.call("terminal.send", buildJsonObject {
                         put("terminal", terminal)
                         put("text", text)
@@ -383,19 +385,37 @@ class CoreSession(
                     withContext(NonCancellable) { conn.channel.closeBounded() }
                 }
             } ?: throw SocketTimeoutException("Core request timed out")
-        } catch (e: Exception) {
-            val refused = e is CoreRpcException && !e.mayFollowTyping()
-            if (!sent || refused || e is CancellationException || e is HerdrNotFoundException) throw e
-            throw MessageUnconfirmedException(e)
         }
     }
 
     /**
-     * Core refuses a message before it types, but it also answers `unavailable` once it has typed and can't save, or
-     * lost the machine that it passed the message on to. Of those, these two come before.
+     * A [request] that must not be repeated if Core may have carried it out: then it ends as [unconfirmed]. From when
+     * it says that it's sending, only Core's own refusal tells that nothing was done.
      */
-    private fun CoreRpcException.mayFollowTyping() = (kind == "unavailable" || kind == "internal") &&
-        message.orEmpty().let { "still starting" !in it && "waiting for its new shell" !in it }
+    private suspend fun <T> unrepeatable(
+        unconfirmed: (Throwable) -> Exception,
+        request: suspend (sending: () -> Unit) -> T,
+    ): T {
+        var sent = false
+        try {
+            return request { sent = true }
+        } catch (e: Exception) {
+            val refused = e is CoreRpcException && !e.mayBeDone()
+            if (!sent || refused || e is CancellationException || e is HerdrNotFoundException) throw e
+            throw unconfirmed(e)
+        }
+    }
+
+    /**
+     * Core refuses before it does anything, but it also answers `unavailable` once it's done and can't be saved, or
+     * lost the machine that it passed the request on to. Only its text tells those from the ones in [NOTHING_DONE].
+     * And a kept terminal stays if its start isn't confirmed.
+     */
+    private fun CoreRpcException.mayBeDone() = when (kind) {
+        "unavailable", "internal" -> NOTHING_DONE.none { it in message.orEmpty() }
+        "spawn_failed" -> "holder did not answer" in message.orEmpty()
+        else -> false
+    }
 
     /**
      * [use]s [terminal] attached for keys, also while its program asks something. Attached before [use] looks at
@@ -444,17 +464,10 @@ class CoreSession(
         putJsonObject("labels") { put("herdr.seen", "0") }
     })
 
-    /** Once Core may have the request, only its own refusal says that there is no new terminal. */
-    private suspend fun runTerminal(params: JsonObject): String {
-        var sent = false
-        try {
-            return withRpc(retryable = false, timeoutMs = 8_000) { conn ->
-                sent = true
-                conn.call("terminal.run", params).getValue("address").jsonPrimitive.content
-            }
-        } catch (e: Exception) {
-            if (!sent || e is CancellationException || e is CoreRpcException || e is HerdrNotFoundException) throw e
-            throw CreateUnconfirmedException(e)
+    private suspend fun runTerminal(params: JsonObject): String = unrepeatable(::CreateUnconfirmedException) { sending ->
+        withRpc(retryable = false, timeoutMs = 8_000) { conn ->
+            sending()
+            conn.call("terminal.run", params).getValue("address").jsonPrimitive.content
         }
     }
 
