@@ -41,7 +41,11 @@ private const val UNCONFIRMED = "Delivery unconfirmed. Check the terminal output
 private const val KEYS_LIMIT_MS = 5_000L
 
 /** JSON-RPC client for `herdr-core`, reusing one SSH exec channel across calls. */
-class CoreSession(private val ssh: RemoteShell, private val session: String) {
+class CoreSession(
+    private val ssh: RemoteShell,
+    private val session: String,
+    private val sendLimitMs: Long = 75_000,
+) {
     private class RpcConnection(
         val channel: CommandChannel,
         val reader: BufferedReader = channel.stdoutReader(),
@@ -365,18 +369,33 @@ class CoreSession(private val ssh: RemoteShell, private val session: String) {
         if (closed) throw IOException("Core session closed")
         // Core can wait up to a minute for another viewer to finish their draft. Run on a
         // dedicated channel so waiting does not block snapshots, reads, or layout mutations.
-        withTimeoutOrNull(75_000) {
-            val conn = RpcConnection(ssh.exec(RemoteCommand.coreConnect(session)))
-            try {
-                conn.call("terminal.send", buildJsonObject {
-                    put("terminal", terminal)
-                    put("text", text)
-                })
-            } finally {
-                withContext(NonCancellable) { conn.channel.closeBounded() }
-            }
-        } ?: throw SocketTimeoutException(UNCONFIRMED)
+        var sent = false
+        try {
+            withTimeoutOrNull(sendLimitMs) {
+                val conn = RpcConnection(ssh.exec(RemoteCommand.coreConnect(session)))
+                try {
+                    sent = true
+                    conn.call("terminal.send", buildJsonObject {
+                        put("terminal", terminal)
+                        put("text", text)
+                    })
+                } finally {
+                    withContext(NonCancellable) { conn.channel.closeBounded() }
+                }
+            } ?: throw SocketTimeoutException("Core request timed out")
+        } catch (e: Exception) {
+            val refused = e is CoreRpcException && !e.mayFollowTyping()
+            if (!sent || refused || e is CancellationException || e is HerdrNotFoundException) throw e
+            throw MessageUnconfirmedException(e)
+        }
     }
+
+    /**
+     * Core refuses a message before it types, but it also answers `unavailable` once it has typed and can't save, or
+     * lost the machine that it passed the message on to. Of those, these two come before.
+     */
+    private fun CoreRpcException.mayFollowTyping() = (kind == "unavailable" || kind == "internal") &&
+        message.orEmpty().let { "still starting" !in it && "waiting for its new shell" !in it }
 
     /**
      * [use]s [terminal] attached for keys, also while its program asks something. Attached before [use] looks at
