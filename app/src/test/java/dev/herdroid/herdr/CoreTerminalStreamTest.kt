@@ -316,7 +316,20 @@ class CoreTerminalStreamTest {
         assertTrue(stream.tryInput("b"))
         assertTrue(stream.tryAnswer("\u001b[B\r"))
         stream.inputBytes("c".toByteArray())
-        assertEquals(listOf(6 to "1", 0 to "b", 6 to "\u001b[B\r", 0 to "c"), List(4) { next() })
+        assertEquals(listOf(6 to "1", 0 to "b", 0 to "\u001b[B\r", 0 to "c"), List(4) { next() })
+    }
+
+    /**
+     * Only typed input moves Core's draft, and a typed Enter sends it: Submit under text typed in "Type something" goes
+     * as typed, or the text would hold the next message a minute. The toggle before it stays an answer.
+     */
+    @Test(timeout = 5000)
+    fun aSubmitUnderTypedTextGoesAsTyped() = answering("\"automatic_input\"", automatic = true) { stream, next ->
+        assertEquals(0 to "a", next())
+        assertTrue(stream.tryInput("pear"))
+        assertTrue(stream.tryAnswer("\u001b[A1"))
+        assertTrue(stream.tryAnswer("\u001b[B\u001b[B\r"))
+        assertEquals(listOf(0 to "pear", 6 to "\u001b[A1", 0 to "\u001b[B\u001b[B\r"), List(3) { next() })
     }
 
     @Test(timeout = 5000)

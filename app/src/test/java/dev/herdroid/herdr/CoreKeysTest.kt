@@ -117,7 +117,8 @@ class CoreKeysTest {
             """"terminal.attach","params":{"terminal":"t1","cols":0,"rows":0,"history":0,"observe":false,"resumed":true}}""",
             """"terminal.read","params":{"terminal":"t1","lines":50}}""",
             """"terminal.get","params":{"terminal":"t1"}}""",
-            "1 credit", "6 \u001b[B\u001b[B\r", "2 ",
+            // With Enter, as typed: see answerKind.
+            "1 credit", "0 \u001b[B\u001b[B\r", "2 ",
         ), hc.log.toList())
         assertTrue(hc.closed)
     }
@@ -126,7 +127,7 @@ class CoreKeysTest {
     @Test(timeout = 20_000) fun everyKeyGoesAsItIsAndOnce(): Unit = runBlocking {
         for (input in AgentKeyReplies.map { it.input } + "1") {
             for ((automatic, answers) in listOf(true to true, true to false, false to true)) {
-                val kind = if (automatic && answers) 6 else 0
+                val kind = if (automatic && answers && '\r' !in input) 6 else 0
                 val hc = Hc(automatic)
                 hc.press(input, answers)
                 assertEquals(listOf("$kind $input", "2 "), hc.log.filter { it != "1 credit" }.drop(1))
@@ -254,9 +255,21 @@ class CoreKeysTest {
         }
         for (key in AgentKeyReplies) {
             assertEquals(key.label, "0", kind(key, blocked = false))
-            assertEquals(key.label, if (key.input in CancelInputs) "0" else "6", kind(key, blocked = true))
+            assertEquals(key.label, if (key.input in CancelInputs || '\r' in key.input) "0" else "6", kind(key, blocked = true))
         }
         assertEquals("6", kind(QuickReply("1 Yes", "1"), blocked = true))
+    }
+
+    /**
+     * Only typed input moves Core's draft, and a typed Enter sends it: a Submit under text typed in the terminal goes as
+     * typed, or the text would hold the next message a minute. Without Enter an answer leaves no draft.
+     */
+    @Test(timeout = 20_000) fun anAnswerWithEnterGoesAsTypedAndOneWithoutDoesNot(): Unit = runBlocking {
+        for ((input, kind) in listOf("\u001b[B\r" to 0, "\r" to 0, "1" to 6, "\u001b[A2" to 6, "\u001b[B\u001b[B" to 6)) {
+            val hc = Hc(true)
+            hc.press(input)
+            assertEquals(input, listOf("$kind $input", "2 "), hc.log.filter { it != "1 credit" }.drop(1))
+        }
     }
 
     @Test(timeout = 20_000) fun withoutAFreshTurnTheAttachsCounts(): Unit = runBlocking {
