@@ -1,0 +1,156 @@
+package dev.herdroid.ui.terminal
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.requestFocus
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.herdroid.herdr.AgentStatus
+import dev.herdroid.terminal.PromptAsks
+import dev.herdroid.ui.components.ComposerSheet
+import dev.herdroid.ui.theme.WoolooMobileTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Taps on the answers of a question that has just appeared, in the terminal's bar and in the composer. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w393dp-h851dp", application = android.app.Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NewQuestionTapTest {
+    @get:Rule val compose = createComposeRule()
+    private var time = 10_000L
+    private var input: InputModeManager? = null
+    private val sent = mutableListOf<String>()
+    private var shown by mutableStateOf(true)
+    private var prompt by mutableStateOf(asking("ls"))
+
+    private fun asking(command: String) = parsePrompt(sequenceOf("❯ 1. Yes", "  2. No")).copy(asks = PromptAsks("Run $command?"))
+
+    private fun bar() = compose.setContent {
+        val lock = remember { AnswerLock { time } }
+        input = LocalInputModeManager.current
+        WoolooMobileTheme { if (shown) QuickAnswers(prompt.options, prompt.advance, prompt.asks, prompt.appearance, lock = lock) { sent += it; true } }
+    }
+
+    private fun sheet() = compose.setContent {
+        WoolooMobileTheme {
+            ComposerSheet("Message", AgentStatus.BLOCKED, true, onDismiss = {}, onQuickReply = { sent += it.input },
+                onSend = { _, _, _ -> Result.success(Unit) }, answers = if (shown) composerAnswers(prompt, true) else emptyList(),
+                asking = AskedQuestion(prompt), now = { time })
+        }
+    }
+
+    private fun later(ms: Long) { compose.waitForIdle(); time += ms }
+    private fun change(block: () -> Unit) { compose.runOnIdle(block); compose.waitForIdle() }
+    private fun assertSent(why: String, vararg keys: String) = compose.runOnIdle { assertEquals(why, keys.toList(), sent) }
+
+    private fun ignoresUntilRead(no: String) {
+        val button = compose.onNodeWithText(no)
+        later(NewQuestionMillis - 1)
+        button.assertIsEnabled().performClick()
+        assertSent("a tap")
+        button.performTouchInput { down(center) }
+        later(NewQuestionMillis)
+        button.performTouchInput { up() }
+        assertSent("a tap that ends later")
+        change { prompt = asking("rm") }
+        button.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        assertSent("a screen reader's click")
+        later(NewQuestionMillis)
+        // Gone for a while, then drawn again: it was read.
+        change { shown = false }
+        change { shown = true; prompt = asking("rm") }
+        button.performClick()
+        assertSent("the same question", "2")
+        change { prompt = asking("mv") }
+        button.performClick()
+        assertSent("another one", "2")
+        later(NewQuestionMillis)
+        button.performSemanticsAction(SemanticsActions.OnClick)
+        assertSent("once read", "2", "2")
+    }
+
+    @Test fun theBarIgnoresTapsOnAQuestionThatHasJustAppeared() { bar(); ignoresUntilRead("No") }
+
+    @Test fun soDoesTheComposer() { sheet(); ignoresUntilRead("2 No") }
+
+    @Test fun theComposersKeysRespondAtOnce() {
+        sheet()
+        for (key in listOf("⏎ Enter", "Esc", "⇧Tab", "Ctrl‑C")) compose.onNodeWithText(key).performClick()
+        assertSent("keys", "\r", "\u001b", "\u001b[Z", "\u0003")
+    }
+
+    /** Buttons only take the focus out of touch mode. */
+    @OptIn(ExperimentalTestApi::class)
+    private fun ignoresKeyPressesUntilRead(no: String, show: () -> Unit) {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        show()
+        compose.runOnIdle { input?.requestInputMode(InputMode.Keyboard) }
+        val button = compose.onNodeWithText(no)
+        button.requestFocus().assertIsFocused()
+        button.performKeyInput { keyDown(Key.Enter) }
+        later(NewQuestionMillis)
+        button.performKeyInput { keyUp(Key.Enter) }
+        assertSent("a key that went down too early")
+        button.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
+        assertSent("once read", "2")
+    }
+
+    @Test fun theBarIgnoresKeyPressesToo() { ignoresKeyPressesUntilRead("No", ::bar) }
+
+    @Test fun andTheComposer() { ignoresKeyPressesUntilRead("2 No", ::sheet) }
+
+    /** [button] answers [first], then the same comes up again. */
+    private fun ignoresATwin(first: PromptOptions, button: String) {
+        prompt = first
+        bar()
+        later(NewQuestionMillis)
+        compose.onNodeWithText(button).performClick()
+        compose.runOnIdle { assertEquals(1, sent.size) }
+        // Past the hold after an answer.
+        later(AdvancePendingMillis)
+        change { prompt = first.copy(appearance = 1) }
+        compose.mainClock.advanceTimeBy(AdvancePendingMillis)
+        compose.onNodeWithText(button).assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals("asked again", 1, sent.size) }
+        later(NewQuestionMillis)
+        compose.onNodeWithText(button).performClick()
+        compose.runOnIdle { assertEquals("once read", 2, sent.size) }
+    }
+
+    private val form = parsePrompt(sequenceOf("❯ 1. [ ] Apple", "  2. [ ] Pear", "     Next")).copy(asks = PromptAsks("Which?"))
+
+    @Test fun anAnsweredQuestionThatIsAskedAgainIsNew() = ignoresATwin(asking("ls"), "No")
+
+    @Test fun soIsOneLeftWithNext() = ignoresATwin(form, "Next")
+
+    @Test fun aToggleLeavesTheQuestionAsItIs() {
+        prompt = form
+        bar()
+        later(NewQuestionMillis)
+        compose.onNodeWithText("Pear").performClick()
+        change { prompt = form.copy(appearance = 1) }
+        compose.onNodeWithText("Apple").performClick()
+        assertSent("both", "2", "1")
+    }
+}

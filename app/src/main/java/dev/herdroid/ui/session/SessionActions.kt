@@ -201,6 +201,7 @@ internal fun SessionOverlays(
             answers = drawn?.let {
                 paneAnswers(it.screen.prompt, claude)
             }.orEmpty(),
+            asking = drawn?.asked(),
             readingPrompt = state == PanePrompt.State.Reading,
             checkingPane = prompt.checking,
             maybeAsking = !blocked && state == PanePrompt.State.Unrecognized,

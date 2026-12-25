@@ -526,6 +526,7 @@ private fun TerminalScreenContent(
                         rowHeight, onHeight = { answersHeight = it }, asks = prompt.asks,
                     ) { oneRow ->
                         QuickAnswers(options, prompt.advance, prompt.asks, prompt.appearance, claude = claudeAgent, lock = answerLock,
+                            turn = agent?.stateChangeSeq?.takeIf { blocked },
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
                             oneRow = oneRow,
                             onAnswer = { terminalView?.sendRaw(it) == true })
@@ -619,6 +620,7 @@ private fun TerminalScreenContent(
                 scope.launch { (composerSnackbar ?: snackbar).showMessageFailed(recipient, reason, closed) }
             },
             answers = composerAnswers(offered, claudeAgent),
+            asking = AskedQuestion(offered, agent?.stateChangeSeq?.takeIf { blocked }, answerLock.answered),
             terminalExcerpt = offered.excerpt,
             watchOnly = controller.readOnly,
             canTakeControl = controller.state == PaneState.Live,
@@ -1272,6 +1274,7 @@ private const val ShortTerminalRows = 18
  * fits whole in two lines, and stack one per row when one doesn't, or scroll sideways when given
  * [oneRow]. [onAnswer] gets the exact keys to send, without modifiers, and says whether they went out. The keys are worked out when tapped, from [current]: the latest prompt
  * read from the screen, which may be newer than the one composed.
+ * A question that has just appeared ignores taps at first (see [QuestionGuard]).
  */
 @Composable
 internal fun QuickAnswers(
@@ -1286,6 +1289,8 @@ internal fun QuickAnswers(
     current: (() -> PromptOptions)? = null,
     // Never stacked: answers that don't fit side by side scroll sideways with this, each label whole.
     oneRow: ScrollState? = null,
+    // The agent's, while its status says that it waits: another one is another question, even in the same words.
+    turn: Long? = null,
     onAnswer: (String) -> Boolean,
 ) {
     val blocked = LocalStatusColors.current.blocked
@@ -1296,6 +1301,7 @@ internal fun QuickAnswers(
     val composed by rememberUpdatedState(prompt)
     val latest = current ?: { composed }
     LaunchedEffect(lock, prompt) { lock.observe(prompt) }
+    SideEffect { lock.guard.show(AskedQuestion(prompt, turn, lock.answered)) }
     val holds = lock.holds
     // In case the keys were lost and the screen never changes; a deadline that passed while the
     // buttons were hidden ends at once.
@@ -1353,7 +1359,7 @@ internal fun QuickAnswers(
             content: @Composable RowScope.() -> Unit,
         ) {
             val interactions = remember { MutableInteractionSource() }
-            val click = rememberPressedClick(onClick)
+            val click = rememberPressedClick({ lock.guard.open }, onClick)
             Row(
                 modifier
                     .then(semantics)
@@ -1524,6 +1530,13 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
     var holds by mutableStateOf(emptyList<Hold>())
         private set
 
+    /** For the quick answers over the terminal; the composer has its own. */
+    internal val guard = QuestionGuard(now)
+
+    /** The [PromptOptions.appearance] of the last question an answer went out to. A toggle is no answer. */
+    internal var answered: Int? = null
+        private set
+
     // While the quick answers send, so their own keys don't count as other input.
     private var sending = false
 
@@ -1553,6 +1566,7 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
     fun advance(current: PromptOptions, shown: PromptOptions, send: (String) -> Boolean): Boolean {
         val input = current.advanceInput ?: return false
         if (held || !shown.stillAdvances(current) || !sent(input, send)) return false
+        answered = current.appearance
         untilAnotherQuestion(current)
         return true
     }
@@ -1565,6 +1579,7 @@ internal class AnswerLock(internal val now: () -> Long = SystemClock::uptimeMill
         if (held || !shown.stillOffers(number, current)) return false
         val input = current.digitInput(number, claude)
         if (!sent(input, send)) return false
+        if (current.options.any { it.number == number && it.checked == null }) answered = current.appearance
         when {
             // It moved the focus: Next and the field's position are stale until the screen shows it.
             input != number.toString() -> hold(AdvancePendingMillis) { it.options.isNotEmpty() && !it.sameAnswers(current) }

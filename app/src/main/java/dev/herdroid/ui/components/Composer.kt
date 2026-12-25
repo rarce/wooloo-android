@@ -20,6 +20,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.runtime.SideEffect
+import dev.herdroid.ui.terminal.AskedQuestion
+import dev.herdroid.ui.terminal.QuestionGuard
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -162,7 +166,8 @@ internal val CancelInputs = setOf("\u001b", "\u0003")
  * An agent's prompt shows as its [question] and [answers]; while it is being read ([readingPrompt])
  * or when it can't be ([onOpenTerminal], which leads to it), no answer can be given and only the keys
  * that cancel work: the others would answer it unseen. [answers] given while reading are the last
- * question's, which stay where they are, turned off.
+ * question's, which stay where they are, turned off. Those of a question that has just appeared, as [asking] tells
+ * it from others, ignore taps at first (see [QuestionGuard]); the keys don't.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -174,6 +179,9 @@ internal fun ComposerSheet(
     onQuickReply: (QuickReply) -> Unit,
     onSend: suspend (text: String, images: List<File>, uploads: AttachmentUploads) -> Result<Unit>,
     answers: List<QuickReply> = emptyList(),
+    /** What the [answers] answer, for them to ignore taps while it is new. Null: they never do. */
+    asking: AskedQuestion? = null,
+    now: () -> Long = SystemClock::uptimeMillis,
     watchOnly: Boolean = false,
     canTakeControl: Boolean = true,
     onTakeControl: () -> Unit = {},
@@ -257,6 +265,8 @@ internal fun ComposerSheet(
     val focusOnOpen = remember { !shellWatching && !(isAgent && (answers.isNotEmpty() || readingPrompt)) }
     // The answers are the last question's, kept in their place.
     val readingAgain = readingPrompt && answers.isNotEmpty()
+    // Its own: here a question appears as the sheet opens, whatever the terminal showed before.
+    val guard = remember { QuestionGuard(now) }
     // Of what is in view of the question, and of the notices.
     var questionAt by remember { mutableStateOf(Rect.Zero) }
     var noticeAt by remember { mutableStateOf(Rect.Zero) }
@@ -301,13 +311,13 @@ internal fun ComposerSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     @Composable
-                    fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier, allowed: (QuickReply) -> Boolean = { true }) {
+                    fun replies(replies: List<QuickReply>, modifier: Modifier = Modifier, accepts: () -> Boolean = { true }, allowed: (QuickReply) -> Boolean = { true }) {
                         // Wrapped, never scrolled sideways: every answer (and "No, and tell Claude…") stays in
                         // view, its whole label wrapping (a chip is as wide as the sheet at most), never cut short.
                         FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             replies.forEach { reply ->
                                 // With the prompt this callback was for, so it can tell that it changed.
-                                val click = rememberPressedClick { onQuickReply(reply) }
+                                val click = rememberPressedClick(accepts) { onQuickReply(reply) }
                                 AssistChip(
                                     modifier = click.modifier,
                                     enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
@@ -337,7 +347,9 @@ internal fun ComposerSheet(
                                     question?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                     if (terminalExcerpt.isNotEmpty()) TerminalPromptExcerpt(terminalExcerpt)
                                 }
-                                replies(answers) { !readingPrompt && !questionCovered }
+                                // While it is read again, it isn't known yet what is asked.
+                                if (asking != null && !readingPrompt) SideEffect { guard.show(asking) }
+                                replies(answers, accepts = { asking == null || guard.open }) { !readingPrompt && !questionCovered }
                             } else if (readingPrompt) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)

@@ -105,6 +105,7 @@ class TerminalCritiqueTest {
         assertTrue(first.color != quiet)
         // "No, …" keeps the ordinary style.
         assertEquals(FontWeight.Medium, layoutOf("No, and tell Claude what to do").layoutInput.style.fontWeight)
+        compose.readQuestion()
         compose.onNodeWithText("Yes, and don't ask again", useUnmergedTree = true).performClick()
         compose.runOnIdle { assertEquals(listOf("2"), sent) }
     }

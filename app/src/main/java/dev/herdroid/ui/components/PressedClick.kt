@@ -24,21 +24,26 @@ import androidx.compose.ui.input.pointer.pointerInput
  *
  * TalkBack can click while a finger or a key is down. That does what the button does now, and the release
  * then does nothing: it would be a second action, on whatever the first one brought up.
+ *
+ * A press that begins while the button doesn't [accept][accepts] one does nothing, however late it ends. Nor does
+ * a TalkBack click then.
  */
 @Stable
-internal class PressedClick(internal var latest: () -> Unit) : () -> Unit {
+internal class PressedClick(internal var latest: () -> Unit, internal var accepts: () -> Boolean = { true }) : () -> Unit {
     /** [done]: it has had its action. */
     private class Press(val action: () -> Unit) { var releasing = false; var done = false }
 
     private var finger: Press? = null
     private var key: Press? = null
 
+    private fun action(): () -> Unit = if (accepts()) latest else ({})
+
     val modifier: Modifier = Modifier
         .onFocusChanged { if (!it.hasFocus) key = null }
         .onPreviewKeyEvent {
             if (it.key in ClickKeys) when {
                 it.type == KeyEventType.KeyUp -> key?.releasing = true
-                it.nativeKeyEvent.repeatCount == 0 -> key = Press(latest)
+                it.nativeKeyEvent.repeatCount == 0 -> key = Press(action())
             }
             false
         }
@@ -47,7 +52,7 @@ internal class PressedClick(internal var latest: () -> Unit) : () -> Unit {
         .pointerInput(this) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                val press = Press(latest)
+                val press = Press(action())
                 finger = press
                 try {
                     // The click comes with the finger's release, between these two passes of it.
@@ -67,16 +72,16 @@ internal class PressedClick(internal var latest: () -> Unit) : () -> Unit {
         if (key?.releasing == true) key = null
         if (press?.done == true) return
         press?.done = true
-        (released?.action ?: latest)()
+        (released?.action ?: action())()
     }
 }
 
 private val ClickKeys = setOf(Key.Enter, Key.NumPadEnter, Key.DirectionCenter, Key.Spacebar)
 
-/** [onClick], the button's own as last composed, as a [PressedClick]. */
+/** [onClick], the button's own as last composed, as a [PressedClick] for the presses it [accepts]. */
 @Composable
-internal fun rememberPressedClick(onClick: () -> Unit): PressedClick {
-    val click = remember { PressedClick(onClick) }
-    SideEffect { click.latest = onClick }
+internal fun rememberPressedClick(accepts: () -> Boolean = { true }, onClick: () -> Unit): PressedClick {
+    val click = remember { PressedClick(onClick, accepts) }
+    SideEffect { click.latest = onClick; click.accepts = accepts }
     return click
 }
