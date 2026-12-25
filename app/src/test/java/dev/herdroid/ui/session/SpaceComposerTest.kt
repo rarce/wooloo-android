@@ -227,7 +227,7 @@ class SpaceComposerTest {
         show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
         waitForText("npm run migrate")
         compose.onNodeWithText("1 Yes").performClick()
-        waitForText("Delivery unconfirmed. Check the terminal output before sending again.")
+        waitForText("Delivery of 1 Yes to reviewer unconfirmed. Check its terminal before sending again.")
         compose.onAllNodes(hasText("failed", substring = true), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 
@@ -280,7 +280,7 @@ class SpaceComposerTest {
     @Test fun tapsAfterAnUnconfirmedAnswerDoNotSayThatNothingWasSent() {
         delivering = CompletableDeferred()
         show(reply = Result.failure(KeysUnconfirmedException())) { Result.success(asking("npm run migrate")) }
-        assertEquals(setOf("Delivery unconfirmed. Check the terminal output before sending again."), noticesAfter(taps = 3))
+        assertEquals(setOf("Delivery of 1 Yes to reviewer unconfirmed. Check its terminal before sending again."), noticesAfter(taps = 3))
         compose.runOnIdle { assertEquals(listOf("1"), sent) }
     }
 
