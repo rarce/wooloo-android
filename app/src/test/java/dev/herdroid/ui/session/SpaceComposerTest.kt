@@ -3,11 +3,21 @@ package dev.herdroid.ui.session
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -17,6 +27,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import dev.herdroid.connection.ConnectionDeps
 import dev.herdroid.connection.HerdrConnection
@@ -39,6 +51,7 @@ import dev.herdroid.ui.terminal.capturedScreens
 import dev.herdroid.ui.terminal.readQuestion
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -86,12 +99,14 @@ class SpaceComposerTest {
     }
 
     private lateinit var shownConnection: HerdrConnection
+    /** Another one replaces the whole screen. */
+    private var shownScreen by mutableStateOf(0)
 
     private fun show(agent: AgentInfo = this.agent, reply: Result<Unit> = Result.success(Unit), opening: (HerdrConnection) -> Unit = {}, read: suspend () -> Result<String>) {
         val connection = connection().also { shownConnection = it }
         val drafts = ComposerDrafts()
         compose.setContent {
-            WoolooMobileTheme {
+            key(shownScreen) { WoolooMobileTheme {
                 val screen = remember { SnackbarHostState() }
                 ui = remember { SessionUi(screen) { _, _ -> } }
                 SnackbarHost(screen)
@@ -99,7 +114,7 @@ class SpaceComposerTest {
                     readPane = { _, _ -> reads++; read() }, screenRows = { _, _ -> 50 }) { _, use ->
                     use(PaneKeys(press = { input, _ -> sent += input; delivering?.await(); reply }, look = { opening(connection); read().map { PaneLook(it) } }))
                 }
-            }
+            } }
         }
         compose.runOnIdle { ui.composeFor = agent }
     }
@@ -373,7 +388,7 @@ class SpaceComposerTest {
         val prompt = dev.herdroid.ui.terminal.PromptOptions(listOf(
             dev.herdroid.ui.terminal.PromptOption(1, "Apple", focused = true, checked = true),
             dev.herdroid.ui.terminal.PromptOption(2, "Banana", checked = false)))
-        assertEquals(listOf("1 Apple ✓", "2 Banana"), paneAnswers(prompt, claude = true).map { it.label })
+        assertEquals(listOf("1 Apple" to true, "2 Banana" to false), paneAnswers(prompt, claude = true).map { it.label to it.checked })
     }
 
     @Test fun aPressThatEndsOnAnotherPromptSendsNothing() {
@@ -512,6 +527,163 @@ class SpaceComposerTest {
         compose.onNodeWithText("1 Yes").performClick()
         compose.waitUntil(5_000) { compose.runOnIdle { sent.size == 2 } }
     }
+
+    @Test fun boxesCanBeTickedWhileTheLastOneGoesOut() {
+        fun form(vararg ticked: Int) = "${"─".repeat(60)}\n  Ask · Pick\n\n  Which ones?\n" + listOf("Red", "Blue", "Type something").mapIndexed { i, label ->
+            "  ${if (i == 0) "❯" else " "} ${i + 1}. [${if (i + 1 in ticked) "✔" else " "}] $label"
+        }.joinToString("\n") + "\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel"
+        show { Result.success(form(*sent.map { it.toInt() }.toIntArray())) }
+        waitForQuestion("Which ones?")
+        delivering = CompletableDeferred()
+        compose.onNodeWithText("1 Red").performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent.size == 1 } }
+        listOf("Submit", "3 Type something", "⏎ Enter").forEach { compose.onNodeWithText(it).assertIsNotEnabled() }
+        compose.onNodeWithText("2 Blue").assertIsEnabled().performClick()
+        compose.runOnIdle { delivering!!.complete(Unit) }
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1", "2") } }
+        waitForTick(1)
+        waitForTick(2)
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Submit") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** A multi-select with what [sent] ticked, each box a moment after its key. */
+    private var drawnAt = mutableListOf<Long>()
+    private fun multiSelect(labels: List<String>, described: Boolean = true): String {
+        val now = compose.mainClock.currentTime
+        while (drawnAt.size < sent.size) drawnAt += now + 200
+        val ticked = sent.filterIndexed { i, _ -> drawnAt[i] <= now }.groupBy { it }.filter { it.value.size % 2 == 1 }.keys
+        return "${"─".repeat(60)}\n  Ask · Pick\n\n  Which ones?\n" + labels.mapIndexed { i, label ->
+            "  ${if (i == 0) "❯" else " "} ${i + 1}. [${if ("${i + 1}" in ticked) "✔" else " "}] $label" + if (described) "\n         as in ${label.lowercase()}" else ""
+        }.joinToString("\n") + "\n    ${labels.size + 1}. [ ] Type something\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel"
+    }
+
+    private val colors = listOf("Red", "Blue", "Lime", "Gold")
+    private fun box(number: Int) = compose.onNode(hasText("$number ${colors[number - 1]}", substring = true) and androidx.compose.ui.test.hasClickAction())
+
+    /** The first one is written, but the pane doesn't show it yet. */
+    @Test fun aBoxCanBeTickedWhileTheLastOneIsReadBack() {
+        var drawn = false
+        show { Result.success(if (drawn) multiSelect(colors) else multiSelect(colors).replace("✔", " ")) }
+        waitForQuestion("Which ones?")
+        box(1).performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent.size == 1 } }
+        compose.onNodeWithText("Reading the agent's question…").assertExists()
+        compose.onNodeWithText("Submit").assertIsNotEnabled()
+        box(2).assertIsEnabled().performClick()
+        compose.runOnIdle { drawn = true }
+        compose.waitUntil(5_000) { compose.runOnIdle { sent == listOf("1", "2") } }
+        waitForTick(2)
+    }
+
+    private fun waitForTick(number: Int) = compose.waitUntil(5_000) {
+        compose.onAllNodes(isOn() and hasText("$number ${colors[number - 1]}")).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    /** A screen reader tells it as the state of a box, without the mark, which would say it twice. */
+    @Test fun aBoxTellsWhetherItIsTicked() {
+        show { Result.success(multiSelect(colors)) }
+        waitForQuestion("Which ones?")
+        val checkbox = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)
+        box(1).assert(checkbox).assertIsOff().performClick()
+        waitForTick(1)
+        val said = box(1).assert(checkbox).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text }
+        assertEquals(listOf("1 Red"), said)
+        box(2).assertIsOff()
+        compose.onNodeWithText("Submit").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+    }
+
+    /** Four boxes tapped 250 ms apart, where a notice would come over the question or over them. */
+    private fun allCountWhereThereIsLittleRoom() {
+        show { delay(100); Result.success(multiSelect(colors)) }
+        waitForQuestion("Which ones?")
+        box(1).performScrollTo()
+        compose.mainClock.autoAdvance = false
+        for (number in 1..4) {
+            // Where it is, whatever is over it.
+            val at = box(number).fetchSemanticsNode().boundsInRoot.center
+            compose.onAllNodes(androidx.compose.ui.test.isRoot()).let { it[it.fetchSemanticsNodes().lastIndex] }.performTouchInput { click(at) }
+            compose.mainClock.advanceTimeBy(250)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(5_000) { compose.onAllNodes(isOn()).fetchSemanticsNodes().size == 4 }
+        compose.runOnIdle { assertEquals(listOf("1", "2", "3", "4"), sent) }
+        assertEquals(0, compose.onAllNodes(hasText("Sent", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test @Config(qualifiers = "w891dp-h411dp-land") fun quickTicksAllCountInLandscape() = allCountWhereThereIsLittleRoom()
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun quickTicksAllCountAtLargeText() {
+        RuntimeEnvironment.setFontScale(2f)
+        allCountWhereThereIsLittleRoom()
+    }
+
+    /** A failure is still told. */
+    @Test fun aTickThatFailsSaysSo() {
+        show(reply = Result.failure(dev.herdroid.herdr.KeysNotSentException("not connected."))) { Result.success(multiSelect(colors)) }
+        waitForQuestion("Which ones?")
+        box(1).performClick()
+        waitForText("not connected.")
+    }
+
+    /** Closed by [leave] with the first box on its way and three to go. */
+    private fun closedWhileTicking(leave: () -> Unit) {
+        show { Result.success(multiSelect(colors)) }
+        waitForQuestion("Which ones?")
+        delivering = CompletableDeferred()
+        (1..4).forEach { box(it).performClick() }
+        compose.waitUntil(5_000) { compose.runOnIdle { sent.size == 1 } }
+        compose.runOnIdle(leave)
+        waitForText("Not all boxes were ticked: the sheet closed first.")
+        assertEquals(1, compose.onAllNodes(hasText("Not all boxes", substring = true) or hasText("Not sent", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+        compose.runOnIdle { ui.composeFor = agent }
+        waitForText("Reading the agent's question…")
+        // Over the sheet that now covers the screen, not left under it.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Not all boxes were ticked", substring = true) and hasAnyAncestor(isDialog())).fetchSemanticsNodes().size == 1
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals("the older one is still being written", 0, compose.onAllNodes(hasText("Which ones?", substring = true)).fetchSemanticsNodes().size)
+        compose.runOnIdle { delivering!!.complete(Unit) }
+        waitForQuestion("Which ones?")
+        box(1).assertIsOn()
+        compose.onNodeWithText("Submit").assertIsEnabled()
+        box(2).performClick()
+        compose.waitUntil(5_000) { compose.runOnIdle { sent.size > 1 } }
+        compose.runOnIdle { assertEquals(listOf("1", "2"), sent) }
+    }
+
+    @Test fun closingWhileTickingDropsTheRestAndSaysSo() = closedWhileTicking { ui.composeFor = null }
+
+    /** As when the activity is recreated, or the space is left. */
+    @Test fun soDoesAScreenThatGoesAway() = closedWhileTicking { shownScreen++ }
+
+    /** With a row that is just full while nothing is ticked, and descriptions, which put the boxes in the question too. */
+    private fun nothingMovesWhileTicking(fontScale: Float) {
+        RuntimeEnvironment.setFontScale(fontScale)
+        val labels = listOf("Red", "Blue", "Lime", "Gold", "Type something else")
+        var ticked = emptySet<Int>()
+        fun form() = "${"─".repeat(60)}\n  Ask · Pick\n\n  Which ones?\n" + labels.mapIndexed { i, label ->
+            "  ${if (i == 0) "❯" else " "} ${i + 1}. [${if (i + 1 in ticked) "✔" else " "}] $label" + if (i < 4) "\n         ${label.lowercase()}" else ""
+        }.joinToString("\n") + "\n       Submit\n\n  ↑/↓ to navigate · space to toggle · esc to cancel"
+        show { ticked = sent.fold(emptySet()) { all, key -> key.toInt().let { if (it in all) all - it else all + it } }; Result.success(form()) }
+        waitForQuestion("Which ones?")
+        fun chip(number: Int) = compose.onNode(hasText("$number ${labels[number - 1]}", substring = true) and androidx.compose.ui.test.hasClickAction())
+        fun places() = (1..5).map { chip(it).getBoundsInRoot() } + (listOf("Submit", "Esc").map { compose.onNodeWithText(it).getBoundsInRoot() })
+        val before = places()
+        var marked = emptySet<Int>()
+        for (number in listOf(1, 2, 3, 4, 1, 4)) {
+            chip(number).performClick()
+            marked = if (number in marked) marked - number else marked + number
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(isOn()).fetchSemanticsNodes().size == marked.size
+            }
+            assertEquals("with $marked", before, places())
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h1600dp") fun nothingMovesWhileTicking() = nothingMovesWhileTicking(1f)
+
+    @Test @Config(qualifiers = "w411dp-h2400dp") fun nothingMovesWhileTickingAtLargeText() = nothingMovesWhileTicking(2f)
 
     @Test fun quickTapsDoNotAnswerTheNextQuestion() = tapsOnTheNextQuestion("rm -rf dist")
 

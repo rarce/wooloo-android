@@ -20,6 +20,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -1125,6 +1127,23 @@ class QuickAnswersResizeTest {
         shell.close("pane exited")
         settle()
         compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
+    /** The finger is down on Submit as another box gets ticked. */
+    @Test fun aSubmitRefusedAsTheBoxesChangedSaysSo() {
+        fun form(vararg ticked: Int) = Prompt(listOf("─".repeat(40), " Which ones?"),
+            listOf("Red", "Blue", "Type something").mapIndexed { i, label -> "[${if (i + 1 in ticked) "✔" else " "}] $label" },
+            footer = listOf("      Submit", "", " esc to cancel"))
+        show(form(1))
+        val notice = hasText("The prompt changed, so nothing was sent.")
+        compose.onNodeWithText("Submit").performTouchInput { down(center) }
+        shell.prompt = form(1, 2)
+        settle(300)
+        compose.onAllNodes(notice).assertCountEquals(0)
+        compose.onNodeWithText("Submit").performTouchInput { up() }
+        settle(300)
+        compose.onAllNodes(notice).assertCountEquals(1)
+        assertEquals(emptyList<String>(), shell.input.toList())
     }
 
     class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4,

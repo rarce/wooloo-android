@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.collectAsState
@@ -71,6 +72,9 @@ import dev.herdroid.ui.terminal.composerAnswers
 import dev.herdroid.ui.terminal.isClaudeAgent
 import dev.herdroid.ui.terminal.paneRectIn
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 
 /** The height of a pane's screen, or 0 when it isn't known. */
@@ -80,11 +84,14 @@ internal fun paneRows(snapshot: SessionSnapshot?, paneId: String): Int {
         ?: paneRectIn(snapshot.layout(pane.tabId), paneId)?.height ?: 0
 }
 
-/** The terminal composer's answers, also marking what is checked: here no terminal shows it. */
+/** The terminal composer's answers, also marking what is checked: here no terminal shows it. All boxes have room for the mark. */
 internal fun paneAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
     composerAnswers(prompt, claude).mapIndexed { index, reply ->
-        if (prompt.options.getOrNull(index)?.checked == true) reply.copy(label = reply.label + " ✓") else reply
+        val checked = prompt.options.getOrNull(index)?.checked ?: return@mapIndexed reply
+        reply.copy(checked = checked)
     }
+
+private const val TICKS_DROPPED = "Not all boxes were ticked: the sheet closed first."
 
 /** A pending dialog on the spaces or space screen. */
 internal sealed interface SessionDialog {
@@ -131,6 +138,7 @@ internal fun rememberSessionUi(connection: HerdrConnection, snackbar: SnackbarHo
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 internal fun SessionOverlays(
     ui: SessionUi,
@@ -139,6 +147,7 @@ internal fun SessionOverlays(
     drafts: ComposerDrafts = ComposerDrafts.shared,
     readPane: suspend (paneId: String, lines: Int) -> Result<String> = connection::readPane,
     screenRows: (SessionSnapshot?, paneId: String) -> Int = ::paneRows,
+    lines: PaneLines = PaneLines.of(connection),
     withPaneKeys: suspend (paneId: String, use: suspend (PaneKeys) -> Result<Unit>) -> Result<Unit> = connection::withPaneKeys,
 ) {
     val act = ui.act
@@ -162,6 +171,14 @@ internal fun SessionOverlays(
         )
     }
 
+    val dropped = lines.dropped
+    LaunchedEffect(dropped) {
+        // A sheet opened, or closed, over the notice takes it along.
+        if (lines.takeDropped()) scope.launch {
+            snapshotFlow { ui.visibleSnackbar }.mapLatest { it.showReplyFailed(TICKS_DROPPED) }.first()
+        }
+    }
+
     ui.composeFor?.let { opened -> key(opened.paneId) {
         // Live: the agent can stop waiting, or ask something else, while the sheet is open.
         val agent = snapshot?.agentFor(opened.paneId) ?: opened
@@ -171,16 +188,17 @@ internal fun SessionOverlays(
         val terminalId = rememberOpenPanes(connection, context)?.get(opened.paneId)
         val blocked = agent.agentStatus == AgentStatus.BLOCKED
         val pane = snapshot?.pane(agent.paneId)
-        val prompt = remember(connection) {
+        val line = remember(lines) { lines.enter(opened.paneId) }
+        val prompt = remember(connection, line) {
             PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }, turn = {
                 connection.snapshot.value?.agentFor(opened.paneId)?.let { PanePrompt.Turn(it.agentStatus, it.stateChangeSeq) }
-            }) { lines -> readPane(opened.paneId, lines) }
+            }, line = line, onDropped = lines::droppedTicks) { rows -> readPane(opened.paneId, rows) }
         }
         LaunchedEffect(prompt, blocked, agent.stateChangeSeq, status == ConnectionStatus.Connected) {
             if (blocked) prompt.refresh() else prompt.forget()
         }
-        // A key waiting to know whether it would answer something doesn't outlive the sheet.
-        DisposableEffect(prompt) { onDispose { prompt.abandonCheck() } }
+        // Neither a key waiting to know whether it would answer something nor the boxes still to be ticked outlive the sheet.
+        DisposableEffect(prompt) { onDispose { prompt.close(); lines.leave(opened.paneId) } }
         val state = prompt.state.takeIf { blocked || prompt.found }
         val shown = state as? PanePrompt.State.Shown
         // While it is read again, what was asked stays in place, turned off.
@@ -202,7 +220,8 @@ internal fun SessionOverlays(
                 paneAnswers(it.screen.prompt, claude)
             }.orEmpty(),
             asking = drawn?.asked(),
-            readingPrompt = state == PanePrompt.State.Reading,
+            readingPrompt = state == PanePrompt.State.Reading || prompt.ticking,
+            ticking = prompt.ticking,
             checkingPane = prompt.checking,
             maybeAsking = !blocked && state == PanePrompt.State.Unrecognized,
             onOpenTerminal = if (state != PanePrompt.State.Unrecognized) null else ({
@@ -222,13 +241,15 @@ internal fun SessionOverlays(
                     // snackbar no host shows never returns: use whichever host is up now.
                     // The agent may have asked something since what is on screen was drawn.
                     fun waiting() = (connection.snapshot.value?.agentFor(opened.paneId) ?: agent).agentStatus == AgentStatus.BLOCKED
-                    val result = prompt.send(reply, shown, ::waiting, claude) { withPaneKeys(agent.paneId, it) }
+                    val result = prompt.send(reply, if (reply.ticks != null) drawn else shown, ::waiting, claude) { withPaneKeys(agent.paneId, it) }
                     val unconfirmed = result.exceptionOrNull() is KeysUnconfirmedException
                     // Unconfirmed, a question that the status doesn't tell of may still wait: nothing else would show it again.
                     val asking = blocked || unconfirmed && shown != null
-                    if (asking && (result.isSuccess || unconfirmed)) launch { prompt.refresh(find = !blocked) }
+                    if (reply.ticks != null) launch { prompt.settle(find = !blocked) }
+                    else if (asking && (result.isSuccess || unconfirmed)) launch { prompt.refresh(find = !blocked) }
                     result.onSuccess {
-                        ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
+                        // The box shows it. Over the question, a notice would keep the next ones from being ticked.
+                        if (reply.ticks == null) ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
                         if (it !is AnsweredAlreadyException) ui.visibleSnackbar.showReplyFailed(
                             if (unconfirmed) unconfirmedReplyNotice(reply.label, agent.displayName)
