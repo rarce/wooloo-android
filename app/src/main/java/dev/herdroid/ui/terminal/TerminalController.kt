@@ -383,6 +383,7 @@ class TerminalController internal constructor(
             generation++
             promptOptions = PromptOptions()
             model.prompt = null
+            model.promptRead = null
             foldedOptions = null
             appearance.lost()
         }
@@ -412,6 +413,7 @@ class TerminalController internal constructor(
         }
         val (options, place) = appearance.read(read.first, read.second, rows)
         model.prompt = place
+        model.promptRead = options.takeIf { it.options.isNotEmpty() || it.asks != null }
         foldedOptions = foldedOptions(rows)
         // Only publish a change, so Compose doesn't recompose on every frame.
         if (options != promptOptions) promptOptions = options
@@ -419,7 +421,10 @@ class TerminalController internal constructor(
 
     /** The agent's status in the last snapshot, with its sequence number: a new one can mean a new prompt. */
     fun agentStatus(status: AgentStatus?, seq: Long?) = synchronized(model.lock) {
-        if (appearance.status(status?.let { it to seq })) promptOptions = appearance.renumber(promptOptions)
+        if (appearance.status(status?.let { it to seq })) {
+            promptOptions = appearance.renumber(promptOptions)
+            model.promptRead = promptOptions.takeIf { it.options.isNotEmpty() || it.asks != null }
+        }
     }
 
     private companion object {

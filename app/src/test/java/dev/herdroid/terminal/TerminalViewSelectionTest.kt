@@ -281,6 +281,7 @@ class TerminalViewSelectionTest {
         assertFalse(view.selecting)
         assertNull(places.last())
         assertNothingReachedThePane()
+        idle(600)
         tap(3, 3)
         assertEquals("the next tap is one", listOf("link?", "tap"), done)
     }
@@ -302,8 +303,9 @@ class TerminalViewSelectionTest {
         longPress(9, 0)
         frame("something else entirely", "", "", "")
         assertEquals("hello-world/x", view.selectedText())
-        assertEquals("echo hello-world/x ok" to null, view.pressedText())
+        assertEquals("echo hello-world/x ok" to null, view.pressedText()?.let { it.line to it.link })
         tap(3, 3)
+        idle(600)
         longPress(2, 0)
         assertEquals("live again", "something", view.selectedText())
     }
@@ -312,7 +314,7 @@ class TerminalViewSelectionTest {
         view.model.applyFrame(30, 10, true, "see \u001b]8;;https://a.dev/\u001b\\here\u001b]8;;\u001b\\ now".toByteArray())
         longPress(5, 0)
         frame("gone", "", "", "")
-        assertEquals("see here now" to "https://a.dev/", view.pressedText())
+        assertEquals("see here now" to "https://a.dev/", view.pressedText()?.let { it.line to it.link })
     }
 
     @Test fun aPinchKeepsTheSelection() {
@@ -351,7 +353,7 @@ class TerminalViewSelectionTest {
             give()
             assertFalse(view.selecting)
             assertEquals(listOf("input $sent"), done)
-            idle(10)
+            idle(600)
         }
         assertEquals(0, dropped)
     }
@@ -377,7 +379,7 @@ class TerminalViewSelectionTest {
             assertFalse(view.selecting)
             assertEquals(emptyList<String>(), done)
             assertEquals(i + 1, dropped)
-            idle(10)
+            idle(600)
             prompt("Proceed?")
         }
         // A prompt that appeared, or one that went, is a change too.
@@ -386,7 +388,7 @@ class TerminalViewSelectionTest {
         prompt("New?")
         view.sendText("2")
         assertEquals(emptyList<String>(), done)
-        idle(10)
+        idle(600)
         view.sendText("3")
         assertEquals("after, input goes as before", listOf("input 3"), done)
     }
@@ -398,7 +400,7 @@ class TerminalViewSelectionTest {
         view.sendText("1")
         view.sendSpecial(SpecialKey.ENTER)
         assertEquals(emptyList<String>(), done)
-        idle(10)
+        idle(600)
         view.sendSpecial(SpecialKey.ENTER)
         assertEquals(listOf("input \r"), done)
     }
@@ -409,6 +411,7 @@ class TerminalViewSelectionTest {
         prompt("Other?")
         view.sendSpecial(SpecialKey.ESCAPE)
         assertEquals(listOf("input \u001b"), done)
+        idle(600)
         longPress(9, 0)
         prompt("Third?")
         view.modifiers.ctrl = true
@@ -423,5 +426,124 @@ class TerminalViewSelectionTest {
         prompt("Other?")
         assertFalse(view.sendRaw("1"))
         assertEquals(emptyList<String>(), done)
+    }
+
+    private fun key(code: Int, repeat: Int = 0, down: Boolean = true) {
+        val now = SystemClock.uptimeMillis()
+        val event = KeyEvent(now, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, repeat)
+        if (down) view.onKeyDown(code, event) else view.onKeyUp(code, event)
+    }
+
+    @Test fun aPromptReadDifferentlySinceItWasHeldIsAChangeEvenIfItCameBack() {
+        prompt("Proceed?")
+        view.model.promptRead = "1. Yes (focused) / 2. No"
+        longPress(9, 0)
+        view.model.promptRead = "1. Yes / 2. No (focused)"
+        view.model.promptRead = "1. Yes (focused) / 2. No"
+        view.sendSpecial(SpecialKey.ENTER)
+        assertEquals(emptyList<String>(), done)
+        assertEquals(1, dropped)
+        idle(600)
+        // Read the same all along: sent.
+        longPress(9, 0)
+        view.model.promptRead = "1. Yes (focused) / 2. No"
+        view.sendSpecial(SpecialKey.ENTER)
+        assertEquals(listOf("input \r"), done)
+    }
+
+    @Test fun whatIsTypedOnAfterADropIsDroppedUntilItHasBeenQuiet() {
+        for (gap in listOf(10L, 50L, 150L, 400L)) {
+            done.clear(); dropped = 0
+            prompt("Proceed?")
+            longPress(9, 0)
+            prompt("Delete everything?")
+            key(KeyEvent.KEYCODE_1)
+            idle(gap)
+            key(KeyEvent.KEYCODE_ENTER)
+            idle(gap)
+            view.sendSpecial(SpecialKey.ENTER)
+            assertEquals("$gap ms apart", emptyList<String>(), done)
+            assertEquals("one notice", 1, dropped)
+            idle(600)
+            view.sendSpecial(SpecialKey.ENTER)
+            assertEquals(listOf("input \r"), done)
+            idle(600)
+        }
+    }
+
+    @Test fun aDroppedKeyHeldDownIsDroppedUntilLetGo() {
+        prompt("Proceed?")
+        longPress(9, 0)
+        prompt("Delete everything?")
+        key(KeyEvent.KEYCODE_ENTER)
+        idle(700)
+        // Its repeats, however slow.
+        key(KeyEvent.KEYCODE_ENTER, repeat = 1)
+        idle(700)
+        key(KeyEvent.KEYCODE_ENTER, repeat = 2)
+        assertEquals(emptyList<String>(), done)
+        key(KeyEvent.KEYCODE_ENTER, down = false)
+        idle(600)
+        key(KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf("input \r"), done)
+        assertEquals(1, dropped)
+    }
+
+    @Test fun theKeyboardsNextCallsAreDroppedTooWhateverItsConnection() {
+        prompt("Proceed?")
+        longPress(9, 0)
+        prompt("Delete everything?")
+        val info = android.view.inputmethod.EditorInfo()
+        val connection = view.onCreateInputConnection(info)!!
+        connection.commitText("1", 1)
+        idle(5)
+        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        idle(150)
+        view.onCreateInputConnection(info)!!.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        assertEquals(emptyList<String>(), done)
+        assertEquals(1, dropped)
+    }
+
+    @Test fun aFlingOnTheHeldScreenStopsWhenItEnds() {
+        longPress(9, 0)
+        val (x, y) = at(15, 8)
+        touch(MotionEvent.ACTION_DOWN, x, y)
+        for (i in 1..6) { idle(10); touch(MotionEvent.ACTION_MOVE, x, y - 35f * i) }
+        idle(8); touch(MotionEvent.ACTION_UP, x, y - 215f)
+        done.clear()
+        view.clearSelection()
+        repeat(30) { idle(16) }
+        assertEquals("the live screen isn't scrolled", emptyList<String>(), done)
+    }
+
+    @Test fun aQuickSecondTapAfterTheSelectionEndedIsNoTap() {
+        longPress(9, 0)
+        tap(5, 3)
+        assertFalse(view.selecting)
+        // The second of a double tap, or a quick one after Copy.
+        val (x, y) = at(5, 3)
+        touch(MotionEvent.ACTION_DOWN, x, y); idle(40); touch(MotionEvent.ACTION_UP, x, y); idle(100)
+        touch(MotionEvent.ACTION_DOWN, x, y); idle(40); touch(MotionEvent.ACTION_UP, x, y); idle(400)
+        assertNothingReachedThePane()
+        idle(600)
+        tap(5, 3)
+        assertEquals(listOf("tap"), done.filter { it == "tap" })
+    }
+
+    @Test fun leavingTheWindowEndsIt() {
+        longPress(9, 0)
+        places.clear()
+        (view.parent as android.view.ViewGroup).removeView(view)
+        assertFalse(view.selecting)
+        assertEquals(listOf<SelectionPlace?>(null), places)
+    }
+
+    @Test fun screenReadersReadTheHeldScreen() {
+        longPress(9, 0)
+        frame("something new", "", "", "")
+        val info = view.createAccessibilityNodeInfo()
+        assertTrue(info.text.toString().startsWith("echo hello-world/x ok"))
+        view.clearSelection()
+        assertTrue(view.createAccessibilityNodeInfo().text.toString().startsWith("something new"))
     }
 }

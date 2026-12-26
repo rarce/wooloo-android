@@ -485,6 +485,8 @@ class TerminalEmulator(
             cursorX = 0
             lineFeed()
         }
+        // Printed on again (a progress line, a redraw by cursor), the row ends as it did, unless it wraps anew.
+        wraps[cursorY] = RowEnd.LINE
         val index = cursorY * cols + cursorX
         writeCell(cursorX, cursorY, String(Character.toChars(cp)))
         lastPrintedIndex = index

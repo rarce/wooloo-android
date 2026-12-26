@@ -147,3 +147,6 @@ class SelectionCopy(val screen: TerminalEmulator, val selection: TerminalSelecti
     fun text(read: String? = null): String =
         selection.text(screen, read?.let { UnwrappedJoins.joins(screen, selection, it) }.orEmpty())
 }
+
+/** What the More sheet offers, from the held screen: the [line] and [link] long-pressed, and the whole [screen]. */
+data class PressedSelection(val line: String, val link: String?, val screen: String)

@@ -179,6 +179,8 @@ class TerminalView(
     private var held: TerminalEmulator? = null
     /** [TerminalModel.prompt], [promptOnScreen] and [coveredBottom] of the [held] screen. */
     private var heldPrompt: PromptPlace? = null
+    /** [TerminalModel.promptChanges] when the screen was held. */
+    private var heldPromptChanges = 0L
     private var heldPromptOnScreen = true
     private var heldCovered = 0
 
@@ -193,7 +195,10 @@ class TerminalView(
     private var draggedHandle = 0
     private var handleGrab = 0f
     private var reportedPlace: SelectionPlace? = null
-    /** Input after some that was dropped, in the same turn of the main thread: the rest of the same edit. */
+    /**
+     * Input after some that was dropped, until [DROP_QUIET_MS] without any: the rest of the same edit, an Enter
+     * typed right after, a key's repeats. Esc and Ctrl-C still go.
+     */
     private var dropping = false
     private val stopDropping = Runnable { dropping = false; resetInputContext(force = true) }
     /**
@@ -201,6 +206,15 @@ class TerminalView(
      * view last changed size. Not each handle move, or the screen would slide under the finger dragging it.
      */
     private var heldInSight = 0
+
+    /**
+     * When the last selection ended, or a press after it didn't count: presses don't, until [DROP_QUIET_MS] go by
+     * without any. By [SystemClock.uptimeMillis].
+     */
+    private var selectionQuietSince = Long.MIN_VALUE / 2
+
+    /** A key whose press was dropped, so are its repeats until it is let go. */
+    private var droppedKey = 0
 
     /** This gesture already told that it couldn't scroll ([TerminalViewListener.onScrollHeld]). */
     private var toldHeld = false
@@ -228,10 +242,10 @@ class TerminalView(
     }
 
     /** The row and link that were long-pressed, from the [held] screen, or null. */
-    fun pressedText(): Pair<String, String?>? {
+    fun pressedText(): PressedSelection? {
         val emu = held ?: return null
         val cell = pressedCell ?: return null
-        return emu.rowText(cell.row) to emu.linkAt(cell.col, cell.row)
+        return PressedSelection(emu.rowText(cell.row), emu.linkAt(cell.col, cell.row), emu.screenText())
     }
 
     /** Selects the word at [col], [row] of the screen as it is now, which it then holds. */
@@ -240,6 +254,7 @@ class TerminalView(
             synchronized(model.lock) {
                 held = model.emulator.copy()
                 heldPrompt = model.prompt
+                heldPromptChanges = model.promptChanges
             }
             heldPromptOnScreen = promptOnScreen
             heldCovered = coveredBottom
@@ -266,16 +281,19 @@ class TerminalView(
         reportedPlace = null
         if (coveredBottom == 0) drag.clear()
         excludeBackGesture(emptyList())
+        selectionQuietSince = SystemClock.uptimeMillis()
+        // A fling started on the held screen ends with it: it would scroll the live one.
+        removeCallbacks(flingRunnable)
+        scroller.forceFinished(true)
         invalidate()
         listener?.onSelection(null)
     }
 
-    /** Whether the prompt on the live screen is the one on the [held] one, or neither has one. */
-    private fun heldPromptStands(): Boolean {
-        val then = heldPrompt?.asks
-        val now = synchronized(model.lock) { model.prompt }?.asks
-        return if (then == null || now == null) then == null && now == null else then.isSame(now)
-    }
+    /**
+     * Whether the prompt on the live screen is the one on the [held] one, or neither has one: nothing of it read
+     * differently since, its options, focus, ticks, appearance or turn. One that changed and came back changed.
+     */
+    private fun heldPromptStands(): Boolean = synchronized(model.lock) { model.promptChanges == heldPromptChanges }
 
     /**
      * Hands [data] on to the pane. Typed while a selection held the screen, it was meant for that screen: the
@@ -289,16 +307,26 @@ class TerminalView(
             val stands = heldPromptStands()
             clearSelection()
             if (!stands && !cancels) {
-                dropping = true
-                removeCallbacks(stopDropping)
-                post(stopDropping)
                 listener.onInputDropped()
+                dropping = true
+                // Not from inside the keyboard's call: closing its connection there loses the rest of the batch.
+                post { resetInputContext(force = true) }
+                keepDropping()
                 return false
             }
         }
-        if (dropping && !cancels) return false
+        if (dropping && !cancels) {
+            keepDropping()
+            return false
+        }
         listener.onInput(data)
         return true
+    }
+
+    /** Whatever comes next was typed on too: dropped until [DROP_QUIET_MS] go by without any. */
+    private fun keepDropping() {
+        removeCallbacks(stopDropping)
+        postDelayed(stopDropping, DROP_QUIET_MS)
     }
 
     var inputEnabled = true
@@ -487,6 +515,7 @@ class TerminalView(
         clearSelection()
         removeCallbacks(stopDropping)
         dropping = false
+        droppedKey = 0
         removeCallbacks(blinkRunnable)
         removeCallbacks(restoreFocus)
         removeCallbacks(flingRunnable)
@@ -504,7 +533,9 @@ class TerminalView(
         super.onInitializeAccessibilityNodeInfo(info)
         info.className = "android.widget.TextView"
         // No per-frame announcements: services read the current screen when they query/focus it.
-        info.text = model.screenText().trimEnd().take(16_384).ifBlank { context.getString(R.string.terminal_empty) }
+        // A held screen is the one shown, and selected on.
+        val shown = held?.screenText() ?: model.screenText()
+        info.text = shown.trimEnd().take(16_384).ifBlank { context.getString(R.string.terminal_empty) }
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(
             R.id.read_terminal_text, context.getString(R.string.read_terminal_text),
         ))
@@ -1208,7 +1239,13 @@ class TerminalView(
     private fun pressCounts(event: MotionEvent): Boolean {
         getLocationInWindow(locationInWindow)
         val y = locationInWindow[1] + event.getY(event.actionIndex).toInt()
-        return listener?.pressCounts(y, millisSinceInput(event.eventTime)) ?: true
+        val counts = listener?.pressCounts(y, millisSinceInput(event.eventTime)) ?: true
+        // Just after a selection ended, by a tap on its bar or outside it: the second of a quick double tap.
+        if (event.eventTime - selectionQuietSince < DROP_QUIET_MS) {
+            selectionQuietSince = event.eventTime
+            return false
+        }
+        return counts
     }
 
     fun cellAt(px: Float, py: Float): Pair<Int, Int> = synchronized(model.lock) {
@@ -1360,6 +1397,7 @@ class TerminalView(
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (!inputEnabled) return super.onKeyDown(keyCode, event)
         if (keyCode == KeyEvent.KEYCODE_BACK) return super.onKeyDown(keyCode, event)
+        if (keyCode == droppedKey && event.repeatCount > 0) return true
         val modifierMask = modifierMask(keyCode)
         if (modifierMask != 0) {
             hardwareModifiers = hardwareModifiers or modifierMask
@@ -1389,7 +1427,8 @@ class TerminalView(
         if (special != null) {
             resetInputContext()
             val (_, _, shift) = modifiers.consume()
-            deliver(KeyEncoder.special(special, ctrl, alt, event.isShiftPressed || shift || hardwareModifiers and KeyEvent.META_SHIFT_ON != 0))
+            val sent = deliver(KeyEncoder.special(special, ctrl, alt, event.isShiftPressed || shift || hardwareModifiers and KeyEvent.META_SHIFT_ON != 0))
+            if (!sent && event.repeatCount == 0) droppedKey = keyCode
             return true
         }
         val unicode = event.getUnicodeChar(event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK).inv())
@@ -1397,7 +1436,8 @@ class TerminalView(
             resetInputContext()
             val (_, _, shift) = modifiers.consume()
             val text = String(Character.toChars(unicode))
-            deliver(KeyEncoder.text(if (shift) text.uppercase() else text, ctrl, alt))
+            val sent = deliver(KeyEncoder.text(if (shift) text.uppercase() else text, ctrl, alt))
+            if (!sent && event.repeatCount == 0) droppedKey = keyCode
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -1411,6 +1451,7 @@ class TerminalView(
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == droppedKey) droppedKey = 0
         val mask = modifierMask(keyCode)
         if (mask == 0) return super.onKeyUp(keyCode, event)
         hardwareModifiers = hardwareModifiers and mask.inv()
@@ -1629,6 +1670,8 @@ class TerminalView(
         internal const val MODE_QUIET_MS = 2_000L
         private const val MIN_COLS = 20
         private const val MIN_ROWS = 6
+        /** Input dropped for a held screen whose prompt changed: so is all that follows until this long without any. */
+        const val DROP_QUIET_MS = 500L
         private const val START_HANDLE = 1
         private const val END_HANDLE = 2
     }

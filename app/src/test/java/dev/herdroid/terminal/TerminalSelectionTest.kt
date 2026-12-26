@@ -104,6 +104,26 @@ class TerminalSelectionTest {
         assertEquals("abcdefg", scrolled.text(Cell(0, 0), Cell(1, 4)))
     }
 
+    @Test fun aRowPrintedOnAgainByCursorEndsAsALineUnlessItRunsOnAnew() {
+        fun emu(s: String) = TerminalEmulator(10, 5).apply { feed(s) }
+        fun all(e: TerminalEmulator) = e.text(Cell(0, 0), Cell(1, 9))
+        assertEquals("0123456789abc", all(emu("0123456789abc")))
+        assertEquals("new one\nnew two", all(emu("0123456789abc\u001b[1;1Hnew one   \u001b[2;1Hnew two")))
+        assertEquals("a progress line", "first done\nnext line", all(emu("0123456789abc\u001b[A\rfirst done\u001b[2;1Hnext line")))
+        // Once padded for a wide glyph, then rewritten whole: no letter lost.
+        assertEquals("ABCDEFGHIJ\nzz", all(emu("012345678\u754c\u001b[1;1HABCDEFGHIJ\u001b[2;1Hzz")))
+        assertEquals("a full row, then the cursor moved", "0123456789\nrow two", all(emu("0123456789\u001b[2;1Hrow two")))
+        assertEquals("rewritten and running on again", "ABCDEFGHIJKLc", all(emu("0123456789abc\u001b[1;1HABCDEFGHIJKL")))
+    }
+
+    @Test fun aLineFeedEndsTheRowAsALine() {
+        val emu = TerminalEmulator(5, 3).apply { feed("abcdefg") }
+        assertEquals(RowEnd.WRAPPED, emu.wrapAt(0))
+        // The cursor back on the row that ran on, and a line feed from there.
+        emu.feed("\u001b[1;5H\n")
+        assertEquals(RowEnd.LINE, emu.wrapAt(0))
+    }
+
     @Test fun theSelectionEndingMidRowOfAWrappedLineIsCutThere() {
         val emu = TerminalEmulator(5, 3).apply { feed("abcdefgh") }
         assertEquals("abcdefg", emu.text(Cell(0, 0), Cell(1, 1)))

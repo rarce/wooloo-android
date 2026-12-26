@@ -326,6 +326,9 @@ private fun TerminalScreenContent(
     var longPress by remember { mutableStateOf<PressedText?>(null) }
     // Where the text selected on the terminal is, while a selection holds its screen.
     var selection by remember(controller) { mutableStateOf<SelectionPlace?>(null) }
+    val selectionClipboard = remember(context) {
+        SelectionClipboard(context.getSystemService(android.content.ClipboardManager::class.java))
+    }
     var renaming by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
@@ -568,21 +571,21 @@ private fun TerminalScreenContent(
                         onCopy = {
                             val copy = terminalView?.selectionCopy()
                             terminalView?.clearSelection()
-                            if (copy != null) scope.launch {
-                                val text = try {
-                                    copyText(copy) { connection.readPane(paneId, it) }
-                                } catch (e: CancellationException) {
-                                    // Left before the read came: the rows as they are, rather than nothing.
-                                    clipboard.setText(AnnotatedString(copy.text()))
-                                    throw e
+                            if (copy != null) {
+                                // The rows one line each at once; their breaks put right when the read comes, if
+                                // nothing was copied since.
+                                val plain = copy.text()
+                                val mark = selectionClipboard.put(plain)
+                                if (copy.couldJoin) scope.launch {
+                                    val text = copyText(copy) { connection.readPane(paneId, it) }
+                                    if (text != plain) selectionClipboard.replace(mark, text)
                                 }
-                                clipboard.setText(AnnotatedString(text))
                             }
                         },
                         onMore = {
                             val pressed = terminalView?.pressedText()
                             terminalView?.clearSelection()
-                            pressed?.let { (line, link) -> longPress = PressedText(line, link) }
+                            pressed?.let { longPress = PressedText(it.line, it.link, it.screen) }
                         },
                     )
                     BackHandler { terminalView?.clearSelection() }
@@ -721,7 +724,7 @@ private fun TerminalScreenContent(
         )
     }
 
-    longPress?.let { (line, link) ->
+    longPress?.let { (line, link, screen) ->
         val sheetState = rememberModalBottomSheetState()
         val opening = rememberFinishOpening(sheetState) { longPress = null }
         ModalBottomSheet(onDismissRequest = opening.close, sheetState = sheetState) {
@@ -768,7 +771,7 @@ private fun TerminalScreenContent(
                 }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy screen") {
                     opening.close()
-                    clipboard.setText(AnnotatedString(controller.model.screenText()))
+                    clipboard.setText(AnnotatedString(screen ?: controller.model.screenText()))
                 }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy recent output (400 lines)") {
                     opening.close()
@@ -821,8 +824,11 @@ internal const val CopyReadMillis = 1_000L
 /** Enough for the screen and what scrolled it on since: Core counts the lines above the screen, classic all of them. */
 private const val CopyReadLines = 200
 
-/** The line and link under the finger, read when pressed: the screen can scroll on under the sheet. */
-private data class PressedText(val line: String, val link: String?)
+/**
+ * The line and link under the finger, read when pressed: the screen can scroll on under the sheet. From a selection,
+ * also the [screen] it held.
+ */
+private data class PressedText(val line: String, val link: String?, val screen: String? = null)
 
 /** The line at [row] and the link at the cell, from the same frame. */
 private fun TerminalModel.pressedAt(column: Int, row: Int) = synchronized(lock) { PressedText(rowText(row), linkAt(column, row)) }

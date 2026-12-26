@@ -958,8 +958,104 @@ class QuickAnswersResizeTest {
         compose.onNodeWithText("Copy").assertDoesNotExist()
     }
 
+    private fun selectionInput() = shell.records.filter { "terminal.input" in it || "terminal.mouse" in it || "terminal.scroll" in it }
+
+    private fun assertNothingSentFor(what: String) {
+        assertEquals(what, emptyList<String>(), shell.input.toList())
+        compose.onNodeWithText("The prompt changed, so nothing was sent.").assertExists()
+        assertFalse(terminal().selecting)
+    }
+
+    @Test fun enterIsNotSentWhenTheFocusMovedUnderTheSelection() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = Prompt(BashPrompt.header, BashPrompt.labels, focus = 1)
+        settle()
+        compose.runOnIdle { terminal().sendSpecial(dev.herdroid.terminal.SpecialKey.ENTER) }
+        settle(200)
+        assertNothingSentFor("held, 1 had the focus; live, 2 has it")
+    }
+
+    @Test fun aDigitIsNotSentWhenTheOptionsChangedUnderTheSamePrompt() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = Prompt(BashPrompt.header, listOf("Yes", "No"))
+        settle()
+        compose.runOnIdle { terminal().sendText("2") }
+        settle(200)
+        assertNothingSentFor("held, 2 always allows; live, 2 is No")
+    }
+
+    @Test fun aDigitIsNotSentWhenThePromptWasAnsweredAndAskedAgain() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = null
+        settle()
+        status(AgentStatus.WORKING)
+        shell.prompt = BashPrompt
+        status(AgentStatus.BLOCKED)
+        compose.runOnIdle { terminal().sendText("1") }
+        settle(200)
+        assertNothingSentFor("the same prompt, asked again")
+    }
+
+    @Test fun withoutAPromptTypingAfterASelectionGoesWhileOutputStreams() {
+        show(null)
+        select("work on it 1")
+        for (i in 1..6) { shell.output = List(i) { "streamed line $it" }; run(100) {} }
+        settle(200)
+        compose.runOnIdle { terminal().sendText("x") }
+        settle(200)
+        assertSent("x")
+        assertFalse(terminal().selecting)
+    }
+
+    @Test fun aDoubleTapOnCopyDoesNotReachTheTerminal() {
+        show(BashPrompt)
+        select("touch made")
+        settle(300)
+        val root = compose.activity.window.decorView
+        val copy = compose.onNodeWithText("Copy").fetchSemanticsNode().boundsInWindow
+        val before = selectionInput().size
+        fun tap() = compose.runOnUiThread {
+            val t = android.os.SystemClock.uptimeMillis()
+            root.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, copy.center.x, copy.center.y, 0))
+            root.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 30, android.view.MotionEvent.ACTION_UP, copy.center.x, copy.center.y, 0))
+        }
+        tap()
+        run(100) {}
+        assertFalse(terminal().selecting)
+        tap()
+        run(500) {}
+        val imm = compose.activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        assertEquals("no click, no keys", emptyList<String>(), selectionInput().drop(before))
+        assertFalse("the keyboard", shadowOf(imm).isSoftInputVisible)
+    }
+
+    @Test fun theComposerOpeningEndsTheSelection() {
+        show(BashPrompt)
+        select("touch made")
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Compose prompt"))).performClick()
+        compose.waitForIdle()
+        assertFalse(terminal().selecting)
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
+    @Test fun thePaneClosingEndsTheSelectionAndABriefDropKeepsIt() {
+        show(BashPrompt)
+        select("touch made")
+        val opens = shell.opens
+        shell.drop()
+        await { run(50) {}; shell.opens > opens }
+        settle()
+        assertTrue("a brief drop keeps it", terminal().selecting)
+        shell.close("pane exited")
+        settle()
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
     class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4,
-        val footer: List<String> = listOf("", " esc to cancel"))
+        val footer: List<String> = listOf("", " esc to cancel"), val focus: Int = 0)
 
     private companion object {
         val BashPrompt = Prompt(
@@ -988,6 +1084,9 @@ class QuickAnswersResizeTest {
         private var size = 0 to 0
         @Volatile var drawn = emptyList<String>()
         @Volatile var opens = 0
+        /** Output under the work lines, as an agent streams it. */
+        var output = emptyList<String>()
+            set(value) { field = value; draw() }
 
         var prompt: Prompt? = null
             set(value) { field = value; draw() }
@@ -1035,9 +1134,10 @@ class QuickAnswersResizeTest {
             val channel = channel ?: return
             val lines = ArrayList<String>()
             lines += List(prompt?.above ?: 4) { "> work on it $it" }
+            lines += output
             prompt?.let { p ->
                 val items = p.labels.mapIndexed { i, label ->
-                    listOf((if (i == 0) " ❯ " else "   ") + "${i + 1}. $label") + p.description.takeIf { i < p.labels.lastIndex }.orEmpty()
+                    listOf((if (i == p.focus) " ❯ " else "   ") + "${i + 1}. $label") + p.description.takeIf { i < p.labels.lastIndex }.orEmpty()
                 }
                 lines += p.header
                 val whole = lines.size + items.sumOf { it.size } + 2
