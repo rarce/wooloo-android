@@ -236,6 +236,7 @@ internal class PanePrompt(
                 // It may have arrived: then another tap would answer what comes next.
                 if (it.isSuccess || it.exceptionOrNull() is KeysUnconfirmedException) {
                     retired = shown
+                    form?.replacedBy(null)
                     form = null
                     answers++
                     reread()

@@ -229,6 +229,16 @@ class QuickTicksTest {
         assertTrue(results.getValue(1).exceptionOrNull() is UncheckedReplyException)
     }
 
+    @Test fun boxesTappedAsNextGoesOutAreToldOnce() = runTest {
+        prompt.refresh()
+        val next = QuickReply("Next", "\u001b[C")
+        launch { assertTrue(prompt.send(next, shown, { true }, claude = true, open = open()).isSuccess) }
+        delay(50); tap(1); delay(20); tap(2); delay(20); tap(3)
+        advanceUntilIdle()
+        assertEquals(listOf(next.input), got)
+        assertEquals(listOf("The prompt changed, so nothing was sent."), told())
+    }
+
     /** The read after the first one gives up while the others wait: the prompt is still the same. */
     @Test fun aVerySlowAgentIsToldOnce() {
         for (gap in listOf(0L, 200L, 300L, 400L)) runTest {
