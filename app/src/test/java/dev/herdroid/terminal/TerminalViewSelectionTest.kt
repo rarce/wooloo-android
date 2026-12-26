@@ -174,15 +174,25 @@ class TerminalViewSelectionTest {
         assertNothingReachedThePane()
     }
 
-    @Test fun aHandleAtTheEdgeHangsInwardAndCanStillBeDragged() {
+    @Test fun aHandleAtTheEdgeIsReachableAndTheBackGestureLeavesIt() {
+        frame("x", "second-row-long-word here", "", "last")
         longPress(2, 1)
         assertEquals(Cell(1, 0), view.selection!!.start)
-        // At the left edge the start handle's disc hangs to the right of its corner.
+        view.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(400, 600, android.graphics.Bitmap.Config.ARGB_8888)))
+        val touch = (48f * view.resources.displayMetrics.density).toInt()
+        val areas = view.systemGestureExclusionRects
+        assertEquals("both handles' areas", 2, areas.size)
+        assertEquals("the start's, moved inside the view", 0 to touch, areas[0].left to areas[0].right)
+        // Its disc is partly past the edge; the area inside it still takes the handle.
         val (x, y) = at(0, 1)
         val r = 11f * view.resources.displayMetrics.density
-        drag(x - cellWidth / 2 + r, y + cellHeight / 2 + r, 2 * cellWidth, 0f)
+        drag(touch - 4f, y + cellHeight / 2 + r, 2 * cellWidth, 0f)
         assertEquals(Cell(1, 2), view.selection!!.start)
         assertNothingReachedThePane()
+        tap(20, 6)
+        view.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(400, 600, android.graphics.Bitmap.Config.ARGB_8888)))
+        assertEquals("none once it ended", emptyList<android.graphics.Rect>(), view.systemGestureExclusionRects)
+        assertEquals(0f, x - x)
     }
 
     @Test fun aTapOutsideEndsItAndATapInsideKeepsIt() {

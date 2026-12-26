@@ -163,6 +163,7 @@ import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.RemoteCommand
 import dev.herdroid.terminal.PerPrompt
 import dev.herdroid.terminal.PromptAsks
+import dev.herdroid.terminal.SelectionCopy
 import dev.herdroid.terminal.SelectionPlace
 import dev.herdroid.terminal.TerminalModel
 import dev.herdroid.terminal.TerminalView
@@ -205,6 +206,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 /**
@@ -564,8 +566,18 @@ private fun TerminalScreenContent(
                     SelectionBar(
                         place,
                         onCopy = {
-                            terminalView?.selectedText()?.let { clipboard.setText(AnnotatedString(it)) }
+                            val copy = terminalView?.selectionCopy()
                             terminalView?.clearSelection()
+                            if (copy != null) scope.launch {
+                                val text = try {
+                                    copyText(copy) { connection.readPane(paneId, it) }
+                                } catch (e: CancellationException) {
+                                    // Left before the read came: the rows as they are, rather than nothing.
+                                    clipboard.setText(AnnotatedString(copy.text()))
+                                    throw e
+                                }
+                                clipboard.setText(AnnotatedString(text))
+                            }
                         },
                         onMore = {
                             val pressed = terminalView?.pressedText()
@@ -794,6 +806,20 @@ private fun TerminalScreenContent(
         }
     }
 }
+
+/**
+ * [copy]'s text. Where a row of it may have run on to the next, the pane's unwrapped text, from [read], says whether it
+ * did; one that fails, or takes longer than [CopyReadMillis], leaves the rows one line each.
+ */
+internal suspend fun copyText(copy: SelectionCopy, read: suspend (lines: Int) -> Result<String>): String {
+    if (!copy.couldJoin) return copy.text()
+    val text = withTimeoutOrNull(CopyReadMillis) { read(CopyReadLines).getOrNull() }
+    return copy.text(text)
+}
+
+internal const val CopyReadMillis = 1_000L
+/** Enough for the screen and what scrolled it on since: Core counts the lines above the screen, classic all of them. */
+private const val CopyReadLines = 200
 
 /** The line and link under the finger, read when pressed: the screen can scroll on under the sheet. */
 private data class PressedText(val line: String, val link: String?)

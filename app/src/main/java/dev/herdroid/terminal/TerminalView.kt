@@ -213,9 +213,12 @@ class TerminalView(
     private val covered: Int get() = if (held != null) heldCovered else coveredBottom
 
     /** The text selected, exactly as highlighted, or null. */
-    fun selectedText(): String? {
+    fun selectedText(): String? = selectionCopy()?.text()
+
+    /** The selection with the screen it is on, to be copied once this ends, or null. */
+    fun selectionCopy(): SelectionCopy? {
         val emu = held ?: return null
-        return selection?.text(emu)
+        return selection?.let { SelectionCopy(emu, it) }
     }
 
     /** The row and link that were long-pressed, from the [held] screen, or null. */
@@ -255,6 +258,7 @@ class TerminalView(
         draggedHandle = 0
         reportedPlace = null
         if (coveredBottom == 0) drag.clear()
+        excludeBackGesture(emptyList())
         invalidate()
         listener?.onSelection(null)
     }
@@ -571,8 +575,19 @@ class TerminalView(
         handlePaint.color = theme.selection or 0xFF000000.toInt()
         val (sx, sy) = handlePoint(emu, scale, selection.start, right = false)
         val (ex, ey) = handlePoint(emu, scale, selection.end, right = true)
-        if (handleShown(sx, sy)) drawHandle(canvas, sx, sy, handleDiscX(sx, start = true))
-        if (handleShown(ex, ey)) drawHandle(canvas, ex, ey, handleDiscX(ex, start = false))
+        val r = handleRadius
+        val shown = ArrayList<Rect>(2)
+        if (handleShown(sx, sy)) {
+            drawHandle(canvas, sx, sy, handleDiscX(sx, start = true))
+            touchArea(handleDiscX(sx, start = true), sy + r, startArea)
+            shown += startArea
+        }
+        if (handleShown(ex, ey)) {
+            drawHandle(canvas, ex, ey, handleDiscX(ex, start = false))
+            touchArea(handleDiscX(ex, start = false), ey + r, endArea)
+            shown += endArea
+        }
+        excludeBackGesture(shown)
         report(placeOf(emu, scale, selection))
     }
 
@@ -584,17 +599,37 @@ class TerminalView(
     }
 
     /**
-     * Where the disc of a handle at [x] goes: left of it for the start, right for the end, as text fields do, unless
-     * that is past the view's edge, where it hangs the other way so that all of it can be seen and touched.
+     * Where the disc of a handle at [x] goes: left of it for the start, right for the end, as text fields do, even
+     * when that is partly past the view's edge: turned inward, it would cover the text next to it. [touchArea] keeps
+     * it reachable there.
      */
-    private fun handleDiscX(x: Float, start: Boolean): Float {
-        val r = handleRadius
-        return when {
-            start && x - 2 * r < 0f -> x + r
-            !start && x + 2 * r > width -> x - r
-            start -> x - r
-            else -> x + r
-        }
+    private fun handleDiscX(x: Float, start: Boolean): Float = if (start) x - handleRadius else x + handleRadius
+
+    /**
+     * Where a touch takes the handle whose disc is at [cx], [cy]: [handleTouch] square around it, moved inside the
+     * view where the disc is partly out of it, so all of that square can be touched.
+     */
+    private fun touchArea(cx: Float, cy: Float, out: Rect) {
+        val half = handleTouch / 2
+        var left = cx - half
+        var right = cx + half
+        if (left < 0f) { right -= left; left = 0f }
+        if (right > width) { left -= right - width; right = width.toFloat() }
+        out.set(left.toInt(), (cy - half).toInt(), right.toInt(), (cy + half).toInt())
+    }
+
+    private val startArea = Rect()
+    private val endArea = Rect()
+    private var excluded: List<Rect> = emptyList()
+
+    /**
+     * Keeps the system's back gesture off the handles' [touchArea]s near the view's edges, where it would take the
+     * drag, or off nothing once the selection ended.
+     */
+    private fun excludeBackGesture(rects: List<Rect>) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || rects == excluded) return
+        excluded = rects.map { Rect(it) }
+        systemGestureExclusionRects = excluded
     }
 
     /** Where [selection] is in the view: see [SelectionPlace]. */
@@ -635,8 +670,11 @@ class TerminalView(
         val r = handleRadius
         val (sx, sy) = handlePoint(emu, scale, selection.start, right = false)
         val (ex, ey) = handlePoint(emu, scale, selection.end, right = true)
-        val half = handleTouch / 2
-        fun near(cx: Float, cy: Float) = abs(x - cx) <= half && abs(y - cy) <= half
+        val area = Rect()
+        fun near(cx: Float, cy: Float): Boolean {
+            touchArea(cx, cy, area)
+            return x >= area.left && x <= area.right && y >= area.top && y <= area.bottom
+        }
         val sd = handleDiscX(sx, start = true)
         val ed = handleDiscX(ex, start = false)
         val start = handleShown(sx, sy) && near(sd, sy + r)

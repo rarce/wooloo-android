@@ -21,16 +21,17 @@ data class TerminalSelection(val start: Cell, val end: Cell) {
     }
 
     /**
-     * The text of the cells. A row whose line ran on to the next by itself ([TerminalEmulator.wrapAt]) joins it, as
-     * one line; any other row is a line of its own, with the blanks at its end left out. Rows a repaint drew can't be
+     * The text of the cells. A row whose line ran on to the next by itself ([TerminalEmulator.wrapAt]), or that
+     * [joins] says does (how it ends, as [RowEnd]), joins it as one line; any other row is a line of its own, with the
+     * blanks at its end left out. Rows a repaint drew can't be
      * told apart (herdr places each of them), so a line it wrapped comes out as one line per row. A wide glyph counts
      * once, and an image's placeholder as a space.
      */
-    fun text(emu: TerminalEmulator): String = buildString {
+    fun text(emu: TerminalEmulator, joins: Map<Int, Byte> = emptyMap()): String = buildString {
         for (row in start.row..end.row) {
             if (row !in 0 until emu.rows) continue
             val range = columns(row, emu.cols) ?: continue
-            val ending = emu.wrapAt(row)
+            val ending = emu.wrapAt(row).takeIf { it != RowEnd.LINE } ?: joins[row] ?: RowEnd.LINE
             val runsOn = row < end.row && ending != RowEnd.LINE && range.last == emu.cols - 1
             val line = buildString {
                 for (x in range) {
@@ -131,3 +132,18 @@ data class TerminalSelection(val start: Cell, val end: Cell) {
  * of which can be out of the [visibleTop]..[visibleBottom] the view shows it in, and the [endX] of its end.
  */
 data class SelectionPlace(val top: Float, val bottom: Float, val endX: Float, val visibleTop: Float, val visibleBottom: Float)
+
+/**
+ * A selection taken away from the terminal to be copied: the [selection] on the [screen] that held it, which nothing
+ * changes any more. Its text can wait for the pane's unwrapped text to tell where lines ran on ([UnwrappedJoins]).
+ */
+class SelectionCopy(val screen: TerminalEmulator, val selection: TerminalSelection) {
+    /** Whether a row of it could have run on to the next one: only then can a read change the text. */
+    val couldJoin: Boolean get() = (selection.start.row until selection.end.row).any {
+        screen.wrapAt(it) == RowEnd.LINE && UnwrappedJoins.couldRunOn(screen, it)
+    }
+
+    /** The highlighted text, its rows joined where they ran on by themselves or, without doubt, [read] says so. */
+    fun text(read: String? = null): String =
+        selection.text(screen, read?.let { UnwrappedJoins.joins(screen, selection, it) }.orEmpty())
+}
