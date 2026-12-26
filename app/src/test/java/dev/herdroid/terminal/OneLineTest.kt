@@ -100,6 +100,15 @@ class OneLineTest {
         assertEquals("01234567 9 next one", OneLine.text(emu, selection, mapOf(0 to RowEnd.WRAPPED)))
     }
 
+    /** As found on the device: a space in the last column, and one starting the row after a full one. */
+    @Test fun spacesAtBothSidesOfAWrapSurviveTheRead() {
+        val line = "run: git commit -m \"Keep the spaces at a wrap a b c d e f g h i j k l m n o p q r s t u v w x y z and more words here\"  --verbose"
+        val emu = screen(line.take(56), line.drop(56).take(56), line.drop(112), "")
+        // Down to the prompt's row, which Core's read leaves out while it is blank.
+        val selection = TerminalSelection.of(emu, Cell(0, 0), Cell(3, 40))
+        assertEquals(line, OneLine.text(emu, selection, UnwrappedJoins.joins(emu, selection, line).orEmpty()))
+    }
+
     @Test fun commandsTheTerminalWrappedComeOutAsTheyWere() {
         val words = listOf("git", "commit", "-m", "'fix", "the", "bug'", "&&", "rm", "-rf", "build", "docker", "run", "--rm", "-v", "/tmp/a:/b", "x", "-it")
         for (seed in 1..2000) {

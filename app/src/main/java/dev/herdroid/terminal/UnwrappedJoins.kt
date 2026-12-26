@@ -60,9 +60,11 @@ object UnwrappedJoins {
         if (last <= first) return emptyMap()
         val wrapped = wrap(read, emu.cols)
         fun screenRow(y: Int) = emu.rowText(y).trimEnd()
+        // Core leaves out the blank rows under the last text: past its end, a blank row matches.
         fun matches(at: Int, from: Int, to: Int) = (from..to).all { y ->
             val i = at + (y - first)
-            i in wrapped.indices && wrapped[i].text.trimEnd() == screenRow(y)
+            if (i >= wrapped.size) i > 0 && screenRow(y).isEmpty()
+            else i >= 0 && wrapped[i].text.trimEnd() == screenRow(y)
         }
         var candidates = (wrapped.indices).filter { matches(it, first, last) }
         var above = first
