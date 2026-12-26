@@ -195,6 +195,84 @@ class TerminalViewSelectionTest {
         assertEquals(0f, x - x)
     }
 
+    @Test fun aHeldScreenTallerThanTheViewOnceTheKeyboardOpensCanBeMovedOver() {
+        view.setFontSize(TerminalView.MAX_FONT_SP, notify = false)
+        frame(*Array(10) { "row $it" })
+        longPress(2, 0)
+        // The keyboard takes the bottom of the window: the view shrinks, the held screen doesn't.
+        view.layoutParams = view.layoutParams.apply { height = 200 }
+        view.requestLayout()
+        idle(100)
+        assertEquals(200, view.height)
+        // The selection stays in view, at the top.
+        assertEquals(0, view.cellAt(10f, 5f).second)
+        assertTrue("the last row is out of view", view.cellAt(10f, 190f).second < 9)
+        drag(390f, 180f, 0f, -400f)
+        assertEquals("dragged up to its last row", 9, view.cellAt(10f, 190f).second)
+        drag(390f, 20f, 0f, 400f)
+        assertEquals("and back to its top", 0, view.cellAt(10f, 5f).second)
+        assertEquals("row", view.selectedText())
+        assertNothingReachedThePane()
+        assertEquals("nothing to tell: the screen moved", 0, held)
+        view.clearSelection()
+        idle(100)
+        // Selected on the last row, it shows that row, and the handle's touch area stays inside the view.
+        view.selectWordAt(0, 9)
+        idle(100)
+        assertEquals(9, view.cellAt(10f, 190f).second)
+        view.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888)))
+        assertTrue(view.systemGestureExclusionRects.isNotEmpty())
+        assertTrue(view.systemGestureExclusionRects.all { it.top >= 0 && it.bottom <= 200 })
+        view.clearSelection()
+        idle(100)
+        assertEquals("live again, it fits the view", 0, view.cellAt(10f, 5f).second)
+    }
+
+    @Test fun aHandleDraggedOnAHeldScreenTallerThanTheViewGoesWhereTheFingerIs() {
+        view.setFontSize(TerminalView.MAX_FONT_SP, notify = false)
+        frame(*Array(10) { "row $it" })
+        val rowH = cellHeight
+        val colW = cellWidth
+        val r = 11f * view.resources.displayMetrics.density
+        // Rows 0 and 1, which the helpers measure by, go out of view: the end handle from the end's own row.
+        fun handle(): Pair<Float, Float> {
+            val end = view.selection!!.end
+            val bottom = (0 until view.height).lastOrNull { view.cellAt(0f, it.toFloat()).second == end.row }?.plus(1) ?: view.height
+            // Under the bottom edge, its touch area is still inside the view.
+            return (end.col + 1) * colW + r to minOf(bottom + r, view.height - 4f)
+        }
+        view.layoutParams = view.layoutParams.apply { height = (rowH * 5).toInt() }
+        view.requestLayout()
+        idle(100)
+        view.selectWordAt(0, 5)
+        idle(100)
+        val (x, y) = handle()
+        drag(x, y, 0f, rowH)
+        assertEquals("one row down, not run away with the screen", 6, view.selection!!.end.row)
+        val (x2, y2) = handle()
+        drag(x2, y2, 0f, rowH)
+        assertEquals(7, view.selection!!.end.row)
+        assertNothingReachedThePane()
+    }
+
+    @Test fun aHeldScreenDoesNotMoveToBlankRowsBelowItsText() {
+        view.setFontSize(TerminalView.MAX_FONT_SP, notify = false)
+        frame("one", "two", "three")
+        longPress(0, 2)
+        // Room for two rows.
+        val h = (cellHeight * 2).toInt()
+        view.layoutParams = view.layoutParams.apply { height = h }
+        view.requestLayout()
+        idle(100)
+        assertEquals(h, view.height)
+        assertEquals("the selection in view", 2, view.cellAt(10f, h - 2f).second)
+        assertEquals(1, view.cellAt(10f, 2f).second)
+        drag(390f, h - 5f, 0f, -400f)
+        assertEquals("no further than the last row with text", 2, view.cellAt(10f, h - 2f).second)
+        drag(390f, 5f, 0f, 400f)
+        assertEquals(0, view.cellAt(10f, 2f).second)
+    }
+
     @Test fun aTapOutsideEndsItAndATapInsideKeepsIt() {
         longPress(9, 0)
         tap(10, 0)

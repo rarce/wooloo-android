@@ -196,6 +196,12 @@ class TerminalView(
     /** Input after some that was dropped, in the same turn of the main thread: the rest of the same edit. */
     private var dropping = false
     private val stopDropping = Runnable { dropping = false; resetInputContext(force = true) }
+    /**
+     * The row a held screen taller than the view keeps in sight: the selection's end when it was made or the
+     * view last changed size. Not each handle move, or the screen would slide under the finger dragging it.
+     */
+    private var heldInSight = 0
+
     /** This gesture already told that it couldn't scroll ([TerminalViewListener.onScrollHeld]). */
     private var toldHeld = false
 
@@ -240,6 +246,7 @@ class TerminalView(
         }
         val emu = held ?: return
         val word = TerminalSelection.wordAt(emu, Cell(row, col))
+        heldInSight = word.end.row
         pressedCell = Cell(row.coerceIn(0, emu.rows - 1), col.coerceIn(0, emu.cols - 1))
         pressedWord = word
         selection = word
@@ -452,6 +459,7 @@ class TerminalView(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        selection?.let { heldInSight = it.end.row }
         recomputeGrid()
         restoreInputFocus()
     }
@@ -523,6 +531,8 @@ class TerminalView(
             panX = WideContent.clamp(panX, shown, available)
             updatePanY(emu, scale)
             canvas.save()
+            // A held screen can be taller than the view (rotated, or the keyboard opened): nothing past its edges.
+            canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
             if (panX > 0f || shown > available) {
                 canvas.clipRect(paddingLeft.toFloat(), 0f, paddingLeft + available, height.toFloat())
             }
@@ -613,9 +623,12 @@ class TerminalView(
         val half = handleTouch / 2
         var left = cx - half
         var right = cx + half
+        var top = cy - half
+        var bottom = cy + half
         if (left < 0f) { right -= left; left = 0f }
         if (right > width) { left -= right - width; right = width.toFloat() }
-        out.set(left.toInt(), (cy - half).toInt(), right.toInt(), (cy + half).toInt())
+        if (bottom > height) { top -= bottom - height; bottom = height.toFloat() }
+        out.set(left.toInt(), top.toInt(), right.toInt(), bottom.toInt())
     }
 
     private val startArea = Rect()
@@ -711,12 +724,15 @@ class TerminalView(
     /**
      * How far the screen can move up. In control only [coveredBottom] moves it, as far as its last
      * used row needs: blank rows below that may stay under the bar, or a short prompt at the top of
-     * the screen would be pushed out to show them.
+     * the screen would be pushed out to show them. And a held screen taller than the view, which no
+     * longer resizes with it.
      */
     private fun maxPanY(emu: TerminalEmulator, scale: Float): Float {
         val rows = when {
             panWide -> emu.rows
             covered > 0 -> emu.usedRows()
+            // A held screen keeps its size when the view shrinks (the keyboard opens): it moves over the rest.
+            held != null -> maxOf(emu.usedRows(), (selection?.end?.row ?: 0) + 1)
             else -> return 0f
         }
         return WideContent.maxOffset(rows * cellHeight * scale, uncoveredHeight())
@@ -739,9 +755,17 @@ class TerminalView(
         panY = WideContent.follow(panY, emu.rows * rowH, availableHeight(), cursorTop, rowH, margin = edgeWidth)
     }
 
-    /** Where the screen goes over [coveredBottom] by itself, at most [max]. */
-    private fun promptTop(max: Float, scale: Float): Float =
-        shownPrompt?.start?.takeIf { shownPromptOnScreen }?.let { minOf(it * cellHeight * scale, max) } ?: max
+    /**
+     * Where the screen goes over [coveredBottom] by itself, at most [max]. A held one taller than the
+     * view: its top, or as far as the selection's end and its handle need to be in view.
+     */
+    private fun promptTop(max: Float, scale: Float): Float {
+        if (held != null && covered == 0) {
+            val handle = handleRadius + handleTouch / 2
+            return ((heldInSight + 1) * cellHeight * scale + handle - uncoveredHeight()).coerceIn(0f, max)
+        }
+        return shownPrompt?.start?.takeIf { shownPromptOnScreen }?.let { minOf(it * cellHeight * scale, max) } ?: max
+    }
 
     /** Fades over the top or bottom edge of the [availableH] pixels in view while rows are hidden there. */
     private fun drawTallIndicators(canvas: Canvas, max: Float, availableH: Float) {
