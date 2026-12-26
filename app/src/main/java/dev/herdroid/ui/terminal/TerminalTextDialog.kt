@@ -100,7 +100,8 @@ internal fun TerminalHistoryDialog(
     LaunchedEffect(attempt) {
         error = null
         try {
-            text = load().getOrThrow().trimEnd().lines().takeLast(HistoryLines).joinToString("\n")
+            // Without the empty rows of a screen that isn't full yet (classic reads them too).
+            text = load().getOrThrow().trimEnd().lines().dropWhile { it.isBlank() }.takeLast(HistoryLines).joinToString("\n")
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { error = "Couldn't read the history: ${e.message ?: "no answer"}" }
     }

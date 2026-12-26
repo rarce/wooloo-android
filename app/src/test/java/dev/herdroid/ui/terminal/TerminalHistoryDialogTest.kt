@@ -42,7 +42,7 @@ class TerminalHistoryDialogTest {
         var attempts = 0
         compose.setContent {
             TerminalHistoryDialog(40, fullScreen = false, load = {
-                if (attempts++ == 0) Result.failure(java.io.IOException("timed out")) else Result.success("older\nlines")
+                if (attempts++ == 0) Result.failure(java.io.IOException("timed out")) else Result.success("\n  \n\nolder\nlines\n\n")
             }, onDismiss = {})
         }
         compose.waitForIdle()
