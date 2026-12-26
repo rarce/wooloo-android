@@ -23,6 +23,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
@@ -49,6 +51,7 @@ import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
 import dev.herdroid.terminal.TerminalView
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -885,6 +888,429 @@ class QuickAnswersResizeTest {
         assertTrue(onScreen("Yes"))
     }
 
+    // ---- A selection holding the screen -----------------------------------------------------
+
+    private fun select(text: String) {
+        compose.runOnIdle { terminal().selectWordAt(2, drawnRow(text)) }
+        compose.waitForIdle()
+    }
+
+    private fun endSelection() {
+        compose.runOnIdle { terminal().clearSelection() }
+        compose.waitForIdle()
+    }
+
+    @Test fun aSelectionHidesTheAnswersMovingNothingAndTheyWaitWhenBack() {
+        show(BashPrompt)
+        height = 480.dp
+        settle()
+        val bar = covered
+        val top = rowAt(6f)
+        select("touch made")
+        settle(200)
+        assertEquals(emptyList<String>(), texts())
+        compose.onNodeWithText("Copy").assertExists()
+        assertEquals("the held screen stays where it was", top, rowAt(6f))
+        endSelection()
+        assertEquals(4, texts().size)
+        assertEquals(bar, covered)
+        assertEquals(top, rowAt(6f))
+        // The same question, but back in view: a tap at once doesn't count.
+        compose.onNodeWithText("No").performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), shell.input.toList())
+        compose.readQuestion()
+        compose.onNodeWithText("No").performClick()
+        settle(200)
+        assertSent("4")
+    }
+
+    @Test fun aQuestionThatCameWhileHeldWaitsFromWhenItIsShown() {
+        show(null)
+        select("work on it 1")
+        shell.prompt = BashPrompt
+        settle()
+        assertEquals("not over the held screen", emptyList<String>(), texts())
+        endSelection()
+        assertEquals(4, texts().size)
+        compose.onNodeWithText("No").performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), shell.input.toList())
+        compose.readQuestion()
+        compose.onNodeWithText("No").performClick()
+        settle(200)
+        assertSent("4")
+    }
+
+    @Test fun keysForAPromptThatChangedUnderTheSelectionAreNotSent() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = LongQuestion
+        settle()
+        compose.runOnIdle { terminal().sendText("1") }
+        settle(200)
+        compose.onNodeWithText("The prompt changed, so nothing was sent.").assertExists()
+        assertEquals(emptyList<String>(), shell.input.toList())
+        assertFalse(terminal().selecting)
+    }
+
+    @Test fun backEndsTheSelection() {
+        show(BashPrompt)
+        select("touch made")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertFalse(terminal().selecting)
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
+    private fun selectionInput() = shell.records.filter { "terminal.input" in it || "terminal.mouse" in it || "terminal.scroll" in it }
+
+    private fun assertNothingSentFor(what: String) {
+        assertEquals(what, emptyList<String>(), shell.input.toList())
+        compose.onNodeWithText("The prompt changed, so nothing was sent.").assertExists()
+        assertFalse(terminal().selecting)
+    }
+
+    @Test fun enterIsNotSentWhenTheFocusMovedUnderTheSelection() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = Prompt(BashPrompt.header, BashPrompt.labels, focus = 1)
+        settle()
+        compose.runOnIdle { terminal().sendSpecial(dev.herdroid.terminal.SpecialKey.ENTER) }
+        settle(200)
+        assertNothingSentFor("held, 1 had the focus; live, 2 has it")
+    }
+
+    @Test fun theNoticeComesBackWhileTypingIsStillDroppedAfterItWent() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = Prompt(BashPrompt.header, BashPrompt.labels, focus = 1)
+        settle()
+        val notice = "The prompt changed, so nothing was sent."
+        var shown = 0
+        var up = false
+        // Typing on, never 500 ms apart, for longer than a notice stays.
+        repeat(40) {
+            compose.runOnIdle { terminal().sendText("x") }
+            run(150) {
+                val now = compose.onAllNodesWithText(notice).fetchSemanticsNodes().isNotEmpty()
+                if (now && !up) shown++
+                up = now
+            }
+        }
+        assertEquals(emptyList<String>(), shell.input.toList())
+        assertEquals("one notice, then another once it went", 2, shown)
+    }
+
+    /** Rows [from] to [to] of the screen it holds, selected whole. */
+    private fun selectRows(from: Int, to: Int) {
+        compose.runOnIdle { terminal().selectWordAt(2, from) }
+        compose.runOnIdle {
+            val view = terminal()
+            val held = TerminalView::class.java.getDeclaredField("held").apply { isAccessible = true }.get(view) as dev.herdroid.terminal.TerminalEmulator
+            TerminalView::class.java.getDeclaredField("selection").apply { isAccessible = true }
+                .set(view, dev.herdroid.terminal.TerminalSelection.of(held, dev.herdroid.terminal.Cell(from, 0), dev.herdroid.terminal.Cell(to, held.cols - 1)))
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun nothingTypedReachesTheTerminalUnderTheHistoryView() {
+        show(null)
+        settle()
+        select("work on it 1")
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(300)
+        compose.onNodeWithText("Select from history").performClick()
+        settle(300)
+        compose.onNodeWithText("Select from history").assertExists()
+        assertFalse("the view takes no input under it", terminal().inputEnabled)
+        compose.onNodeWithText("Close").performClick()
+        settle(300)
+        assertTrue(terminal().inputEnabled)
+    }
+
+    @Test fun copyAsOneLineShowsAndCopiesTheTerminalsOwnWrapsAsTheyWere() {
+        show(null)
+        settle()
+        val cols = sizes.last().first
+        // Broken at the edge right after a space: by the look of it, a program's break, which drops the space.
+        val line = "x".repeat(cols - 2) + "a b" + "c".repeat(5)
+        shell.output = listOf(line.take(cols), line.drop(cols))
+        settle()
+        shell.read = (shell.drawn.take(drawnRow(line.take(cols))) + line).joinToString("\n")
+        // The pane's text is read over the API bridge.
+        HerdrConnection::class.java.getDeclaredField("api").apply { isAccessible = true }
+            .set(connection, dev.herdroid.herdr.HerdrApi({ shell.exec("herdr remote-api-bridge") }, "default", null))
+        selectRows(drawnRow(line.take(cols)), drawnRow(line.take(cols)) + 1)
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(1_200)
+        compose.onNodeWithText(line).assertExists()
+        compose.onNodeWithText("Copy as one line").performClick()
+        settle(300)
+        val clip = compose.activity.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
+        assertEquals(line, clip)
+    }
+
+    /** Four full rows, by the look of them one line run on: what Copy as one line shows of them. */
+    private fun oneLinePreviewOfLongRows(read: Boolean): Pair<String, List<String>> {
+        show(null)
+        settle()
+        val cols = sizes.last().first
+        val line = (0 until 4 * cols).map { "abcdefghij"[it % 10] }.joinToString("").chunked(7).joinToString(" ").take(4 * cols)
+        shell.output = line.chunked(cols)
+        settle()
+        if (read) {
+            shell.read = (shell.drawn.take(drawnRow(line.take(cols))) + line).joinToString("\n")
+            HerdrConnection::class.java.getDeclaredField("api").apply { isAccessible = true }
+                .set(connection, dev.herdroid.herdr.HerdrApi({ shell.exec("herdr remote-api-bridge") }, "default", null))
+        }
+        selectRows(drawnRow(line.take(cols)), drawnRow(line.take(cols)) + 3)
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(1_200)
+        val texts = compose.onAllNodes(hasText("abcdefg", substring = true)).fetchSemanticsNodes()
+            .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }.map { it.text }
+        return line to texts
+    }
+
+    /** Rows that ended short of the edge, as an agent breaks a command itself: no read, and still a guess. */
+    @Test fun aLongOneLineOfRowsThatEndedThemselvesShowsWhole() {
+        show(null)
+        settle()
+        val rows = List(4) { "step-$it --flag value-$it && echo part-$it of the command" }
+        shell.output = rows
+        settle()
+        selectRows(drawnRow(rows[0]), drawnRow(rows[3]))
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(1_200)
+        val texts = compose.onAllNodes(hasText("step-0", substring = true)).fetchSemanticsNodes()
+            .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }.map { it.text }
+        assertTrue(texts.toString(), texts.any { "step-0" in it && "step-3" in it && " … " !in it && it.length > 143 })
+    }
+
+    @Test fun aLongOneLineThatIsAGuessShowsWhole() {
+        val (line, texts) = oneLinePreviewOfLongRows(read = false)
+        assertTrue("${line.length}", line.length > 143)
+        assertTrue(texts.toString(), texts.any { "abcdefg" in it && " … " !in it && it.length > 143 })
+    }
+
+    @Test fun aLongOneLineTheReadSettledShowsItsEnds() {
+        val (line, texts) = oneLinePreviewOfLongRows(read = true)
+        assertTrue(texts.toString(), line.take(70) + " … " + line.takeLast(70) in texts)
+    }
+
+    @Test fun aDigitIsNotSentWhenTheOptionsChangedUnderTheSamePrompt() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = Prompt(BashPrompt.header, listOf("Yes", "No"))
+        settle()
+        compose.runOnIdle { terminal().sendText("2") }
+        settle(200)
+        assertNothingSentFor("held, 2 always allows; live, 2 is No")
+    }
+
+    @Test fun aDigitIsNotSentWhenThePromptWasAnsweredAndAskedAgain() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = null
+        settle()
+        status(AgentStatus.WORKING)
+        shell.prompt = BashPrompt
+        status(AgentStatus.BLOCKED)
+        compose.runOnIdle { terminal().sendText("1") }
+        settle(200)
+        assertNothingSentFor("the same prompt, asked again")
+    }
+
+    @Test fun withoutAPromptTypingAfterASelectionGoesWhileOutputStreams() {
+        show(null)
+        select("work on it 1")
+        for (i in 1..6) { shell.output = List(i) { "streamed line $it" }; run(100) {} }
+        settle(200)
+        compose.runOnIdle { terminal().sendText("x") }
+        settle(200)
+        assertSent("x")
+        assertFalse(terminal().selecting)
+    }
+
+    @Test fun aDoubleTapOnCopyDoesNotReachTheTerminal() {
+        show(BashPrompt)
+        select("touch made")
+        settle(300)
+        val root = compose.activity.window.decorView
+        val copy = compose.onNodeWithText("Copy").fetchSemanticsNode().boundsInWindow
+        val before = selectionInput().size
+        fun tap() = compose.runOnUiThread {
+            val t = android.os.SystemClock.uptimeMillis()
+            root.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, copy.center.x, copy.center.y, 0))
+            root.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 30, android.view.MotionEvent.ACTION_UP, copy.center.x, copy.center.y, 0))
+        }
+        tap()
+        run(100) {}
+        assertFalse(terminal().selecting)
+        tap()
+        run(500) {}
+        val imm = compose.activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        assertEquals("no click, no keys", emptyList<String>(), selectionInput().drop(before))
+        assertFalse("the keyboard", shadowOf(imm).isSoftInputVisible)
+    }
+
+    @Test fun theComposerOpeningEndsTheSelection() {
+        show(BashPrompt)
+        select("touch made")
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Compose prompt"))).performClick()
+        compose.waitForIdle()
+        assertFalse(terminal().selecting)
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
+    @Test fun thePaneClosingEndsTheSelectionAndABriefDropKeepsIt() {
+        show(BashPrompt)
+        select("touch made")
+        val opens = shell.opens
+        shell.drop()
+        await { run(50) {}; shell.opens > opens }
+        settle()
+        assertTrue("a brief drop keeps it", terminal().selecting)
+        shell.close("pane exited")
+        settle()
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
+    /** Core behind the connection from now on, with the lines of each terminal.read it got. */
+    private fun coreReads(): List<Int> {
+        val asked = java.io.ByteArrayOutputStream()
+        // A reply for each request on the channel, whichever it is.
+        val reply = (1..10).joinToString("") { """{"jsonrpc":"2.0","id":$it,"result":{"text":"the screen","complete":true,"how":"screen"}}""" + "\n" }
+        val core = object : RemoteShell {
+            override val isConnected = true
+            override fun close() = Unit
+            override suspend fun exec(command: String) = object : CommandChannel {
+                override val stdout = reply.byteInputStream()
+                override val stderr = byteArrayOf().inputStream()
+                override val stdin = asked
+                override val isOpen = true
+                override fun close() = Unit
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        (HerdrConnection::class.java.getDeclaredField("_core").apply { isAccessible = true }.get(connection) as MutableStateFlow<dev.herdroid.herdr.CoreSession?>)
+            .value = dev.herdroid.herdr.CoreSession(core, "mobile")
+        return object : AbstractList<Int>() {
+            fun all() = Regex(""""method":"terminal.read".*?"lines":(\d+)""").findAll(asked.toString()).map { it.groupValues[1].toInt() }.toList()
+            override val size get() = all().size
+            override fun get(index: Int) = all()[index]
+        }
+    }
+
+    private fun copyRecentOutput() {
+        select("work on it 1")
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(300)
+        compose.onNodeWithText("Copy recent output (400 lines)").performClick()
+        await { run(50) {}; compose.onAllNodesWithText("Copied", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(300)
+    }
+
+    @Test fun recentOutputHasItsHistoryOnlyOnThePrimaryScreen() {
+        show(null)
+        settle()
+        // Its first paint in, in real time.
+        Thread.sleep(1_100)
+        val reads = coreReads()
+        copyRecentOutput()
+        assertEquals(listOf(400), reads.toList())
+        shell.alternate = true
+        settle()
+        copyRecentOutput()
+        assertEquals("a full-screen program: its screen alone, not to scroll it", listOf(400, 0), reads.toList())
+    }
+
+    /** On a large attach, a full-screen program's switch can come in a later frame of the first paint. */
+    @Test fun recentOutputRightAfterThePaneOpensHasNoHistory() {
+        show(null)
+        settle()
+        // The first stream's paint long in: what counts is the new one's.
+        Thread.sleep(1_100)
+        val opens = shell.opens
+        shell.drop()
+        await { run(20) {}; shell.opens > opens && frameArrived() }
+        // Only now: with Core there already, the pane would reopen through it.
+        val reads = coreReads()
+        copyRecentOutput()
+        assertEquals("its first paint may not be all in", listOf(0), reads.toList())
+        // In real time, which the pane's first paint is given.
+        Thread.sleep(1_100)
+        settle(200)
+        copyRecentOutput()
+        assertEquals(listOf(0, 400), reads.toList())
+    }
+
+    @Test fun recentOutputOfAPaneNotShownYetHasNoHistory() {
+        show(null)
+        settle()
+        // Long enough that only its state tells it isn't shown.
+        Thread.sleep(1_100)
+        select("work on it 1")
+        shell.stalled = true
+        val opens = shell.opens
+        shell.drop()
+        await { run(50) {}; terminal().selecting && shell.opens == opens }
+        settle(500)
+        val reads = coreReads()
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(300)
+        compose.onNodeWithText("Copy recent output (400 lines)").performClick()
+        await { run(50) {}; reads.isNotEmpty() }
+        settle(300)
+        assertEquals("what the pane shows isn't known", listOf(0), reads.toList())
+    }
+
+    private fun boxes(vararg ticked: Int) = Prompt(listOf("─".repeat(40), " Which ones?"),
+        listOf("Red", "Blue", "Green", "Type something").mapIndexed { i, label -> "[${if (i + 1 in ticked) "✔" else " "}] $label" },
+        footer = listOf("      Submit", "", " esc to cancel"))
+
+    /** The answers are gone while a selection holds the screen, and so is what watches their holds. */
+    @Test fun aBoxTickedJustBeforeASelectionLeavesTheNextTickFree() {
+        show(boxes())
+        compose.onNodeWithText("Red").performClick()
+        run(150) {}
+        shell.prompt = boxes(1)
+        run(150) {}
+        select("Which ones?")
+        compose.onNodeWithText("Copy").assertExists()
+        run(300) {}
+        compose.runOnIdle { terminal().clearSelection() }
+        // Back in view, the answers wait as for a new question.
+        settle(700)
+        compose.onNodeWithText("Blue").performClick()
+        settle(300)
+        assertEquals(listOf("1", "2"), shell.input.toList())
+        compose.onNodeWithText("The prompt changed, so nothing was sent.").assertDoesNotExist()
+    }
+
+    /** A tap on answers that changed, and input dropped in the same frame: one notice. */
+    @Test fun aDropAndARefusedTapInTheSameFrameSayItOnce() {
+        show(boxes())
+        compose.mainClock.autoAdvance = false
+        // The boxes change on screen; the answers still show them as they were.
+        shell.prompt = boxes(2)
+        await { frameArrived() && terminal().model.screenText().contains("[✔] Blue") }
+        val submit = compose.onNodeWithText("Submit").fetchSemanticsNode()
+        compose.runOnUiThread {
+            submit.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
+            terminal().listener!!.onInputDropped()
+        }
+        compose.mainClock.autoAdvance = true
+        val notice = "The prompt changed, so nothing was sent."
+        // Each one shown, even right after another.
+        val shown = mutableSetOf<Int>()
+        repeat(80) {
+            run(150) { compose.onAllNodesWithText(notice).fetchSemanticsNodes().forEach { shown += it.id } }
+        }
+        assertEquals(emptyList<String>(), shell.input.toList())
+        assertEquals(1, shown.size)
+    }
+
     /** The sheet closed as its space did, for this terminal. */
     @Test fun boxesDroppedOnTheWayHereAreTold() {
         show(BashPrompt)
@@ -911,7 +1337,7 @@ class QuickAnswersResizeTest {
     }
 
     class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4,
-        val footer: List<String> = listOf("", " esc to cancel"))
+        val footer: List<String> = listOf("", " esc to cancel"), val focus: Int = 0)
 
     private companion object {
         val BashPrompt = Prompt(
@@ -940,16 +1366,37 @@ class QuickAnswersResizeTest {
         private var size = 0 to 0
         @Volatile var drawn = emptyList<String>()
         @Volatile var opens = 0
+        /** A full-screen program is up: its frames switch to the alternate screen. */
+        @Volatile var alternate = false
+            set(value) { field = value; draw() }
+        /** Panes opened from now on draw nothing, as one still opening. */
+        @Volatile var stalled = false
+        /** Output under the work lines, as an agent streams it. */
+        var output = emptyList<String>()
+            set(value) { field = value; draw() }
 
         var prompt: Prompt? = null
             set(value) { field = value; draw() }
 
+        /** What pane.read gives, if anything: the pane's unwrapped text. */
+        @Volatile var read: String? = null
+
         override suspend fun exec(command: String): CommandChannel {
             val channel = DemoChannel()
+            if ("remote-api-bridge" in command) {
+                channel.onInput = { line ->
+                    val text = read
+                    val id = Regex(""""id":("[^"]*"|\d+)""").find(line)?.groupValues?.get(1)
+                    if ("pane.read" in line && text != null && id != null) channel.send("""{"id":$id,"result":{"read":{"text":${JsonPrimitive(text)}}}}""")
+                    channel.end()
+                }
+                return channel
+            }
             val open = Regex("""terminal session (?:control|observe) .*--cols '?(\d+)'? --rows '?(\d+)""").find(command)
             if (open == null) return channel.also { it.end() }
             val pane = if ("p2" in command) "p2" else "p1"
             channel.onInput = { line -> record(line) }
+            if (stalled) return channel
             synchronized(this) {
                 this.channel = channel
                 if (pane == "p2") prompt = null
@@ -987,9 +1434,10 @@ class QuickAnswersResizeTest {
             val channel = channel ?: return
             val lines = ArrayList<String>()
             lines += List(prompt?.above ?: 4) { "> work on it $it" }
+            lines += output
             prompt?.let { p ->
                 val items = p.labels.mapIndexed { i, label ->
-                    listOf((if (i == 0) " ❯ " else "   ") + "${i + 1}. $label") + p.description.takeIf { i < p.labels.lastIndex }.orEmpty()
+                    listOf((if (i == p.focus) " ❯ " else "   ") + "${i + 1}. $label") + p.description.takeIf { i < p.labels.lastIndex }.orEmpty()
                 }
                 lines += p.header
                 val whole = lines.size + items.sumOf { it.size } + 2
@@ -1002,6 +1450,7 @@ class QuickAnswersResizeTest {
             }
             drawn = lines.take(rows)
             val screen = buildString {
+                append(if (alternate) "\u001b[?1049h" else "\u001b[?1049l")
                 append("\u001b[?25l\u001b[0m\u001b[2J")
                 drawn.forEachIndexed { i, line -> append("\u001b[${i + 1};1H").append(line.take(cols)) }
             }

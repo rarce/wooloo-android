@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -80,6 +81,37 @@ class CoreScrollTest {
         controller.scroll(up = true, lines = 3, column = 2, row = 1)
         assertEquals(listOf(Triple(true, 3, 2 to 1)), stream.scrolls)
         assertTrue(stream.sent.isEmpty())
+    }
+
+    @Test(timeout = 10_000) fun aPaneThatClosedIsNotPainted(): Unit = runBlocking {
+        val stream = live()
+        delay(1_100)
+        assertTrue(controller.painted)
+        stream.frames.send(TerminalEvent.Closed("pane exited"))
+        await { controller.state is PaneState.Closed }
+        assertFalse(controller.painted)
+    }
+
+    /** Its first paint counts from its first frame, however long the stream took to bring it. */
+    @Test(timeout = 10_000) fun aFirstFrameLateAfterTheOpenStillWaitsForThePaint(): Unit = runBlocking {
+        controller.onGridSize(80, 24, 8, 16)
+        await { connection.opened.isNotEmpty() }
+        delay(1_100)
+        connection.opened.last().frames.send(TerminalEvent.Frame(1, 80, 24, true, byteArrayOf()))
+        await { controller.state == PaneState.Live }
+        assertFalse(controller.painted)
+    }
+
+    /** It reopens at the pane's new size while it stays Live: what the pane shows waits for its new paint. */
+    @Test(timeout = 10_000) fun aWatchersQuietReopenWaitsForItsPaintAgain(): Unit = runBlocking {
+        live(observe = true)
+        delay(1_100)
+        assertTrue(controller.painted)
+        val opened = connection.opened.size
+        controller.setPaneSize(100, 30)
+        await { connection.opened.size > opened }
+        assertEquals(PaneState.Live, controller.state)
+        assertFalse(controller.painted)
     }
 
     private suspend fun await(condition: () -> Boolean) = withTimeout(3000) {

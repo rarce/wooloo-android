@@ -10,7 +10,12 @@ package dev.herdroid.terminal
  *
  * Not thread-safe by itself; [TerminalModel] guards it with a lock.
  */
-class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
+class TerminalEmulator(
+    cols: Int = 80,
+    rows: Int = 24,
+    /** kitty graphics: images and virtual placements, drawn where their placeholder cells are. */
+    val graphics: KittyGraphics = KittyGraphics(),
+) {
 
     var cols: Int = cols.coerceAtLeast(1); private set
     var rows: Int = rows.coerceAtLeast(1); private set
@@ -21,6 +26,12 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private var bgs = IntArray(this.cols * this.rows)
     private var attrs = IntArray(this.cols * this.rows)
     private var linkIds = IntArray(this.cols * this.rows)
+    /**
+     * Of each row, whether the text written on it ran on to the next row by itself: [RowEnd.WRAPPED], or [RowEnd.PADDED]
+     * when a wide glyph that didn't fit left its last column blank. [RowEnd.LINE] for a line that ended there, and for any
+     * row drawn by placing the cursor, as repaints are: there it can't be told.
+     */
+    private var wraps = ByteArray(this.rows)
 
     /** OSC 8 targets; index+1 is stored per cell (0 means no link). */
     private val links = ArrayList<String>()
@@ -57,8 +68,6 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
     private val apcBuffer = StringBuilder()
     private var apcOverflow = false
 
-    /** kitty graphics: images and virtual placements, drawn where their placeholder cells are. */
-    val graphics = KittyGraphics()
     private val replies = ArrayList<ByteArray>()
     private var utf8Remaining = 0
     private var utf8Codepoint = 0
@@ -93,6 +102,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                 if (saveCursor) cursorX else savedX, if (saveCursor) cursorY else savedY)
             savedX = alternateSavedX; savedY = alternateSavedY
             text = Array(cols * rows) { " " }
+            wraps = ByteArray(rows)
             fgs = IntArray(text.size)
             bgs = IntArray(text.size)
             attrs = IntArray(text.size)
@@ -105,6 +115,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             val height = rows
             cols = saved.cols; rows = saved.rows
             text = saved.text; fgs = saved.fgs; bgs = saved.bgs; attrs = saved.attrs; linkIds = saved.links
+            wraps = ByteArray(rows)
             // Before the resize, which moves both cursors along with their rows.
             cursorX = saved.cursorX; cursorY = saved.cursorY
             alternateSavedX = savedX; alternateSavedY = savedY
@@ -150,6 +161,8 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
                 newLinks[to] = linkIds[from]
             }
         }
+        // Wider or narrower, the rows no longer end where they ran on.
+        wraps = if (c == cols) ByteArray(r) { y -> wraps.getOrElse(y + dropped) { RowEnd.LINE } } else ByteArray(r)
         cols = c; rows = r
         text = newText; fgs = newFg; bgs = newBg; attrs = newAttrs; linkIds = newLinks
         cursorX = cursorX.coerceIn(0, cols - 1)
@@ -186,6 +199,25 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         revision++
     }
 
+    /**
+     * The screen as it is now, to draw and read while this one goes on taking frames: its cells, links and
+     * cursor. Its images are this one's, so one deleted meanwhile is gone from both. Nothing should feed it.
+     */
+    fun copy(): TerminalEmulator = TerminalEmulator(cols, rows, graphics).also {
+        it.text = text.copyOf()
+        it.fgs = fgs.copyOf()
+        it.bgs = bgs.copyOf()
+        it.attrs = attrs.copyOf()
+        it.linkIds = linkIds.copyOf()
+        it.links.addAll(links)
+        it.wraps = wraps.copyOf()
+        it.cursorX = cursorX
+        it.cursorY = cursorY
+        it.cursorVisible = cursorVisible
+        it.cursorShape = cursorShape
+        it.revision = revision
+    }
+
     // ---- Cell accessors for renderers -------------------------------------------------
 
     fun textAt(x: Int, y: Int): String = text[y * cols + x]
@@ -197,6 +229,9 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         val id = linkIds[y * cols + x]
         return if (id == 0) null else links.getOrNull(id - 1)
     }
+
+    /** How row [y] ends: [RowEnd.LINE], [RowEnd.WRAPPED] or [RowEnd.PADDED]; see [wraps]. */
+    fun wrapAt(y: Int): Byte = if (y in 0 until rows) wraps[y] else RowEnd.LINE
 
     fun rowText(y: Int): String = buildString {
         for (x in 0 until cols) {
@@ -352,7 +387,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         when (cp) {
             0x1B -> { state = State.ESCAPE }
             0x0D -> { cursorX = 0; pendingWrap = false }
-            0x0A, 0x0B, 0x0C -> lineFeed()
+            0x0A, 0x0B, 0x0C -> { wraps[cursorY] = RowEnd.LINE; lineFeed() }
             0x08 -> { if (cursorX > 0) cursorX--; pendingWrap = false }
             0x09 -> { cursorX = minOf(cols - 1, (cursorX / 8 + 1) * 8); pendingWrap = false }
             0x07, 0x00, 0x0E, 0x0F -> Unit
@@ -438,6 +473,7 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
             return
         }
         if (pendingWrap) {
+            wraps[cursorY] = RowEnd.WRAPPED
             cursorX = 0
             lineFeed()
             pendingWrap = false
@@ -445,9 +481,12 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         if (width == 2 && cursorX == cols - 1) {
             // A wide glyph doesn't fit in the last column: wrap first.
             writeCell(cursorX, cursorY, " ")
+            wraps[cursorY] = RowEnd.PADDED
             cursorX = 0
             lineFeed()
         }
+        // Printed on again (a progress line, a redraw by cursor), the row ends as it did, unless it wraps anew.
+        wraps[cursorY] = RowEnd.LINE
         val index = cursorY * cols + cursorX
         writeCell(cursorX, cursorY, String(Character.toChars(cp)))
         lastPrintedIndex = index
@@ -512,12 +551,15 @@ class TerminalEmulator(cols: Int = 80, rows: Int = 24) {
         System.arraycopy(bgs, from * cols, bgs, to * cols, cols)
         System.arraycopy(attrs, from * cols, attrs, to * cols, cols)
         System.arraycopy(linkIds, from * cols, linkIds, to * cols, cols)
+        wraps[to] = wraps[from]
     }
 
     private fun clearRow(y: Int) = clearRegion(y * cols, (y + 1) * cols)
 
     /** Clears [start, end) using the current background, as terminals do for erase ops. */
     private fun clearRegion(start: Int, end: Int) {
+        // A row erased to its end no longer runs on.
+        for (y in start / cols until (end + cols - 1) / cols) if ((y + 1) * cols <= end && y < rows) wraps[y] = RowEnd.LINE
         for (i in start until end) {
             text[i] = " "
             fgs[i] = Color.DEFAULT
@@ -781,4 +823,14 @@ object Color {
     fun isRgb(c: Int) = c and TAG_MASK == RGB
     fun index(c: Int) = c and 0xFF
     fun rgbValue(c: Int) = c and 0xFFFFFF
+}
+
+/** How a row of the screen ends ([TerminalEmulator.wrapAt]). */
+object RowEnd {
+    /** The line ended there, or that can't be told. */
+    const val LINE: Byte = 0
+    /** The text ran on to the next row by itself. */
+    const val WRAPPED: Byte = 1
+    /** The same, for a wide glyph that didn't fit: the row's last column is blank, and no part of the text. */
+    const val PADDED: Byte = 2
 }

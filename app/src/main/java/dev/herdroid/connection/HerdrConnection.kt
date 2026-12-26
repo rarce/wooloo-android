@@ -300,10 +300,27 @@ class HerdrConnection(
     suspend fun zoomPane(paneId: String): Result<Unit> =
         action { zoomPane(paneId); Unit }
 
-    suspend fun readPane(paneId: String, lines: Int = 400): Result<String> {
-        if (api != null) return action { readPane(paneId, lines = lines) }
+    /**
+     * The pane's text: on classic herdr its last [lines] lines; on Core only its screen, because Core reads the history
+     * of a full-screen program by scrolling it, and nothing here knows what the pane is showing. [readPaneText] reads
+     * history on Core when the caller knows it can.
+     */
+    suspend fun readPane(paneId: String, lines: Int = 400): Result<String> =
+        readPaneText(paneId, lines, onPrimaryScreen = { false }).map { it.text }
+
+    /**
+     * The pane's text with what is known of it. The app never scrolls a program to read it: on Core, history is asked
+     * for only if [onPrimaryScreen], checked right before the read, says the pane isn't on the alternate screen (where
+     * Core reads by scrolling the program). Whatever doesn't know must say false. Left: a program switching screens in
+     * the moment between that check and Core's read.
+     */
+    suspend fun readPaneText(paneId: String, lines: Int, onPrimaryScreen: () -> Boolean): Result<PaneText> {
+        if (api != null) return action { PaneText(readPane(paneId, lines = lines), asked = lines) }
         val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
-        val result = runCatching { coreSession.read(paneId, lines) }
+        val result = runCatching {
+            coreSession.readText(paneId) { if (lines > 0 && onPrimaryScreen()) lines else 0 }
+                .let { PaneText(it.text, it.asked, it.complete, it.how, it.why, core = true) }
+        }
         result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         return result
     }
@@ -322,7 +339,7 @@ class HerdrConnection(
         if (api != null) use(PaneKeys { input, _ -> action { sendText(paneId, input); Unit } })
         else coreAction {
             keys(paneId) { keys ->
-                use(PaneKeys({ lines -> probe { keys.look(lines).let { PaneLook(it.text, it.turn, it.blocked, it.working) } } }) { input, answers ->
+                use(PaneKeys({ _ -> probe { keys.look().let { PaneLook(it.text, it.turn, it.blocked, it.working) } } }) { input, answers ->
                     probe { keys.press(input, answers) }
                 }).getOrThrow()
             }
@@ -1042,3 +1059,16 @@ internal suspend fun readHostProbe(shell: RemoteShell, command: String, timeoutM
 /** Whether the server refused a message because the agent asks something. */
 internal fun Throwable.isAgentAsking(): Boolean =
     (this is HerdrApiException && code == "agent_blocked") || (this is CoreRpcException && kind == "blocked")
+
+/**
+ * A pane's text as read: [asked] lines of history were asked for (0: the screen alone). Only Core says the rest:
+ * [complete] false when part of it may be missing, [how] "screen", "history" or "stitched", [why] why only the screen.
+ */
+data class PaneText(
+    val text: String,
+    val asked: Int,
+    val complete: Boolean? = null,
+    val how: String? = null,
+    val why: String? = null,
+    val core: Boolean = false,
+)

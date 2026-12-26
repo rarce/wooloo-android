@@ -62,6 +62,24 @@ class TerminalModel {
 
     /** The prompt on the screen as it is now. Set with every frame, holding [lock]. */
     var prompt: PromptPlace? = null
+        set(value) {
+            if (value?.asks != field?.asks) promptChanges++
+            field = value
+        }
+
+    /**
+     * Everything read of that prompt (its options, the focus, the ticks, its appearance), to tell it changed
+     * though it asks the same. Set with every frame, holding [lock].
+     */
+    var promptRead: Any? = null
+        set(value) {
+            if (value != field) promptChanges++
+            field = value
+        }
+
+    /** How many times [prompt] or [promptRead] changed, a change and its way back counted twice. */
+    var promptChanges = 0L
+        private set
 
     @Volatile
     var listener: (() -> Unit)? = null
