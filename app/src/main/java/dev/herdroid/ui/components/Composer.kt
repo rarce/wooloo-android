@@ -15,6 +15,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -129,9 +132,10 @@ import dev.herdroid.herdr.AgentStatus
 
 /**
  * A quick reply that is typed straight into the pane (raw terminal input). A [quiet] one, an answer
- * granting a standing permission, is shown with less weight than the others.
+ * granting a standing permission, is shown with less weight than the others. [ticks] is the number of the box
+ * that it ticks or unticks, for one that answers nothing yet. With [checked], it is a box that is marked so; its button always has room for the mark, so that none moves as it changes.
  */
-data class QuickReply(val label: String, val input: String, val quiet: Boolean = false)
+data class QuickReply(val label: String, val input: String, val quiet: Boolean = false, val ticks: Int? = null, val checked: Boolean? = null)
 
 /** The raw keys offered to an agent after its answers. */
 val AgentKeyReplies = listOf(
@@ -197,6 +201,8 @@ internal fun ComposerSheet(
     /** From the terminal's own composer only, instead of [question]: it can be shortened. */
     terminalExcerpt: List<String> = emptyList(),
     readingPrompt: Boolean = false,
+    /** With [readingPrompt]: only the boxes ticked here change it, so more can be ticked meanwhile. */
+    ticking: Boolean = false,
     /** Whether a key that could answer waits until the pane tells if it would: until then, no other. */
     checkingPane: Boolean = false,
     /** With [onOpenTerminal]: it isn't sure that there is a question, so the keys stay on and look again. */
@@ -337,12 +343,20 @@ internal fun ComposerSheet(
                                 // With the prompt this callback was for, so it can tell that it changed.
                                 val click = rememberPressedClick(accepts) { onQuickReply(reply) }
                                 AssistChip(
-                                    modifier = click.modifier,
+                                    // Told as a state, which a screen reader also says as it changes, and not read as part of the label.
+                                    modifier = if (reply.checked == null) click.modifier else Modifier.semantics {
+                                        role = Role.Checkbox
+                                        toggleableState = ToggleableState(reply.checked)
+                                    }.then(click.modifier),
                                     enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
                                     onClick = click,
                                     label = {
-                                        Text(reply.label, fontWeight = if (reply.quiet) FontWeight.Normal else null,
-                                            modifier = Modifier.padding(vertical = 4.dp))
+                                        val weight = if (reply.quiet) FontWeight.Normal else null
+                                        Box(Modifier.padding(vertical = 4.dp)) {
+                                            val marked = reply.label + " ✓"
+                                            if (reply.checked != null) Text(marked, Modifier.alpha(if (reply.checked) 1f else 0f).clearAndSetSemantics {}, fontWeight = weight)
+                                            Text(reply.label, Modifier.alpha(if (reply.checked == true) 0f else 1f), fontWeight = weight)
+                                        }
                                     },
                                     // A standing grant reads as the lesser answer, as in the terminal's bar.
                                     colors = if (reply.quiet) AssistChipDefaults.assistChipColors(
@@ -374,7 +388,7 @@ internal fun ComposerSheet(
                                     val window = (it.positionOnScreen().y - it.positionInWindow().y).toInt()
                                     if (inView.isEmpty) uncovered.gone() else uncovered.cover(window + inView.top.toInt(), window + inView.bottom.toInt())
                                 }
-                                replies(answers, place, accepts = { ago -> asking == null || guard.press(ago) }) { !readingPrompt && !questionCovered }
+                                replies(answers, place, accepts = { ago -> asking == null || guard.press(ago) }) { (!readingPrompt || ticking && it.ticks != null) && !questionCovered }
                             } else if (readingPrompt) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)

@@ -169,6 +169,21 @@ class TerminalRecoveryTest {
         }
     }
 
+    @Test(timeout = 10_000) fun quickTicksInTheComposerAllGoOutAndSubmitWaits(): Unit = runBlocking {
+        startLive()
+        val rows = "❯ 1. [ ] Red\r\n  2. [ ] Blue\r\n  3. [ ] Type something\r\n     Submit"
+        connection.opened.last().record("""{"type":"terminal.frame","width":80,"height":24,"full":true,"bytes":"${java.util.Base64.getEncoder().encodeToString(rows.toByteArray())}"}""")
+        await { controller.promptOptions.advance != null }
+        var now = 0L
+        val lock = AnswerLock { now }
+        val (red, blue, field, submit) = composerAnswers(controller.promptOptions, claude = true)
+        assertEquals(listOf(1, 2, null, null), listOf(red, blue, field, submit).map { it.ticks })
+        for (reply in listOf(red, blue, blue)) assertTrue(controller.sendReply(reply, claude = true, lock).isSuccess)
+        assertEquals("Not sent: the last input is still going through.", controller.sendReply(submit, claude = true, lock).exceptionOrNull()?.message)
+        now += StaleInputMillis
+        assertTrue(controller.sendReply(submit, claude = true, lock).isSuccess)
+    }
+
     @Test(timeout = 10_000) fun choosingToWatchReleasesTheModifiers(): Unit = runBlocking {
         startLive()
         val changes = armModifiers()

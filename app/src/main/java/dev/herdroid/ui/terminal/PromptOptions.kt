@@ -97,6 +97,15 @@ data class PromptOptions(
     }
 
     /**
+     * Whether digit [number] only ticks or unticks a box. Not that of a [claude] question's free-text field, which
+     * moves the focus into it.
+     */
+    fun ticks(number: Int, claude: Boolean): Boolean {
+        val boxes = options.filter { it.checked != null }
+        return boxes.any { it.number == number } && !(claude && number == boxes.last().number)
+    }
+
+    /**
      * Which question this is, regardless of focus and checked states: its labels and advance row. A
      * focus moving onto Next keeps it; the next question, the review menu or another prompt changes it.
      */
@@ -591,7 +600,28 @@ private fun unboxed(line: String): String {
  * from its title to its last option, which tells it from any other.
  */
 @Immutable
-internal data class ScreenPrompt(val prompt: PromptOptions, val question: String, val text: String)
+internal data class ScreenPrompt(val prompt: PromptOptions, val question: String, val text: String) {
+    /** What it asks, whatever was answered of it so far: [question] can have the options too. */
+    val asks: PromptAsks get() = PromptAsks(question.withoutMarks())
+
+    /** Whether [other] is this prompt with the same boxes ticked. The focus can be elsewhere. */
+    fun isSameForm(other: ScreenPrompt): Boolean =
+        text.withoutMarks() == other.text.withoutMarks() && prompt.options.map { it.checked } == other.prompt.options.map { it.checked }
+
+    /** As it is once box [number] was ticked or unticked, for [isSameForm]. */
+    fun ticked(number: Int) = copy(prompt = prompt.copy(options = prompt.options.map {
+        if (it.number == number) it.copy(checked = it.checked?.not()) else it
+    }))
+
+    /** Without what is ticked or focused, nor the marks of a form's tabs, in its first row. */
+    private fun String.withoutMarks(): String {
+        val tabs = substringBefore('\n')
+        return (tabs.filterNot { it in FORM_TICKS } + removePrefix(tabs)).lines().joinToString("\n") { boxedItem.replace(it, " $1[ ]") }
+    }
+}
+
+/** Up to a multi-select item's box: "❯ 1. [✔]". */
+private val boxedItem = Regex("""^\s*(?:[❯›>]\s*)?([1-9][.)]\s+)\[[ ✔✓xX×]]""")
 
 /** The shortest full-width rule taken for the top of a dialog. */
 private const val MIN_RULE_WIDTH = 20
