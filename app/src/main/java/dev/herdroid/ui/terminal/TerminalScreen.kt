@@ -192,6 +192,8 @@ import dev.herdroid.ui.components.StatusPill
 import dev.herdroid.ui.components.fadingEdges
 import dev.herdroid.ui.components.verticalFadingEdges
 import dev.herdroid.ui.session.SheetItem
+import dev.herdroid.ui.session.PaneLines
+import dev.herdroid.ui.session.TICKS_DROPPED
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import dev.herdroid.ui.theme.LocalStatusColors
 import dev.herdroid.ui.theme.Mono
@@ -292,6 +294,9 @@ private fun TerminalScreenContent(
     val clipboard = LocalClipboardManager.current
     val terminalKeys by app.preferences.terminalKeys.collectAsState()
     val snackbar = remember { SnackbarHostState() }
+    // Of a sheet that closed as its space gave way to this terminal.
+    val sheets = remember(connection) { PaneLines.of(connection) }
+    LaunchedEffect(sheets.dropped) { if (sheets.takeDropped()) scope.launch { snackbar.showReplyFailed(TICKS_DROPPED) } }
 
     val controller = remember(hostId, paneId) { TerminalController(connection, paneId) }
     // Outside the quick answers, which a frame without the prompt removes for a moment.
