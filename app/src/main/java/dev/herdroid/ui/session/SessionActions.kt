@@ -84,9 +84,10 @@ internal fun paneRows(snapshot: SessionSnapshot?, paneId: String): Int {
 internal fun paneAnswers(prompt: PromptOptions, claude: Boolean): List<QuickReply> =
     composerAnswers(prompt, claude).mapIndexed { index, reply ->
         val checked = prompt.options.getOrNull(index)?.checked ?: return@mapIndexed reply
-        val marked = reply.label + " ✓"
-        reply.copy(label = if (checked) marked else reply.label, widest = marked)
+        reply.copy(checked = checked)
     }
+
+private const val TICKS_DROPPED = "Not all boxes were ticked: the sheet closed first."
 
 /** A pending dialog on the spaces or space screen. */
 internal sealed interface SessionDialog {
@@ -141,6 +142,7 @@ internal fun SessionOverlays(
     drafts: ComposerDrafts = ComposerDrafts.shared,
     readPane: suspend (paneId: String, lines: Int) -> Result<String> = connection::readPane,
     screenRows: (SessionSnapshot?, paneId: String) -> Int = ::paneRows,
+    lines: PaneLines = PaneLines.of(connection),
     withPaneKeys: suspend (paneId: String, use: suspend (PaneKeys) -> Result<Unit>) -> Result<Unit> = connection::withPaneKeys,
 ) {
     val act = ui.act
@@ -164,6 +166,11 @@ internal fun SessionOverlays(
         )
     }
 
+    val dropped = lines.dropped
+    LaunchedEffect(dropped) {
+        if (lines.takeDropped()) scope.launch { ui.visibleSnackbar.showReplyFailed(TICKS_DROPPED) }
+    }
+
     ui.composeFor?.let { opened -> key(opened.paneId) {
         // Live: the agent can stop waiting, or ask something else, while the sheet is open.
         val agent = snapshot?.agentFor(opened.paneId) ?: opened
@@ -173,16 +180,17 @@ internal fun SessionOverlays(
         val terminalId = rememberOpenPanes(connection, context)?.get(opened.paneId)
         val blocked = agent.agentStatus == AgentStatus.BLOCKED
         val pane = snapshot?.pane(agent.paneId)
-        val prompt = remember(connection) {
+        val line = remember(lines) { lines.enter(opened.paneId) }
+        val prompt = remember(connection, line) {
             PanePrompt({ screenRows(connection.snapshot.value, opened.paneId) }, turn = {
                 connection.snapshot.value?.agentFor(opened.paneId)?.let { PanePrompt.Turn(it.agentStatus, it.stateChangeSeq) }
-            }) { lines -> readPane(opened.paneId, lines) }
+            }, line = line, onDropped = lines::droppedTicks) { rows -> readPane(opened.paneId, rows) }
         }
         LaunchedEffect(prompt, blocked, agent.stateChangeSeq, status == ConnectionStatus.Connected) {
             if (blocked) prompt.refresh() else prompt.forget()
         }
-        // A key waiting to know whether it would answer something doesn't outlive the sheet.
-        DisposableEffect(prompt) { onDispose { prompt.abandonCheck() } }
+        // Neither a key waiting to know whether it would answer something nor the boxes still to be ticked outlive the sheet.
+        DisposableEffect(prompt) { onDispose { prompt.close(); lines.leave(opened.paneId) } }
         val state = prompt.state.takeIf { blocked || prompt.found }
         val shown = state as? PanePrompt.State.Shown
         // While it is read again, what was asked stays in place, turned off.

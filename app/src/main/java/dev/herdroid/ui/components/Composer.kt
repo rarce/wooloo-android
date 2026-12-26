@@ -15,6 +15,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -130,9 +133,9 @@ import dev.herdroid.herdr.AgentStatus
 /**
  * A quick reply that is typed straight into the pane (raw terminal input). A [quiet] one, an answer
  * granting a standing permission, is shown with less weight than the others. [ticks] is the number of the box
- * that it ticks or unticks, for one that answers nothing yet. Its button always has room for [widest], so that none moves as the label changes.
+ * that it ticks or unticks, for one that answers nothing yet. With [checked], it is a box that is marked so; its button always has room for the mark, so that none moves as it changes.
  */
-data class QuickReply(val label: String, val input: String, val quiet: Boolean = false, val ticks: Int? = null, val widest: String = label)
+data class QuickReply(val label: String, val input: String, val quiet: Boolean = false, val ticks: Int? = null, val checked: Boolean? = null)
 
 /** The raw keys offered to an agent after its answers. */
 val AgentKeyReplies = listOf(
@@ -340,14 +343,19 @@ internal fun ComposerSheet(
                                 // With the prompt this callback was for, so it can tell that it changed.
                                 val click = rememberPressedClick(accepts) { onQuickReply(reply) }
                                 AssistChip(
-                                    modifier = click.modifier,
+                                    // Told as a state, which a screen reader also says as it changes, and not read as part of the label.
+                                    modifier = if (reply.checked == null) click.modifier else Modifier.semantics {
+                                        role = Role.Checkbox
+                                        toggleableState = ToggleableState(reply.checked)
+                                    }.then(click.modifier),
                                     enabled = !sending && !watchOnly && !draft.paneClosed && allowed(reply),
                                     onClick = click,
                                     label = {
                                         val weight = if (reply.quiet) FontWeight.Normal else null
                                         Box(Modifier.padding(vertical = 4.dp)) {
-                                            if (reply.widest != reply.label) Text(reply.widest, Modifier.alpha(0f).clearAndSetSemantics {}, fontWeight = weight)
-                                            Text(reply.label, fontWeight = weight)
+                                            val marked = reply.label + " ✓"
+                                            if (reply.checked != null) Text(marked, Modifier.alpha(if (reply.checked) 1f else 0f).clearAndSetSemantics {}, fontWeight = weight)
+                                            Text(reply.label, Modifier.alpha(if (reply.checked == true) 0f else 1f), fontWeight = weight)
                                         }
                                     },
                                     // A standing grant reads as the lesser answer, as in the terminal's bar.

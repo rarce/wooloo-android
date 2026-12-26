@@ -65,6 +65,19 @@ class QuickAnswersMultiSelectTest {
             .assert(role(Role.Checkbox)).assert(state(ToggleableState.Off))
     }
 
+    /** The first one moves the focus out of the field, which Next waits for. */
+    @Test fun afterATickTheOtherBoxesStayOnAndNextWaits() {
+        val keys = mutableListOf<String>()
+        val drawn = prompt(*fruits.map { it.replace("❯ 1. [ ] Apple", "  1. [ ] Apple").replace("  4. [ ] Type", "❯ 4. [ ] Type") }.toTypedArray())
+        compose.setContent { WoolooMobileTheme { QuickAnswers(drawn.options, drawn.advance, claude = true) { keys.add(it) } } }
+        compose.readQuestion()
+        compose.onNodeWithText("Apple").performClick()
+        compose.onNodeWithText("Next").assertIsNotEnabled()
+        compose.onNodeWithText("Chat about this").assertIsNotEnabled()
+        compose.onNodeWithText("Cherry").assertIsEnabled().performClick()
+        assertEquals(listOf("\u001b[A1", "3"), keys)
+    }
+
     @Test fun everyAnswerHasA48dpTouchHeight() {
         compose.setContent { WoolooMobileTheme { prompt(*fruits).let { QuickAnswers(it.options, it.advance) { true } } } }
         val min = with(compose.density) { 48.dp.roundToPx() }

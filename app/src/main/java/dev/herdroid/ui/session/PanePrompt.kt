@@ -20,21 +20,26 @@ import dev.herdroid.ui.terminal.AskedQuestion
 import dev.herdroid.ui.terminal.ScreenPrompt
 import dev.herdroid.ui.terminal.mayShowPrompt
 import dev.herdroid.ui.terminal.parseScreenPrompt
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The prompt a blocked agent waits on, for a composer without a terminal behind it: read from the
  * pane's recent output with [read], and read again right before anything answers it. [screenRows] is
  * the pane's height, or 0 while it isn't known: then nothing tells its screen from its history. [turn] is the
- * agent's, as known by now: another one can mean another prompt.
+ * agent's, as known by now: another one can mean another prompt. [line] is what it shares with the composers before
+ * and after it over the same pane, and [onDropped] hears that it closed with boxes that hadn't gone out.
  */
 @Stable
-internal class PanePrompt(private val screenRows: () -> Int, private val turn: () -> Turn? = { null }, private val read: suspend (lines: Int) -> Result<String>) {
+internal class PanePrompt(
+    private val screenRows: () -> Int, private val turn: () -> Turn? = { null }, private val line: PaneLine = PaneLine(),
+    private val onDropped: () -> Unit = {}, private val read: suspend (lines: Int) -> Result<String>,
+) {
     /** An agent's status, and how often it changed. */
     data class Turn(val status: AgentStatus, val seq: Long)
 
@@ -81,23 +86,32 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     /** One question while only ticks from here change it. [screen]: as they must have left it, and [before] the last one. */
     private class Form(val turn: Turn?, var screen: ScreenPrompt) {
         var before: ScreenPrompt? = null
-        /** Why the ticks after one that failed don't go out. */
-        var failure: Exception? = null
+        private var failure: Exception? = null
+
+        /** A tick failed with [reason], so those after it don't go out. */
+        fun failed(reason: Throwable) {
+            failure = if (reason is PromptChangedException) AnsweredAlreadyException() else UncheckedReplyException("a box ticked before it failed.")
+        }
+
+        /** Why one of those didn't, told once for all of them. */
+        fun dropped(): Exception = failure?.also { failure = AnsweredAlreadyException() } ?: PromptChangedException()
     }
 
     // That of the one in [state], or in [old].
     private var form: Form? = null
     // How many ticks are waiting to go out, or on their way.
     private var ticksWaiting = 0
+    // Whether the first of those has been written, or is being.
+    private var written = false
+    // The composer is gone: no tick goes out any more.
+    private var closed = false
     // Whether [settle] has something to read.
     private var unsettled = false
 
     // The key waiting for that, if any.
     private var check: Any? = null
 
-    private val lock = Mutex()
-    // The prompt just answered, which the pane may still show for a moment.
-    private var answered: ScreenPrompt? = null
+    private val lock = line.lock
     // The one in [state] when it was answered.
     private var retired: State.Shown? = null
     // How many answers went out, or may have.
@@ -118,13 +132,21 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         abandonCheck()
         reread()
         ticking = false
-        lock.withLock { read(find) }
+        coroutineScope {
+            // Something else holds it: that ends by itself, but this doesn't wait for it without a word.
+            val late = launch { delay(TURN_LIMIT_MS); if (state == State.Reading) state = State.Unrecognized }
+            lock.withLock {
+                late.cancel()
+                read(find)
+            }
+        }
     }
 
     /** Reads what the ticks sent left, after the last one of them. [find] as for [refresh]. */
-    suspend fun settle(find: Boolean = false) = lock.withLock { if (unsettled && ticksWaiting == 0) read(find, TICK_READS) }
+    suspend fun settle(find: Boolean = false) = lock.withLock { if (unsettled) read(find) }
 
-    private suspend fun read(find: Boolean, reads: Int = READS) {
+    private suspend fun read(find: Boolean) {
+        val reads = if (line.ticked) TICK_READS else READS
         var screen: ScreenPrompt? = null
         var keysOutThen = keysOut
         val at = turn()
@@ -134,10 +156,11 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             val look = readScreen().onFailure { old = null }.getOrNull()
             if (look != null) { screen = look.prompt; keysOutThen = keysOutBefore }
             else if (keysOut != keysOutThen || wentOn != since) screen = null
-            if (screen != null && screen != answered) break
+            if (screen != null && screen != line.answered) break
             if (attempt < reads) delay(READ_INTERVAL_MS)
         }
-        answered = null
+        line.answered = null
+        line.ticked = false
         show(screen, at, since)
         if (find && screen != null && since == wentOn) found = true
     }
@@ -198,7 +221,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
                 val sameTurn = turn() == shown.turn && (look.seq == null || shown.turn == null || look.seq == shown.turn.seq)
                 // Nor does the turn change as the agent goes on after an answer given elsewhere, still drawn or not.
                 val goneOn = look.working && shown.turn?.status != AgentStatus.WORKING
-                if (keys != null && sameTurn && !goneOn && current == shown.screen) return keys.press(reply.input, blocked())
+                if (keys != null && sameTurn && !goneOn && current == shown.screen) return keys.answer(reply.input, blocked(), current)
                 show(current, at, since)
                 return Result.failure(PromptChangedException())
             }
@@ -207,7 +230,6 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             open { ifStill(it) }.also {
                 // It may have arrived: then another tap would answer what comes next.
                 if (it.isSuccess || it.exceptionOrNull() is KeysUnconfirmedException) {
-                    answered = shown.screen
                     retired = shown
                     form = null
                     answers++
@@ -226,19 +248,28 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         number: Int, shown: State.Shown, blocked: () -> Boolean, claude: Boolean, open: suspend (suspend (PaneKeys) -> Result<Unit>) -> Result<Unit>,
     ): Result<Unit> {
         val form = form
+        if (closed) {
+            onDropped()
+            return Result.failure(AnsweredAlreadyException())
+        }
         if (form == null || shown.form !== form) return Result.failure(PromptChangedException())
         ticksWaiting++
         ticking = true
         try {
             return lock.withLock {
-                if (this.form !== form) return@withLock Result.failure(form.failure ?: PromptChangedException())
-                open { keys -> pressTick(number, form, keys, blocked, claude) }.also {
+                // [close] told of it.
+                if (closed) return@withLock Result.failure(AnsweredAlreadyException())
+                if (this.form !== form) return@withLock Result.failure(form.dropped())
+                try { open { keys -> pressTick(number, form, keys, blocked, claude) } } finally { written = false }.also {
                     val failure = it.exceptionOrNull() ?: return@also
-                    if (failure !is PromptChangedException) form.failure = UncheckedReplyException("a box ticked before it failed.")
+                    form.failed(failure)
                     if (this.form === form) giveUp(form, failure is KeysUnconfirmedException)
                 }
             }
-        } finally { ticksWaiting-- }
+        } finally {
+            ticksWaiting--
+            if (ticksWaiting == 0 && !unsettled) ticking = false
+        }
     }
 
     /** The ticks after one that failed don't count any more, but new ones do, on what the pane shows. */
@@ -262,12 +293,12 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
             if (this.form !== form) return Result.failure(PromptChangedException())
             val sameTurn = turn() == form.turn && (look.seq == null || form.turn == null || look.seq == form.turn.seq)
             val goneOn = look.working && form.turn?.status != AgentStatus.WORKING
+            if (closed) return Result.failure(AnsweredAlreadyException())
             val current = look.prompt
             if (current != null && sameTurn && !goneOn) {
                 if (current.isSameForm(form.screen)) {
-                    val pressed = keys.press(current.prompt.digitInput(number, claude), blocked())
-                    // Unconfirmed, it may have arrived and not be drawn yet.
-                    if (pressed.isSuccess || pressed.exceptionOrNull() is KeysUnconfirmedException) answered = current
+                    written = true
+                    val pressed = keys.answer(current.prompt.digitInput(number, claude), blocked(), current, tick = true)
                     if (pressed.isSuccess) {
                         form.before = current
                         form.screen = current.ticked(number)
@@ -311,7 +342,7 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
     }
 
     /** Null without a prompt: the key [own] can go. */
-    private suspend fun findUnseen(keys: PaneKeys, own: Any, blocked: () -> Boolean, claude: Boolean): Exception? {
+    private suspend fun findUnseen(keys: PaneKeys, own: Any, blocked: () -> Boolean, claude: Boolean, attempt: Int = 1): Exception? {
         val rows = screenRows()
         val at = turn()
         val since = wentOn
@@ -324,9 +355,39 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         found = false
         if (!mayShowPrompt(look.text, claude)) return if (look.blocked) UnseenPromptException.Waiting() else null
         val known = if (rows > 0) parseScreenPrompt(look.text, rows) else null
+        // A tick from a composer closed since is on its way, or not drawn yet: these aren't the boxes as they will be.
+        if (attempt < DRAWN_READS && (line.writing || line.ticked && known == line.answered)) {
+            delay(DRAWN_INTERVAL_MS)
+            return findUnseen(keys, own, blocked, claude, attempt + 1)
+        }
+        if (line.writing) return UncheckedReplyException("something else came first.")
         show(known, at, since)
         found = true
         return if (known != null) UnseenPromptException.Found() else UnseenPromptException.Possible()
+    }
+
+    /**
+     * Presses [input], which answers [current], or ticks a box of it. Once it began it goes on to the end, whatever
+     * becomes of the composer and its screen: until then, nothing else reads or answers the prompt.
+     */
+    private suspend fun PaneKeys.answer(input: String, answers: Boolean, current: ScreenPrompt, tick: Boolean = false): Result<Unit> = withContext(NonCancellable) {
+        line.writing = true
+        val pressed = try { press(input, answers) } finally { line.writing = false }
+        pressed.also {
+            // Unconfirmed, it may have arrived and not be drawn yet.
+            if (it.isSuccess || it.exceptionOrNull() is KeysUnconfirmedException) {
+                line.answered = current
+                line.ticked = tick
+            }
+        }
+    }
+
+    /** The composer is gone, and with it the key being checked and the ticks that aren't being written yet. */
+    fun close() {
+        abandonCheck()
+        if (closed) return
+        closed = true
+        if (ticksWaiting > if (written) 1 else 0) onDropped()
     }
 
     /** The key being checked, if any, must not go out any more. */
@@ -361,7 +422,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         }
         state = if (screen == null) State.Unrecognized else State.Shown(screen, turn, answers, form)
         old = null
-        ticking = false
+        // Those tapped during the read are still to go.
+        ticking = ticksWaiting > 0
         unsettled = false
         readAt = since
     }
@@ -374,6 +436,8 @@ internal class PanePrompt(private val screenRows: () -> Int, private val turn: (
         /** How long the pane has to draw a tick before the next one goes. */
         const val DRAWN_READS = 15
         const val DRAWN_INTERVAL_MS = 100L
+        /** How long to wait for an answer from before, or its read, to end. */
+        const val TURN_LIMIT_MS = 10_000L
         const val CHECK_SHOWN_MS = 500L
         const val CHECK_LIMIT_MS = 5_000L
         /** Read of a pane whose height isn't known: a prompt at its end fits. */

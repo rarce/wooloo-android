@@ -5,7 +5,9 @@ import dev.herdroid.connection.PaneLook
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.KeysNotSentException
 import dev.herdroid.herdr.KeysUnconfirmedException
+import dev.herdroid.ui.components.AnsweredAlreadyException
 import dev.herdroid.ui.components.PromptChangedException
+import dev.herdroid.ui.components.AgentKeyReplies
 import dev.herdroid.ui.components.QuickReply
 import dev.herdroid.ui.components.UncheckedReplyException
 import dev.herdroid.ui.terminal.NewQuestionMillis
@@ -34,6 +36,10 @@ class QuickTicksTest {
     private var turn = PanePrompt.Turn(AgentStatus.BLOCKED, 7)
     private var drawsAfter = 250L
     private var draws = true
+    /** What it takes to leave the pane after a press. */
+    private var leaves = 0L
+    private var begun = 0
+    private var stuck = false
     private val got = mutableListOf<String>()
     /** Of each press, in order; then they arrive. */
     private val outcomes = ArrayDeque<Result<Unit>>()
@@ -44,14 +50,20 @@ class QuickTicksTest {
             "    3. ${box(3)} Lime", "         lime", "    4. ${box(4)} Gold", "         gold", "    5. ${box(5)} Type something else", "       Submit", "", "  ↑/↓ to navigate · space to toggle · esc to cancel").joinToString("\n")
     }
 
-    private val prompt = PanePrompt({ 50 }, { turn }) { delay(30); Result.success(screen()) }
+    private val line = PaneLine()
+    /** How often a composer said that boxes were dropped as it closed. */
+    private var dropped = 0
+    private fun composer() = PanePrompt({ 50 }, { turn }, line, { dropped++ }) { delay(30); Result.success(screen()) }
+    private var prompt = composer()
     private val shown get() = prompt.state as? PanePrompt.State.Shown ?: prompt.old
     private fun boxes() = shown!!.screen.prompt.options.filter { it.checked == true }.map { it.number }.toSet()
 
     private fun TestScope.open(): suspend (suspend (PaneKeys) -> Result<Unit>) -> Result<Unit> = { use ->
         delay(80)
         use(PaneKeys({ delay(30); Result.success(PaneLook(screen())) }) { input, _ ->
+            begun++
             delay(40)
+            while (stuck) delay(100)
             val outcome = outcomes.removeFirstOrNull() ?: Result.success(Unit)
             if (outcome.isSuccess || outcome.exceptionOrNull() is KeysUnconfirmedException) {
                 got += input
@@ -60,7 +72,7 @@ class QuickTicksTest {
                 if (draws) backgroundScope.launch { delay(drawsAfter); drawn = now }
             }
             outcome
-        })
+        }).also { delay(leaves) }
     }
 
     private val results = mutableMapOf<Int, Result<Unit>>()
@@ -136,7 +148,8 @@ class QuickTicksTest {
         advanceUntilIdle()
         assertEquals(listOf("1"), got)
         assertEquals(listOf(true, false, false, false), succeeded())
-        for (dropped in 2..3) assertTrue(results.getValue(dropped).exceptionOrNull() is UncheckedReplyException)
+        assertTrue(results.getValue(2).exceptionOrNull() is UncheckedReplyException)
+        assertTrue("told once", results.getValue(3).exceptionOrNull() is AnsweredAlreadyException)
         assertEquals("what the agent has", setOf(1), boxes())
         tap(3)
         advanceUntilIdle()
@@ -157,12 +170,14 @@ class QuickTicksTest {
 
     @Test fun oneThatIsNotConfirmedIsNotRepeated() = runTest {
         prompt.refresh()
+        val before = shown!!.asked()
         outcomes += Result.failure(KeysUnconfirmedException())
         tap(1); tap(1); tap(2)
         advanceUntilIdle()
         assertEquals("it did arrive", listOf("1"), got)
         assertEquals(listOf(false, false, false), succeeded())
         assertEquals("what the agent has", setOf(1), boxes())
+        assertNotEquals("to be read before it takes an answer", before.prompt.appearance, shown!!.asked().prompt.appearance)
     }
 
     @Test fun anotherQuestionGetsNone() = runTest {
@@ -174,6 +189,7 @@ class QuickTicksTest {
         question = "And of these?"
         advanceUntilIdle()
         assertEquals(listOf("1"), got)
+        assertFalse(prompt.ticking)
         assertTrue(results.getValue(1).exceptionOrNull() is PromptChangedException)
         assertTrue("And of these?" in shown!!.screen.question)
         assertNotEquals("to be read before it takes an answer", before.prompt.appearance, shown!!.asked().prompt.appearance)
@@ -230,6 +246,166 @@ class QuickTicksTest {
         assertTrue(prompt.state is PanePrompt.State.Shown && !prompt.ticking)
         assertEquals(ticked, boxes())
         assertEquals(got.size, succeeded().count { it })
+    }
+
+    /** The agent went on and asks the same again, which a server without turns doesn't tell. */
+    @Test fun oneThatWentOnInBetweenGetsNoTickOfBefore() = runTest {
+        prompt.refresh()
+        tap(1); tap(2)
+        advanceTimeBy(160)
+        assertEquals(listOf("1"), got)
+        prompt.forget()
+        launch { prompt.refresh() }
+        advanceUntilIdle()
+        assertEquals(listOf("1"), got)
+        assertEquals(setOf(1), boxes())
+    }
+
+    /** Submit stays off until then. */
+    @Test fun itIsTickingUntilTheLastOneIsShown() = runTest {
+        prompt.refresh()
+        tap(1); delay(170); tap(2); delay(170); tap(3)
+        while (results.values.any { it.exceptionOrNull() is IllegalStateException && it.exceptionOrNull()?.message == "on its way" }) {
+            assertTrue("after $got", prompt.ticking)
+            delay(5)
+        }
+        advanceUntilIdle()
+        assertEquals(listOf("1", "2", "3"), got)
+        assertFalse(prompt.ticking)
+    }
+
+    /** Closed [after] so many ms with four boxes tapped, and opened again at once: what a new composer then shows first. */
+    private suspend fun TestScope.closedAndReopened(after: Long): Set<Int> {
+        prompt.refresh()
+        for (number in 1..4) tap(number)
+        advanceTimeBy(after)
+        prompt.close()
+        val written = begun
+        prompt = composer()
+        val seen = prompt
+        launch { seen.refresh() }
+        while (seen.state !is PanePrompt.State.Shown) {
+            assertTrue("nothing is asked meanwhile", seen.old == null)
+            delay(5)
+        }
+        assertEquals("none begun later", written, got.size)
+        return boxes()
+    }
+
+    @Test fun closingDropsWhatIsNotBeingWrittenAndTheNextComposerWaitsForThat() {
+        for (draw in listOf(250L, 1_800L)) for (after in listOf(20L, 100L, 130L, 200L, 400L, 600L, 800L)) runTest {
+            ticked = emptySet(); drawn = emptySet(); got.clear(); results.clear(); dropped = 0; begun = 0
+            drawsAfter = draw
+            prompt = composer()
+            val first = closedAndReopened(after)
+            assertEquals("closed after $after ms, drawn after $draw", ticked, first)
+            assertEquals(1, dropped)
+            val before = got.toList()
+            advanceUntilIdle()
+            assertEquals("none goes out later", before, got)
+            assertEquals(ticked, drawn)
+            tap(4)
+            advanceUntilIdle()
+            assertEquals(before + "4", got)
+        }
+    }
+
+    @Test fun aTickBeingWrittenIsFinishedAndNoneIsMissing() = runTest {
+        prompt.refresh()
+        tap(1)
+        advanceTimeBy(120)
+        prompt.close()
+        advanceUntilIdle()
+        assertEquals(listOf("1"), got)
+        assertEquals(listOf(true), succeeded())
+        assertEquals("nothing to tell", 0, dropped)
+        tap(2)
+        advanceUntilIdle()
+        assertEquals(listOf("1"), got)
+        assertEquals("one tapped as it closed", 1, dropped)
+    }
+
+    @Test fun norIsOneThatWasJustWritten() = runTest {
+        leaves = 200
+        prompt.refresh()
+        tap(1)
+        advanceTimeBy(250)
+        assertEquals(listOf("1"), got)
+        prompt.close()
+        advanceUntilIdle()
+        assertEquals(0, dropped)
+    }
+
+    /** Its connection is dead, say. */
+    @Test fun aWriteThatDoesNotEndDoesNotKeepTheNextComposerWaiting() = runTest {
+        prompt.refresh()
+        stuck = true
+        tap(1)
+        advanceTimeBy(200)
+        prompt.close()
+        prompt = composer()
+        launch { prompt.refresh() }
+        advanceTimeBy(9_000)
+        assertEquals(PanePrompt.State.Reading, prompt.state)
+        advanceTimeBy(2_000)
+        assertEquals("which leads to the terminal", PanePrompt.State.Unrecognized, prompt.state)
+        stuck = false
+        advanceUntilIdle()
+        assertTrue("once it ends after all", prompt.state is PanePrompt.State.Shown)
+        assertEquals(setOf(1), boxes())
+    }
+
+    @Test fun nothingIsKeptOfAPaneOnceNothingIsPending() = runTest {
+        var time = 0L
+        val lines = PaneLines { time }
+        val first = lines.enter("p1")
+        assertTrue("shared", lines.enter("p1") === first)
+        lines.leave("p1")
+        assertEquals(1, lines.size)
+        first.lock.lock()
+        lines.leave("p1")
+        assertTrue("still writing", lines.enter("p1") === first)
+        lines.leave("p1")
+        prompt.refresh()
+        first.answered = shown!!.screen
+        first.lock.unlock()
+        lines.enter("p2")
+        assertEquals("not drawn yet", 2, lines.size)
+        time += 5_000
+        lines.leave("p2")
+        assertEquals(0, lines.size)
+    }
+
+    /** Its screen is gone too, and all that ran for it is cancelled. */
+    @Test fun aWriteOutlivesItsScreen() = runTest {
+        prompt.refresh()
+        val gone = prompt
+        val screen = launch { gone.send(QuickReply("1", "1", ticks = 1), shown, { true }, claude = true, open = open()) }
+        advanceTimeBy(120)
+        gone.close()
+        screen.cancel()
+        prompt = composer()
+        launch { prompt.refresh() }
+        advanceTimeBy(20)
+        assertTrue(line.lock.isLocked)
+        assertEquals(PanePrompt.State.Reading, prompt.state)
+        while (prompt.state !is PanePrompt.State.Shown) delay(5)
+        assertEquals(listOf("1"), got)
+        assertEquals("with the box as it was left", setOf(1), boxes())
+    }
+
+    /** The agent's status doesn't tell of the question: keys look for one first. */
+    @Test fun anotherKeyDoesNotShowTheBoxesTooEarlyEither() = runTest {
+        prompt.refresh()
+        tap(1)
+        advanceTimeBy(120)
+        prompt.close()
+        prompt = composer()
+        prompt.forget()
+        val enter = AgentKeyReplies.first()
+        assertTrue(prompt.send(enter, null, { false }, claude = true, open = open()).isFailure)
+        assertEquals("with the box as it was left", setOf(1), boxes())
+        assertEquals(listOf("1"), got)
     }
 
     /** Which would ignore the next taps. */
