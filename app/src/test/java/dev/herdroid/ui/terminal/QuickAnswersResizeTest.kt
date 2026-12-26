@@ -1129,6 +1129,52 @@ class QuickAnswersResizeTest {
         compose.onNodeWithText("Copy").assertDoesNotExist()
     }
 
+    private fun boxes(vararg ticked: Int) = Prompt(listOf("─".repeat(40), " Which ones?"),
+        listOf("Red", "Blue", "Green", "Type something").mapIndexed { i, label -> "[${if (i + 1 in ticked) "✔" else " "}] $label" },
+        footer = listOf("      Submit", "", " esc to cancel"))
+
+    /** The answers are gone while a selection holds the screen, and so is what watches their holds. */
+    @Test fun aBoxTickedJustBeforeASelectionLeavesTheNextTickFree() {
+        show(boxes())
+        compose.onNodeWithText("Red").performClick()
+        run(150) {}
+        shell.prompt = boxes(1)
+        run(150) {}
+        select("Which ones?")
+        compose.onNodeWithText("Copy").assertExists()
+        run(300) {}
+        compose.runOnIdle { terminal().clearSelection() }
+        // Back in view, the answers wait as for a new question.
+        settle(700)
+        compose.onNodeWithText("Blue").performClick()
+        settle(300)
+        assertEquals(listOf("1", "2"), shell.input.toList())
+        compose.onNodeWithText("The prompt changed, so nothing was sent.").assertDoesNotExist()
+    }
+
+    /** A tap on answers that changed, and input dropped in the same frame: one notice. */
+    @Test fun aDropAndARefusedTapInTheSameFrameSayItOnce() {
+        show(boxes())
+        compose.mainClock.autoAdvance = false
+        // The boxes change on screen; the answers still show them as they were.
+        shell.prompt = boxes(2)
+        await { frameArrived() && terminal().model.screenText().contains("[✔] Blue") }
+        val submit = compose.onNodeWithText("Submit").fetchSemanticsNode()
+        compose.runOnUiThread {
+            submit.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!!.invoke()
+            terminal().listener!!.onInputDropped()
+        }
+        compose.mainClock.autoAdvance = true
+        val notice = "The prompt changed, so nothing was sent."
+        // Each one shown, even right after another.
+        val shown = mutableSetOf<Int>()
+        repeat(80) {
+            run(150) { compose.onAllNodesWithText(notice).fetchSemanticsNodes().forEach { shown += it.id } }
+        }
+        assertEquals(emptyList<String>(), shell.input.toList())
+        assertEquals(1, shown.size)
+    }
+
     /** The finger is down on Submit as another box gets ticked. */
     @Test fun aSubmitRefusedAsTheBoxesChangedSaysSo() {
         fun form(vararg ticked: Int) = Prompt(listOf("─".repeat(40), " Which ones?"),

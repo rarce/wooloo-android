@@ -377,6 +377,8 @@ private fun TerminalScreenContent(
     }
 
     // One notice that input was dropped at a time: another comes only once it has gone.
+    // Up or on its way, from the moment it is asked for: input dropped and a tap on the answers in the same frame
+    // say it once.
     val dropNoticeUp = remember { booleanArrayOf(false) }
     fun showDropNotice() {
         if (dropNoticeUp[0]) return
@@ -583,11 +585,8 @@ private fun TerminalScreenContent(
                             turn = agent?.stateChangeSeq?.takeIf { blocked },
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
                             oneRow = oneRow,
-                            onChanged = {
-                                val notice = PromptChangedException().message.orEmpty()
-                                // Once for quick taps.
-                                if (snackbar.currentSnackbarData?.visuals?.message != notice) scope.launch { snackbar.showReplyFailed(notice) }
-                            },
+                            // Once for quick taps.
+                            onChanged = { showDropNotice() },
                             onAnswer = { controller.asAnswer { terminalView?.sendRaw(it) == true } })
                     }
                 }
