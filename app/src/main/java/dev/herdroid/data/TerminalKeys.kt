@@ -105,6 +105,8 @@ enum class PressedKey(val id: String, val title: String, val group: Group, val s
     val plain: Boolean get() = group == Group.LETTERS || group == Group.DIGITS || this == SPACE
 }
 
+private const val SHIFT_TAB = "\u001b[Z"
+
 /** One press of one key, with the modifiers held: never a text, nor several keys. */
 data class KeyPress(val key: PressedKey, val ctrl: Boolean = false, val alt: Boolean = false, val shift: Boolean = false) {
     /** What the terminal gets, also with modifiers held besides its own. */
@@ -117,8 +119,14 @@ data class KeyPress(val key: PressedKey, val ctrl: Boolean = false, val alt: Boo
         return KeyEncoder.text(if (withShift) typed.uppercase() else typed, withCtrl, withAlt)
     }
 
-    /** Whether Claude takes it for Esc and then the character: Alt is sent as an Esc before what the key types. */
-    val cancelsQuestions: Boolean get() = alt && key.char != null
+    /** What it does to an agent's question, if that isn't expected of the key. */
+    val warning: String? get() = when {
+        // Claude's own shortcut, shown in that question.
+        encoded() == SHIFT_TAB -> "If Claude asks to edit a file, this accepts all edits in the session."
+        // Alt is sent as an Esc before what the key types, and Claude takes it for one.
+        alt && key.char != null -> "If an agent is asking something, this can cancel the question."
+        else -> null
+    }
 
     /** As a screen reader says it, and the list shows it. */
     val title: String get() = listOfNotNull("Ctrl".takeIf { ctrl }, "Alt".takeIf { alt }, "Shift".takeIf { shift }, key.title).joinToString("-")

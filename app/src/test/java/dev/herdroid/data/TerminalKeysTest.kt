@@ -82,6 +82,22 @@ class TerminalKeysTest {
         assertEquals(full, full.add(ctrlR, "find"))
     }
 
+    /** Claude's edit permission takes Shift-Tab as "yes, all of them". */
+    @Test fun whatAKeyDoesToAQuestionIsSaid() {
+        val edits = "If Claude asks to edit a file, this accepts all edits in the session."
+        for (key in PressedKey.entries) for (held in 0..7) KeyPress(key, held and 1 != 0, held and 2 != 0, held and 4 != 0).let {
+            assertEquals("$it", it.encoded() == "\u001b[Z", it.warning == edits)
+        }
+        val shiftTab = KeyPress(PressedKey.TAB, shift = true)
+        assertEquals(edits, shiftTab.warning)
+        assertNull(original.problem(shiftTab, "x"))
+        assertEquals("the same bytes", "This sends the same as Shift-Tab.", original.problem(KeyPress(PressedKey.TAB, ctrl = true, shift = true), "x")?.message)
+        assertTrue("only if it is added", original.shown.none { it is OwnKey })
+        val cancels = "If an agent is asking something, this can cancel the question."
+        for (press in listOf(KeyPress(PressedKey.B, alt = true), KeyPress(PressedKey.N1, alt = true), KeyPress(PressedKey.SPACE, alt = true))) assertEquals(cancels, press.warning)
+        for (press in listOf(ctrlR, KeyPress(PressedKey.ENTER, alt = true), KeyPress(PressedKey.LEFT, alt = true))) assertNull(press.warning)
+    }
+
     @Test fun aNameIsShortAndVisible() {
         assertEquals("abcdef", keyName("  abc\ndefgh "))
         assertEquals("ab", keyName("a\u202eb\u0007"))
