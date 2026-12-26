@@ -1,0 +1,198 @@
+package dev.herdroid.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import dev.herdroid.data.*
+import dev.herdroid.ui.theme.WoolooMobileTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h891dp-xhdpi", application = android.app.Application::class)
+class TerminalKeysScreenTest {
+    @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    private var keys by mutableStateOf(TerminalKeys())
+    private var changes = 0
+
+    private fun show() = compose.setContent { WoolooMobileTheme(darkTheme = false) { TerminalKeysEditor(keys, { keys = it; changes++ }, onBack = {}) } }
+
+    private fun line(name: String) = compose.onNode(hasText(name) and hasStateDescription())
+    private fun hasStateDescription() = SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription)
+    private fun place(name: String) = line(name).fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+    private fun actions(name: String) = line(name).fetchSemanticsNode().config.getOrElse(SemanticsActions.CustomActions) { emptyList() }
+    private fun act(name: String, action: String) { compose.runOnUiThread { actions(name).single { it.label == action }.action() }; compose.waitForIdle() }
+    private fun ids() = keys.shown.map { it.id }
+
+    /** Drags a line by its handle, [lines] of 56 dp down. */
+    private fun drag(id: String, lines: Float, steps: Int = 20) {
+        compose.onNodeWithTag("handle $id").performTouchInput {
+            down(center)
+            val by = 56.dp.toPx() * lines
+            moveBy(Offset(0f, if (by > 0) viewConfiguration.touchSlop else -viewConfiguration.touchSlop))
+            repeat(steps) { moveBy(Offset(0f, by / steps)) }
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun aKeyIsDraggedByItsHandle() {
+        show()
+        drag("esc", 2.2f)
+        assertEquals(listOf("tab", "left", "esc", "down"), ids().take(4))
+        assertEquals("Place 3 of 23", place("Escape"))
+        drag("esc", -2.2f)
+        assertEquals("back at the top, though it was the first line in view", TerminalKeys(), keys)
+        drag("esc", 0.3f)
+        assertEquals("not far enough", TerminalKeys(), keys)
+        assertEquals("one change for each drag", 2, changes)
+    }
+
+    @Test fun aDragElsewhereScrollsTheList() {
+        show()
+        line("Up arrow").performTouchInput { swipe(center, center - Offset(0f, 300.dp.toPx())) }
+        compose.waitForIdle()
+        assertEquals(0, changes)
+        line("Escape").assertDoesNotExist()
+    }
+
+    @Test fun aDragToTheEdgeGoesOnThroughTheList() {
+        show()
+        val list = compose.onNodeWithTag("terminal keys").fetchSemanticsNode().boundsInRoot
+        val handle = compose.onNodeWithTag("handle tab")
+        compose.mainClock.autoAdvance = false
+        val at = handle.fetchSemanticsNode().boundsInRoot.center
+        handle.performTouchInput { down(center); moveBy(Offset(0f, 40f)); moveBy(Offset(0f, list.bottom - at.y)) }
+        repeat(250) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+        compose.onNodeWithTag("handle tab").performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("${ids()}", "tab", ids().last())
+    }
+
+    @Test fun aScreenReaderMovesKeysWithActions() {
+        show()
+        assertEquals("Place 1 of 23", place("Escape"))
+        assertEquals(listOf("Move down", "Move to end"), actions("Escape").map { it.label })
+        act("Escape", "Move down")
+        assertEquals("Place 2 of 23", place("Escape"))
+        assertEquals(listOf("Move up", "Move down", "Move to start", "Move to end"), actions("Escape").map { it.label })
+        act("Escape", "Move up")
+        act("Tab", "Move to end")
+        assertEquals("tab", ids().last())
+        compose.onNodeWithTag("terminal keys").performScrollToNode(hasText("Tab"))
+        assertEquals(listOf("Move up", "Move to start"), actions("Tab").map { it.label })
+        act("Tab", "Move to start")
+        assertEquals("tab", ids().first())
+        // The row on top would only say everything twice.
+        compose.onAllNodesWithContentDescription("Enter").assertCountEquals(0)
+    }
+
+    @Test fun hidingEnterOrEscSaysWhatItMeans() {
+        show()
+        val enter = "Enter is hidden. The phone keyboard's Enter still works."
+        val esc = "Esc is hidden, so this row can't cancel an agent's question."
+        compose.onNodeWithText(enter).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show Enter").assertIsOn().performClick()
+        compose.onNodeWithText(enter).assertExists()
+        compose.onNodeWithContentDescription("Show Escape").performClick()
+        compose.onNodeWithText(esc).assertExists()
+        compose.onNodeWithTag("terminal keys").performScrollToNode(hasContentDescription("Show Enter"))
+        assertEquals("Hidden", place("Enter"))
+        compose.onNodeWithContentDescription("Show Enter").assertIsOff().performClick()
+        assertEquals("enter", ids().last())
+        assertEquals(listOf("esc"), keys.hidden.map { it.id })
+    }
+
+    @Test fun everyKeyCanBeHidden() {
+        keys = BuiltInKey.entries.fold(TerminalKeys()) { row, key -> row.hide(key.id) }
+        show()
+        compose.onNodeWithText("Hidden").assertExists()
+        compose.onNodeWithContentDescription("Show Escape").performClick()
+        assertEquals(listOf("esc"), ids())
+        compose.onNodeWithText("Keys above this line show without scrolling.").assertDoesNotExist()
+    }
+
+    @Test fun aKeyIsAddedEditedAndDeleted() {
+        show()
+        compose.onNodeWithText("Add key").performClick()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("R").performClick()
+        compose.onNodeWithText("Letters, digits and Space need Ctrl or Alt.").assertExists()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithText("Ctrl").performClick()
+        compose.onNodeWithText("^R").assertExists()
+        compose.onNodeWithText("^R").performTextReplacement("history")
+        compose.onNodeWithText("^R").performTextReplacement("find")
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals(OwnKey("own-1", "find", KeyPress(PressedKey.R, ctrl = true)), keys.shown.last())
+        compose.onNodeWithTag("terminal keys").performScrollToNode(hasText("find"))
+        compose.onNodeWithText("Ctrl-R").performClick()
+        compose.onNodeWithText("Edit key").assertExists()
+        compose.onNodeWithText("Alt").performClick()
+        compose.onNodeWithText("Save").performClick()
+        assertEquals("Ctrl-Alt-R", keys.own.single().press.title)
+        compose.onNodeWithTag("terminal keys").performScrollToNode(hasText("find"))
+        compose.onNodeWithText("Ctrl-Alt-R").performClick()
+        compose.onNodeWithContentDescription("Delete key").performClick()
+        assertEquals(TerminalKeys(), keys)
+    }
+
+    @Test fun backFromAKeyChangesNothing() {
+        show()
+        compose.onNodeWithText("Add key").performClick()
+        compose.onNodeWithText("F5").performScrollTo().performClick()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Terminal keys").assertExists()
+        assertEquals(0, changes)
+    }
+
+    @Test fun theOriginalRowComesBackAndCanBeUndone() {
+        val own = TerminalKeys().add(KeyPress(PressedKey.F5), "F5").move("own-1", 0).hide("tab")
+        keys = own
+        show()
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithText("Restore original keys").performClick()
+        assertEquals(BuiltInKey.entries, keys.shown)
+        assertEquals("F5", keys.hidden.single().label)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Undo").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Original keys restored").assertExists()
+        compose.onNodeWithText("Undo").performClick()
+        compose.waitForIdle()
+        assertEquals(own, keys)
+    }
+
+    @Test fun twelveOwnKeysAreEnough() {
+        keys = PressedKey.entries.filter { it.group == PressedKey.Group.FUNCTION }.fold(TerminalKeys()) { row, key -> row.add(KeyPress(key), key.title) }
+        show()
+        compose.onNodeWithText("Up to 12 own keys.").assertExists()
+        compose.onNodeWithText("Add key").assertDoesNotExist()
+    }
+
+    /** Nothing cut or out of reach. */
+    @Test @Config(qualifiers = "w360dp-h640dp-xhdpi") fun itFitsWithLargeText() {
+        RuntimeEnvironment.setFontScale(2f)
+        keys = TerminalKeys().add(KeyPress(PressedKey.R, ctrl = true), "WWWWWW").move("own-1", 0)
+        show()
+        val width = compose.onRoot().fetchSemanticsNode().size.width
+        for (node in compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()) {
+            assertTrue("${node.config}", node.boundsInRoot.right <= width && node.boundsInRoot.left >= 0)
+            assertTrue("${node.config} is ${node.size}", node.touchBoundsInRoot.let { minOf(it.width, it.height) } >= with(compose.density) { 47.dp.toPx() } ||
+                node.touchBoundsInRoot.bottom >= compose.onRoot().fetchSemanticsNode().size.height)
+        }
+    }
+}

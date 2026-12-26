@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -82,6 +83,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.herdroid.data.BuiltInKey
+import dev.herdroid.data.OwnKey
 import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.data.TerminalKey
 import dev.herdroid.data.repeatsWhileHeld
@@ -122,6 +124,12 @@ fun ExtraKeysBar(
     keyboardEnabled: Boolean = true,
     opening: Boolean = false,
     keys: List<TerminalKey> = BuiltInKey.entries,
+    /** An [OwnKey]'s press, with the modifiers that were on. False: it didn't go out, so a held key stops. */
+    onOwn: (String) -> Boolean = { false },
+    /** Null: the row has no way to where its keys are chosen. */
+    onEditKeys: (() -> Unit)? = null,
+    /** Only shows the keys, as they look in a live pane: they do nothing. */
+    preview: Boolean = false,
 ) {
     LaunchedEffect(modifiers, inputEnabled) { if (!inputEnabled) modifiers.release() }
     var lookedOn by remember { mutableStateOf(true) }
@@ -148,7 +156,7 @@ fun ExtraKeysBar(
     val haptic = LocalHapticFeedback.current
     fun buzz() { if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
-    CompositionLocalProvider(LocalKeepsLook provides (!inputEnabled && opening && lookedOn)) {
+    CompositionLocalProvider(LocalKeepsLook provides (preview || !inputEnabled && opening && lookedOn)) {
     BoxWithConstraints(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
     val share = guaranteedKeyWidth(constraints.maxWidth, LocalDensity.current)
     Row(
@@ -213,6 +221,11 @@ fun ExtraKeysBar(
                         buzz()
                         onInputModeChange(next)
                     } }
+                    is OwnKey -> KeyButton(item.label, item.spoken, width = width, repeat = item.press.repeats, enabled = inputEnabled, onPress = {
+                        buzz()
+                        val (withCtrl, withAlt, withShift) = modifiers.consume()
+                        onOwn(item.press.encoded(withCtrl, withAlt, withShift))
+                    })
                     is BuiltInKey -> {
                         val special = item.special
                         KeyButton(item.label, item.spoken, width = width, repeat = special != null && repeatsWhileHeld(special), enabled = inputEnabled,
@@ -220,6 +233,7 @@ fun ExtraKeysBar(
                     }
                 }
             } }
+            if (onEditKeys != null) IconKey(Icons.Outlined.Edit, "Edit keys", onTap = { buzz(); onEditKeys() })
         }
         IconKey(Icons.Outlined.Keyboard, "Toggle keyboard", width = share, enabled = keyboardEnabled, onTap = onToggleKeyboard)
         IconKey(
@@ -248,7 +262,7 @@ private val LocalKeepsLook = compositionLocalOf { false }
 internal const val OPENING_LOOK_MS = 600L
 
 /** At first esc, tab, four arrows and Enter: the keys in view without scrolling. */
-private const val SCROLLING_GUARANTEED_KEYS = 7
+internal const val SCROLLING_GUARANTEED_KEYS = 7
 
 /** Those and the pinned keyboard and composer keys. */
 internal const val GUARANTEED_KEYS = SCROLLING_GUARANTEED_KEYS + 2
@@ -330,9 +344,11 @@ private fun KeyButton(
     width: Dp? = null,
     repeat: Boolean = false,
     enabled: Boolean = true,
-    onTap: () -> Unit,
+    onTap: () -> Unit = {},
+    /** [onTap], telling whether a held key goes on. */
+    onPress: () -> Boolean = { onTap(); true },
 ) {
-    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnPress by rememberUpdatedState(onPress)
     var pressed by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -340,11 +356,11 @@ private fun KeyButton(
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = description
-                if (enabled) onClick { currentOnTap(); true } else disabled()
+                if (enabled) onClick { currentOnPress(); true } else disabled()
             }
             .then(
                 if (enabled) Modifier.pointerInput(repeat) {
-                    detectKeyGestures(repeat, onPressed = { pressed = it }, onTap = { currentOnTap() })
+                    detectKeyGestures(repeat, onPressed = { pressed = it }, onTap = { currentOnPress() })
                 } else Modifier,
             ),
         contentAlignment = Alignment.Center,
@@ -394,7 +410,7 @@ private fun ModifierKey(
             }
             .then(
                 if (enabled) Modifier.pointerInput(Unit) {
-                    detectKeyGestures(onTap = { currentOnTap() }, onDoubleTap = { currentOnDoubleTap() })
+                    detectKeyGestures(onTap = { currentOnTap(); true }, onDoubleTap = { currentOnDoubleTap() })
                 } else Modifier,
             ),
         contentAlignment = Alignment.Center,
@@ -443,7 +459,7 @@ private fun IconKey(
                 if (enabled) onClick { currentOnTap(); true } else disabled()
             }
             .then(
-                if (enabled) Modifier.pointerInput(Unit) { detectKeyGestures(onTap = { currentOnTap() }) }
+                if (enabled) Modifier.pointerInput(Unit) { detectKeyGestures(onTap = { currentOnTap(); true }) }
                 else Modifier,
             ),
         contentAlignment = Alignment.Center,
@@ -479,13 +495,13 @@ private fun KeyCap(background: Color, minWidth: Dp, enabled: Boolean, content: @
 /**
  * A key acts when the finger lifts, so a scroll that starts on it sends nothing. With [repeat], a
  * held key acts after [REPEAT_DELAY_MS] and then every [REPEAT_INTERVAL_MS], and its release adds
- * nothing. The first tap of a double tap acts at once, without waiting for a second: [onDoubleTap]
+ * nothing. Once [onTap] tells that it didn't act, the hold is over. The first tap of a double tap acts at once, without waiting for a second: [onDoubleTap]
  * replaces only the second tap.
  */
 private suspend fun PointerInputScope.detectKeyGestures(
     repeat: Boolean = false,
     onPressed: (Boolean) -> Unit = {},
-    onTap: () -> Unit,
+    onTap: () -> Boolean,
     onDoubleTap: (() -> Unit)? = null,
 ) {
     var lastTapUp: Long? = null
@@ -493,19 +509,20 @@ private suspend fun PointerInputScope.detectKeyGestures(
         val down = awaitFirstDown()
         down.consume()
         var repeated = false
+        var goesOn = true
         var up: PointerInputChange? = null
         onPressed(true)
         try {
             var waiting = true
             while (waiting) {
                 try {
-                    up = if (repeat) {
+                    up = if (repeat && goesOn) {
                         withTimeout(if (repeated) REPEAT_INTERVAL_MS else REPEAT_DELAY_MS) { awaitRelease(down.id) }
                     } else awaitRelease(down.id)
                     waiting = false
                 } catch (_: PointerEventTimeoutCancellationException) {
                     repeated = true
-                    onTap()
+                    goesOn = onTap()
                 }
             }
         } finally {

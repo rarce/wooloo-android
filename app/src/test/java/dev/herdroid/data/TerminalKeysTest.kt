@@ -1,0 +1,119 @@
+package dev.herdroid.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TerminalKeysTest {
+    private val original = TerminalKeys()
+    private val ctrlR = KeyPress(PressedKey.R, ctrl = true)
+    private fun ids(keys: List<TerminalKey>) = keys.map { it.id }
+
+    @Test fun nothingSavedIsTheOriginalRow() {
+        assertEquals(BuiltInKey.entries, TerminalKeys.read(null).shown)
+        assertEquals(emptyList<TerminalKey>(), original.hidden)
+        assertEquals("ids are saved: they never change", listOf("esc", "tab", "left", "down", "up", "right", "enter", "ctrl-c", "paste", "ctrl", "shift", "alt",
+            "slash", "pipe", "hyphen", "tilde", "underscore", "colon", "home", "end", "pgup", "pgdn", "input-mode"), ids(original.shown))
+        assertEquals(PressedKey.entries.size, PressedKey.entries.map { it.id }.toSet().size)
+    }
+
+    @Test fun whatIsSavedComesBack() {
+        val keys = original.add(ctrlR, "find").add(KeyPress(PressedKey.F5), "F5").move("own-1", 0).hide("own-2").hide("tab").hide("esc")
+        assertEquals(keys, TerminalKeys.read(keys.save()))
+        assertEquals("own-1", keys.shown.first().id)
+        assertEquals("in their original order, own ones after them", listOf("esc", "tab", "own-2"), ids(keys.hidden))
+    }
+
+    @Test fun whatCannotBeReadIsTheOriginalRow() {
+        for (saved in listOf("", "{", "[]", "null", "7", "\"esc\"", """{"shown":7}""", """{"shown":[{}]}""")) assertEquals(saved, original, TerminalKeys.read(saved))
+    }
+
+    @Test fun whatIsNotKnownIsLeftOutAndWhatIsMissingComesAtTheEnd() {
+        val rest = original.shown.map { it.id } - setOf("enter", "esc", "tab")
+        val read = TerminalKeys.read("""{"version":9,"later":true,"shown":["enter","warp","enter","esc","own-4"],"hidden":["tab","esc","warp"],
+            "own":[{"id":"own-1","name":"find","key":"char-r","ctrl":true},{"id":"own-1","name":"twice","key":"char-t","ctrl":true},
+            {"id":"own-2","name":"gone","key":"char-ñ","ctrl":true},{"id":"own-3","key":"f5"},{"id":"esc","name":"esc2","key":"f6"},7,
+            {"id":"own-5","name":"yes","key":"char-1"},{"id":"own-6","name":"ret","key":"char-m","ctrl":true},{"id":"own-7","name":"again","key":"char-r","ctrl":true}]}""")
+        assertEquals(listOf("enter", "esc") + rest, ids(read.shown))
+        assertEquals("an own key without a place isn't put in the row", listOf("tab", "own-1"), ids(read.hidden))
+        assertEquals(ctrlR, read.own.single().press)
+    }
+
+    /** Whatever is offered either presses something of its own, or is refused. */
+    @Test fun noTwoKeysThatAreTakenSendTheSame() {
+        val sent = mutableMapOf<String, KeyPress>()
+        for (key in PressedKey.entries) for (held in 0..7) {
+            val press = KeyPress(key, held and 1 != 0, held and 2 != 0, held and 4 != 0)
+            if (original.problem(press, "x") != null) continue
+            assertNull("$press and ${sent[press.encoded()]}", sent.put(press.encoded(), press))
+            assertTrue("$press answers", press.encoded() !in (0..9).map { "$it" } + listOf("\r", "\u001b", "\u0003", "\t", " ", "y", "n"))
+            assertTrue("one press: $press", press.encoded().let { it.length <= 2 || it.startsWith("\u001b[") || it.startsWith("\u001bO") })
+        }
+        assertEquals("the ones asked for", listOf("\u0012", "\u001bb", "\u001b[15~", "\u001b\r", "\u001b[1;5D"), listOf(
+            ctrlR, KeyPress(PressedKey.B, alt = true), KeyPress(PressedKey.F5), KeyPress(PressedKey.ENTER, alt = true), KeyPress(PressedKey.LEFT, ctrl = true),
+        ).onEach { assertNull("$it", original.problem(it, "x")) }.map { it.encoded() })
+    }
+
+    @Test fun itSaysWhyAKeyIsRefused() {
+        fun why(press: KeyPress, name: String = "x", keys: TerminalKeys = original) = keys.problem(press, name)?.message
+        for (plain in listOf(KeyPress(PressedKey.A), KeyPress(PressedKey.A, shift = true), KeyPress(PressedKey.N1), KeyPress(PressedKey.N1, shift = true), KeyPress(PressedKey.SPACE)))
+            assertEquals("Letters, digits and Space need Ctrl or Alt.", why(plain))
+        fun same(as_: String) = "This sends the same as $as_."
+        assertEquals(same("Enter"), why(KeyPress(PressedKey.M, ctrl = true)))
+        assertEquals(same("Enter"), why(KeyPress(PressedKey.ENTER, ctrl = true)))
+        assertEquals(same("Enter"), why(KeyPress(PressedKey.ENTER, shift = true)))
+        assertEquals(same("Tab"), why(KeyPress(PressedKey.I, ctrl = true)))
+        assertEquals(same("Esc"), why(KeyPress(PressedKey.LEFT_BRACKET, ctrl = true)))
+        assertEquals(same("Ctrl-R"), why(KeyPress(PressedKey.R, ctrl = true, shift = true)))
+        assertEquals(same("1"), why(KeyPress(PressedKey.N1, ctrl = true)))
+        assertEquals("built in", same("Control C"), why(KeyPress(PressedKey.C, ctrl = true)))
+        assertEquals(same("Slash"), why(KeyPress(PressedKey.SLASH)))
+        assertNull("a symbol", why(KeyPress(PressedKey.DOLLAR)))
+        val with = original.add(ctrlR, "find")
+        assertEquals(same("find"), why(ctrlR, keys = with))
+        assertEquals("Another key has this name.", why(KeyPress(PressedKey.F5), " Find ", with))
+        assertEquals("Give it a name.", why(ctrlR, " \u200b\u202e"))
+        assertNull("itself", with.problem(ctrlR, "find", with.own.single()))
+        var full = original
+        for (key in PressedKey.entries.filter { it.group == PressedKey.Group.FUNCTION }) full = full.add(KeyPress(key), key.title)
+        assertEquals(MAX_OWN_KEYS, full.own.size)
+        assertEquals("Up to 12 own keys.", why(ctrlR, keys = full))
+        assertEquals(full, full.add(ctrlR, "find"))
+    }
+
+    @Test fun aNameIsShortAndVisible() {
+        assertEquals("abcdef", keyName("  abc\ndefgh "))
+        assertEquals("ab", keyName("a\u202eb\u0007"))
+        assertEquals("whole characters", "🙂🙂🙂🙂🙂🙂", keyName("🙂".repeat(8)))
+        for (key in PressedKey.entries) for (held in 0..7) KeyPress(key, held and 1 != 0, held and 2 != 0, held and 4 != 0).let {
+            assertEquals("$it", it.shortName, keyName(it.shortName))
+            assertTrue(it.shortName.isNotEmpty())
+        }
+        assertEquals("^R", ctrlR.shortName)
+    }
+
+    @Test fun modifiersThatAreOnComeOnTop() {
+        assertEquals("\u001b\u0012", ctrlR.encoded(alt = true))
+        assertEquals("\u001b[1;6D", KeyPress(PressedKey.LEFT, ctrl = true).encoded(shift = true))
+    }
+
+    @Test fun theOriginalRowKeepsOwnKeysHidden() {
+        val keys = original.add(ctrlR, "find").move("own-1", 0).hide("esc")
+        val back = keys.original()
+        assertEquals(BuiltInKey.entries, back.shown)
+        assertEquals(listOf("find"), back.hidden.map { it.label })
+        assertEquals(back, TerminalKeys.read(back.save()))
+    }
+
+    @Test fun keysMoveHideAndGoOnlyOnce() {
+        assertEquals("tab", original.move("esc", 1).shown.first().id)
+        assertEquals("esc", original.move("esc", 99).shown.last().id)
+        assertEquals("esc", original.hide("esc").show("esc").shown.last().id)
+        assertEquals(original, original.move("none", 1).hide("none").show("none"))
+        val own = original.add(ctrlR, "find").own.single()
+        val edited = original.add(ctrlR, "find").edit(own, KeyPress(PressedKey.F5), "go")
+        assertEquals(OwnKey("own-1", "go", KeyPress(PressedKey.F5)), edited.own.single())
+        assertEquals(original, edited.delete(edited.own.single()))
+    }
+}

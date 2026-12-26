@@ -40,6 +40,10 @@ class UiPreferences(private val prefs: SharedPreferences) {
     private val _paneInputModes = MutableStateFlow<Map<String, TerminalInputMode>>(emptyMap())
     val paneInputModes: StateFlow<Map<String, TerminalInputMode>> = _paneInputModes.asStateFlow()
 
+    /** The row under the terminal. */
+    private val _terminalKeys = MutableStateFlow(TerminalKeys.read(runCatching { prefs.getString(KEY_TERMINAL_KEYS, null) }.getOrNull()))
+    val terminalKeys: StateFlow<TerminalKeys> = _terminalKeys.asStateFlow()
+
     /** Mirrors herdr's `ui.status_indicators = "symbols"`: tell states apart by shape too. */
     private val _statusSymbols = MutableStateFlow(prefs.getBoolean(KEY_STATUS_SYMBOLS, false))
     val statusSymbols: StateFlow<Boolean> = _statusSymbols.asStateFlow()
@@ -81,6 +85,12 @@ class UiPreferences(private val prefs: SharedPreferences) {
         _terminalInputSetting.value = setting
     }
 
+    fun setTerminalKeys(keys: TerminalKeys) {
+        _terminalKeys.value = keys
+        // The original row isn't saved, so it stays whatever the app comes with.
+        prefs.edit().apply { if (keys == TerminalKeys()) remove(KEY_TERMINAL_KEYS) else putString(KEY_TERMINAL_KEYS, keys.save()) }.apply()
+    }
+
     fun setPaneInputMode(hostId: String, paneId: String, mode: TerminalInputMode) {
         _paneInputModes.update { it + (paneKey(hostId, paneId) to mode) }
     }
@@ -108,6 +118,7 @@ class UiPreferences(private val prefs: SharedPreferences) {
         private const val KEY_SCREEN_ON = "keep_screen_on"
         private const val KEY_HAPTICS = "haptics"
         private const val KEY_TERMINAL_INPUT_MODE = "terminal_input_mode"
+        private const val KEY_TERMINAL_KEYS = "terminal_keys"
         private const val KEY_STATUS_SYMBOLS = "status_symbols"
         private const val KEY_ALERTS_OFFER_ANSWERED = "alerts_offer_answered"
         private const val KEY_AGENT_QUOTA_CONTEXTS = "agent_quota_contexts"

@@ -217,6 +217,7 @@ fun TerminalScreen(
     onEditHost: () -> Unit,
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
     onPaneClosed: () -> Unit,
+    onEditKeys: () -> Unit = {},
 ) {
     val view = LocalView.current
     val darkTheme = isSystemInDarkTheme()
@@ -233,7 +234,7 @@ fun TerminalScreen(
     WoolooMobileTheme(darkTheme = true) {
         // Surface resets LocalContentColor, which otherwise leaks in from the app's light theme.
         Surface(color = MaterialTheme.colorScheme.surface) {
-            TerminalScreenContent(hostId, initialPaneId, onBack, onEditHost, onOpenInSpace, onPaneClosed)
+            TerminalScreenContent(hostId, initialPaneId, onBack, onEditHost, onOpenInSpace, onPaneClosed, onEditKeys)
         }
     }
 }
@@ -247,6 +248,7 @@ private fun TerminalScreenContent(
     onEditHost: () -> Unit,
     onOpenInSpace: (workspaceId: String, paneId: String) -> Unit,
     onPaneClosed: () -> Unit,
+    onEditKeys: () -> Unit,
 ) {
     val context = LocalContext.current
     val app = context.app
@@ -288,6 +290,7 @@ private fun TerminalScreenContent(
         paneIsAgent ?: lastKnownAgent)
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val terminalKeys by app.preferences.terminalKeys.collectAsState()
     val snackbar = remember { SnackbarHostState() }
 
     val controller = remember(hostId, paneId) { TerminalController(connection, paneId) }
@@ -561,6 +564,9 @@ private fun TerminalScreenContent(
                 haptics = haptics,
                 onSpecial = { key -> terminalView?.sendSpecial(key) },
                 onText = { text -> terminalView?.sendText(text) },
+                keys = terminalKeys.shown,
+                onOwn = { input -> terminalView?.sendRaw(input) == true },
+                onEditKeys = onEditKeys,
                 onModifier = { terminalView?.prepareModifierInput() },
                 onPaste = {
                     clipboard.getText()?.text?.takeIf { it.isNotEmpty() }?.let { text ->

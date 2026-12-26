@@ -28,9 +28,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import dev.herdroid.data.KeyPress
+import dev.herdroid.data.PressedKey
 import dev.herdroid.data.TerminalInputMode
+import dev.herdroid.data.TerminalKeys
 import dev.herdroid.ui.terminal.ExtraKeysBar
 import dev.herdroid.ui.terminal.OPENING_LOOK_MS
 import dev.herdroid.ui.theme.WoolooMobileTheme
@@ -72,10 +76,61 @@ class ExtraKeysBarGestureTest {
                         composerHighlighted = false,
                         inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
                         modifier = Modifier.testTag("keys"), onModifier = { sent += "modifier" },
-                        inputEnabled = inputOn, keyboardEnabled = keyboardEnabled, opening = opening)
+                        inputEnabled = inputOn, keyboardEnabled = keyboardEnabled, opening = opening,
+                        keys = keys.shown, onOwn = { sent += it; takes })
                 }
             }
         }
+    }
+
+    private var keys by mutableStateOf(TerminalKeys())
+    /** Whether the pane takes what an own key sends. */
+    private var takes = true
+
+    private fun withOwnKeys() {
+        keys = TerminalKeys().add(KeyPress(PressedKey.R, ctrl = true), "find").add(KeyPress(PressedKey.LEFT, alt = true), "word")
+            .add(KeyPress(PressedKey.F5), "F5").move("own-1", 0).move("own-2", 1)
+    }
+
+    @Test fun anOwnKeySendsItsPressOnceWithTheModifiersThatAreOn() {
+        withOwnKeys()
+        show()
+        key("find, Ctrl-R").performTouchInput { down(center) }
+        assertSent()
+        key("find, Ctrl-R").performTouchInput { up() }
+        assertSent("\u0012")
+        compose.runOnIdle { sent.clear(); modifiers.alt = true; modifiers.shift = true; modifiers.shiftLocked = true }
+        key("find, Ctrl-R").performTouchInput { click() }
+        assertSent("\u001b\u0012")
+        compose.runOnIdle { assertFalse("used up", modifiers.alt); assertTrue("locked", modifiers.shift); assertEquals(2, buzzes); sent.clear() }
+        key("F5").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        assertSent("\u001b[15;2~")
+    }
+
+    @Test fun aHeldOwnKeyRepeatsOnlyIfItsKeyDoesAndWhileThePaneTakesIt() {
+        withOwnKeys()
+        show()
+        key("find, Ctrl-R").performTouchInput { down(center); advanceEventTime(1_000); up() }
+        assertSent("\u0012")
+        compose.runOnIdle { sent.clear() }
+        key("word, Alt-Left").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        key("word, Alt-Left").performTouchInput { up() }
+        compose.runOnIdle { assertTrue("$sent", sent.size > 5 && sent.all { it == "\u001b[1;3D" }); sent.clear(); takes = false }
+        key("word, Alt-Left").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(2_000)
+        key("word, Alt-Left").performTouchInput { up() }
+        assertSent("\u001b[1;3D")
+        compose.runOnIdle { takes = true; sent.clear() }
+        key("word, Alt-Left").performTouchInput { click() }
+        assertSent("\u001b[1;3D")
+    }
+
+    @Test fun ownKeysAreOffWithTheOthers() {
+        withOwnKeys()
+        show(inputEnabled = false)
+        key("find, Ctrl-R").assertIsNotEnabled().performTouchInput { click() }
+        assertSent()
     }
 
     private fun key(name: String) = compose.onNodeWithContentDescription(name)

@@ -48,6 +48,7 @@ internal object Routes {
     const val KEYS = "keys?import={import}"
     const val SETTINGS = "settings"
     const val HELP = "help"
+    const val TERMINAL_KEYS = "terminal-keys"
     const val SCAN = "scan"
     const val SESSION = "session/{hostId}"
     const val SPACE = "space/{hostId}/{workspaceId}"
@@ -190,8 +191,10 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
                 SettingsScreen(onBack = { nav.popBackStack() }, onOpenDemo = { hostId ->
                     nav.popBackStack()
                     nav.navigate(Routes.session(hostId)) { launchSingleTop = true }
-                }, onOpenHelp = { nav.navigate(Routes.HELP) { launchSingleTop = true } })
+                }, onOpenHelp = { nav.navigate(Routes.HELP) { launchSingleTop = true } },
+                    onOpenKeys = { nav.navigate(Routes.TERMINAL_KEYS) { launchSingleTop = true } })
             }
+            composable(Routes.TERMINAL_KEYS) { TerminalKeysScreen(onBack = { nav.popBackStack() }) }
             composable(Routes.HELP) { HelpScreen(onBack = { nav.popBackStack() }) }
             composable(Routes.SESSION) { entry ->
                 val hostId = entry.arguments?.getString("hostId").orEmpty()
@@ -220,6 +223,7 @@ fun WoolooMobileRoot(openRequests: MutableStateFlow<OpenRequest?>, hostLinks: Mu
                     hostId = hostId,
                     initialPaneId = paneId,
                     onBack = { if (nav.currentBackStackEntry == entry) nav.popBackStack() },
+                    onEditKeys = { nav.navigate(Routes.TERMINAL_KEYS) { launchSingleTop = true } },
                     onPaneClosed = {
                         if (nav.currentBackStackEntry == entry) {
                             nav.popBackStack()

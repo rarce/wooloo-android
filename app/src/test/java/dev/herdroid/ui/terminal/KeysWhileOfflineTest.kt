@@ -21,6 +21,9 @@ import androidx.compose.ui.test.performTouchInput
 import dev.herdroid.WoolooMobileApp
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
+import dev.herdroid.data.KeyPress
+import dev.herdroid.data.PressedKey
+import dev.herdroid.data.TerminalKeys
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
 import java.time.Duration
@@ -57,11 +60,38 @@ class KeysWhileOfflineTest {
         val pane = snapshot.panes.first { shell ->
             snapshot.agentFor(shell.paneId) == null && snapshot.panes.count { it.workspaceId == shell.workspaceId } > 1
         }.paneId
-        compose.setContent { TerminalScreen(host, pane, {}, {}, { _, _ -> }, {}) }
+        compose.setContent { TerminalScreen(host, pane, {}, {}, { _, _ -> }, {}, onEditKeys = { edits++ }) }
         untilLive()
     }
 
-    @After fun tearDown() = app.connections.disconnectAll()
+    private var edits = 0
+
+    @After fun tearDown() {
+        app.preferences.setTerminalKeys(TerminalKeys())
+        app.connections.disconnectAll()
+    }
+
+    @Test fun theUsersKeysGoToThePaneLikeTheOthers() {
+        app.preferences.setTerminalKeys(TerminalKeys().add(KeyPress(PressedKey.R, ctrl = true), "find").move("own-1", 0).hide("esc"))
+        compose.waitForIdle()
+        key("Escape").assertDoesNotExist()
+        val sent = mutableListOf<String>()
+        compose.runOnUiThread {
+            val listener = terminal().listener!!
+            terminal().listener = object : TerminalViewListener by listener {
+                override fun onInput(data: String) { sent += data }
+            }
+        }
+        key("find, Ctrl-R").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("\u0012"), sent)
+        key("Edit keys").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(1, edits)
+        drop()
+        key("find, Ctrl-R").assertIsNotEnabled()
+        key("Edit keys").assertIsEnabled()
+    }
 
     private fun key(name: String) = compose.onNodeWithContentDescription(name)
 
