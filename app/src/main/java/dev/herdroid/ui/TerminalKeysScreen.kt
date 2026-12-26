@@ -339,15 +339,7 @@ private class KeyDrag(private val list: LazyListState) {
         return place?.takeIf { it >= 0 }
     }
 
-    /** Whether the list shows the keys in their present order: its places are of no use before, and each frame tries again. */
-    private fun laidOut(): Boolean {
-        val keys = order ?: return false
-        val places = list.layoutInfo.visibleItemsInfo.map { line -> keys.indexOfFirst { it.id == line.key } }.filter { it >= 0 }
-        return places == places.sorted()
-    }
-
     private fun makeRoom() {
-        if (!laidOut()) return
         val keys = order ?: return
         val own = line(id) ?: return
         val from = keys.indexOfFirst { it.id == id }
@@ -367,7 +359,7 @@ private class KeyDrag(private val list: LazyListState) {
      * is composed: the list would be laid out once more in its old order otherwise, and then follow its first line.
      */
     fun frame() {
-        if (laidOut()) scrollAtTheEdge()
+        scrollAtTheEdge()
         makeRoom()
     }
 

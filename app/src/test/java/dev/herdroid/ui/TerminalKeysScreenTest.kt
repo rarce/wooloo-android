@@ -46,7 +46,7 @@ class TerminalKeysScreenTest {
         val at = compose.onNodeWithTag("handle $id").fetchSemanticsNode().boundsInRoot.center
         fun frame() { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
         root.performTouchInput { down(at); moveBy(Offset(0f, if (by > 0) viewConfiguration.touchSlop else -viewConfiguration.touchSlop)) }
-        repeat(steps) { root.performTouchInput { moveBy(Offset(0f, by / steps)) }; frame() }
+        repeat(steps) { frame(); root.performTouchInput { moveBy(Offset(0f, by / steps)) } }
         repeat(hold) { frame() }
         root.performTouchInput { up() }
         compose.mainClock.autoAdvance = true
@@ -95,9 +95,9 @@ class TerminalKeysScreenTest {
 
     @Test fun aQuickDragLandsWhereItIsDropped() {
         show()
-        drag("esc", 5f, steps = 2)
+        drag("esc", 5f, steps = 2, hold = 0)
         assertEquals("${ids()}", 5, ids().indexOf("esc"))
-        drag("esc", -3f, steps = 1)
+        drag("esc", -3f, steps = 1, hold = 0)
         assertEquals("${ids()}", 2, ids().indexOf("esc"))
     }
 
