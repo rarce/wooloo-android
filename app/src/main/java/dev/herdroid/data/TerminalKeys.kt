@@ -135,15 +135,24 @@ data class KeyPress(val key: PressedKey, val ctrl: Boolean = false, val alt: Boo
     val shortName: String get() {
         val face = when {
             key.char == ' ' -> "spc"
-            key.char != null -> if (ctrl || shift) key.char.uppercase() else key.char.toString()
+            key.char != null -> if (ctrl && !alt) key.char.uppercase() else key.char.toString()
             key == PressedKey.BACKSPACE -> "bksp"
             key == PressedKey.DELETE -> "del"
             key == PressedKey.INSERT -> "ins"
             key == PressedKey.ENTER -> "⏎"
             else -> BuiltInKey.entries.firstOrNull { it.special != null && it.special == key.special }?.label ?: key.title
         }
-        val mark = (if (ctrl) "^" else "") + (if (alt) "⌥" else "") + (if (shift && key.special != null) "⇧" else "")
-        return (mark + face).take(MAX_KEY_NAME)
+        val shorter = when (key) {
+            PressedKey.HOME -> "hm"
+            PressedKey.BACKSPACE -> "bs"
+            PressedKey.PAGE_UP -> "pu"
+            PressedKey.PAGE_DOWN -> "pd"
+            else -> face
+        }
+        val mark = (if (ctrl) "^" else "") + (if (shift) "⇧" else "")
+        // The first that fits: "alt-b", "^a-F5", "^⇧a-pu", "^⇧aF10".
+        val names = if (alt) listOf("alt-$face", "a-$face", "a-$shorter", "a$shorter") else listOf(face, shorter)
+        return names.map { mark + it }.first { it.length <= MAX_KEY_NAME }
     }
 
     /** Whether it goes on while it is held. */
@@ -173,7 +182,7 @@ data class KeyPress(val key: PressedKey, val ctrl: Boolean = false, val alt: Boo
 /** A key that the user made, shown as [name]. */
 data class OwnKey(override val id: String, val name: String, val press: KeyPress) : TerminalKey {
     override val label: String get() = name
-    override val spoken: String get() = if (name.equals(press.title, ignoreCase = true)) press.title else "$name, ${press.title}"
+    override val spoken: String get() = if (name.equals(press.title, ignoreCase = true) || name == press.shortName) press.title else "$name, ${press.title}"
 }
 
 /** Why a key can't be added. */

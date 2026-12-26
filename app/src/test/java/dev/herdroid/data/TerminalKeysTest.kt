@@ -106,7 +106,24 @@ class TerminalKeysTest {
             assertEquals("$it", it.shortName, keyName(it.shortName))
             assertTrue(it.shortName.isNotEmpty())
         }
+        fun short(key: PressedKey, ctrl: Boolean = false, alt: Boolean = false, shift: Boolean = false) = KeyPress(key, ctrl, alt, shift).shortName
         assertEquals("^R", ctrlR.shortName)
+        assertEquals("alt-b", short(PressedKey.B, alt = true))
+        assertEquals("^alt-b", short(PressedKey.B, ctrl = true, alt = true))
+        assertEquals("⇧alt-b", short(PressedKey.B, alt = true, shift = true))
+        assertEquals("a-pgdn", short(PressedKey.PAGE_DOWN, alt = true))
+        assertEquals("^⇧a-pd", short(PressedKey.PAGE_DOWN, true, true, true))
+        assertEquals("^⇧aF10", short(PressedKey.F10, true, true, true))
+        // Or a key couldn't be added with the name that comes with it.
+        val names = PressedKey.entries.flatMap { key -> (0..7).map { KeyPress(key, it and 1 != 0, it and 2 != 0, it and 4 != 0) } }
+            .filter { original.problem(it, "x") == null }.groupBy { it.shortName.lowercase() }
+        assertEquals(emptyMap<String, List<KeyPress>>(), names.filter { it.value.size > 1 })
+    }
+
+    @Test fun aKeyIsSpokenAsAllThatItPresses() {
+        val press = KeyPress(PressedKey.B, ctrl = true, alt = true)
+        assertEquals("Ctrl-Alt-B", OwnKey("own-1", press.shortName, press).spoken)
+        assertEquals("back, Ctrl-Alt-B", OwnKey("own-1", "back", press).spoken)
     }
 
     @Test fun modifiersThatAreOnComeOnTop() {
