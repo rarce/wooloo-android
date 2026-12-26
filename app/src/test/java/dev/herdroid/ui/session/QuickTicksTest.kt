@@ -63,7 +63,7 @@ class QuickTicksTest {
         use(PaneKeys({ delay(30); Result.success(PaneLook(screen())) }) { input, _ ->
             begun++
             delay(40)
-            while (stuck) delay(100)
+            while (stuck && testScheduler.currentTime < 60_000) delay(100)
             val outcome = outcomes.removeFirstOrNull() ?: Result.success(Unit)
             if (outcome.isSuccess || outcome.exceptionOrNull() is KeysUnconfirmedException) {
                 got += input
@@ -86,6 +86,9 @@ class QuickTicksTest {
             prompt.settle()
         }
     }
+
+    /** What the user is told of the ticks that didn't go out. */
+    private fun told() = results.toSortedMap().values.mapNotNull { it.exceptionOrNull() }.filter { it !is AnsweredAlreadyException }.map { it.message }
 
     private fun succeeded() = results.toSortedMap().values.map { it.isSuccess }
 
@@ -148,8 +151,7 @@ class QuickTicksTest {
         advanceUntilIdle()
         assertEquals(listOf("1"), got)
         assertEquals(listOf(true, false, false, false), succeeded())
-        assertTrue(results.getValue(2).exceptionOrNull() is UncheckedReplyException)
-        assertTrue("told once", results.getValue(3).exceptionOrNull() is AnsweredAlreadyException)
+        assertEquals("told once", listOf("Not sent: not connected."), told())
         assertEquals("what the agent has", setOf(1), boxes())
         tap(3)
         advanceUntilIdle()
@@ -175,6 +177,7 @@ class QuickTicksTest {
         tap(1); tap(1); tap(2)
         advanceUntilIdle()
         assertEquals("it did arrive", listOf("1"), got)
+        assertEquals("that one, and once the rest", listOf(KeysUnconfirmedException().message, "Not sent: a box ticked before it failed."), told())
         assertEquals(listOf(false, false, false), succeeded())
         assertEquals("what the agent has", setOf(1), boxes())
         assertNotEquals("to be read before it takes an answer", before.prompt.appearance, shown!!.asked().prompt.appearance)
@@ -190,7 +193,7 @@ class QuickTicksTest {
         advanceUntilIdle()
         assertEquals(listOf("1"), got)
         assertFalse(prompt.ticking)
-        assertTrue(results.getValue(1).exceptionOrNull() is PromptChangedException)
+        assertEquals("once", listOf(PromptChangedException().message), told())
         assertTrue("And of these?" in shown!!.screen.question)
         assertNotEquals("to be read before it takes an answer", before.prompt.appearance, shown!!.asked().prompt.appearance)
     }
@@ -224,6 +227,21 @@ class QuickTicksTest {
         advanceUntilIdle()
         assertEquals(listOf("1"), got)
         assertTrue(results.getValue(1).exceptionOrNull() is UncheckedReplyException)
+    }
+
+    /** The read after the first one gives up while the others wait: the prompt is still the same. */
+    @Test fun aVerySlowAgentIsToldOnce() {
+        for (gap in listOf(0L, 200L, 300L, 400L)) runTest {
+            ticked = emptySet(); drawn = emptySet(); got.clear(); results.clear()
+            drawsAfter = 3_000
+            prompt = composer()
+            prompt.refresh()
+            tap(1); delay(gap); tap(2); delay(20); tap(3); delay(20); tap(4)
+            advanceUntilIdle()
+            assertEquals("$gap ms after the first", listOf("1"), got)
+            assertEquals("$gap ms after the first", listOf("Not sent: the last box ticked hasn't changed yet."), told())
+            assertFalse(prompt.ticking)
+        }
     }
 
     /** Only the last one is followed by a read, which would take the boxes not drawn yet for another question. */
@@ -265,13 +283,22 @@ class QuickTicksTest {
     @Test fun itIsTickingUntilTheLastOneIsShown() = runTest {
         prompt.refresh()
         tap(1); delay(170); tap(2); delay(170); tap(3)
-        while (results.values.any { it.exceptionOrNull() is IllegalStateException && it.exceptionOrNull()?.message == "on its way" }) {
+        while (testScheduler.currentTime < 20_000 && results.values.any { it.exceptionOrNull() is IllegalStateException && it.exceptionOrNull()?.message == "on its way" }) {
             assertTrue("after $got", prompt.ticking)
             delay(5)
         }
         advanceUntilIdle()
         assertEquals(listOf("1", "2", "3"), got)
         assertFalse(prompt.ticking)
+    }
+
+    private suspend fun TestScope.untilShown(reopened: PanePrompt) {
+        val limit = testScheduler.currentTime + 20_000
+        while (reopened.state !is PanePrompt.State.Shown) {
+            assertTrue("nothing is asked meanwhile", reopened.old == null)
+            assertTrue("it never shows", testScheduler.currentTime < limit)
+            delay(5)
+        }
     }
 
     /** Closed [after] so many ms with four boxes tapped, and opened again at once: what a new composer then shows first. */
@@ -284,10 +311,7 @@ class QuickTicksTest {
         prompt = composer()
         val seen = prompt
         launch { seen.refresh() }
-        while (seen.state !is PanePrompt.State.Shown) {
-            assertTrue("nothing is asked meanwhile", seen.old == null)
-            delay(5)
-        }
+        untilShown(seen)
         assertEquals("none begun later", written, got.size)
         return boxes()
     }
@@ -389,7 +413,7 @@ class QuickTicksTest {
         advanceTimeBy(20)
         assertTrue(line.lock.isLocked)
         assertEquals(PanePrompt.State.Reading, prompt.state)
-        while (prompt.state !is PanePrompt.State.Shown) delay(5)
+        untilShown(prompt)
         assertEquals(listOf("1"), got)
         assertEquals("with the box as it was left", setOf(1), boxes())
     }
