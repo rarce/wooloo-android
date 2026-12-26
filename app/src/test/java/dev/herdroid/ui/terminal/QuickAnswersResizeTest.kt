@@ -1072,6 +1072,21 @@ class QuickAnswersResizeTest {
         return line to texts
     }
 
+    /** Rows that ended short of the edge, as an agent breaks a command itself: no read, and still a guess. */
+    @Test fun aLongOneLineOfRowsThatEndedThemselvesShowsWhole() {
+        show(null)
+        settle()
+        val rows = List(4) { "step-$it --flag value-$it && echo part-$it of the command" }
+        shell.output = rows
+        settle()
+        selectRows(drawnRow(rows[0]), drawnRow(rows[3]))
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(1_200)
+        val texts = compose.onAllNodes(hasText("step-0", substring = true)).fetchSemanticsNodes()
+            .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }.map { it.text }
+        assertTrue(texts.toString(), texts.any { "step-0" in it && "step-3" in it && " … " !in it && it.length > 143 })
+    }
+
     @Test fun aLongOneLineThatIsAGuessShowsWhole() {
         val (line, texts) = oneLinePreviewOfLongRows(read = false)
         assertTrue("${line.length}", line.length > 143)
@@ -1214,6 +1229,8 @@ class QuickAnswersResizeTest {
     @Test fun recentOutputRightAfterThePaneOpensHasNoHistory() {
         show(null)
         settle()
+        // The first stream's paint long in: what counts is the new one's.
+        Thread.sleep(1_100)
         val opens = shell.opens
         shell.drop()
         await { run(20) {}; shell.opens > opens && frameArrived() }
@@ -1231,6 +1248,8 @@ class QuickAnswersResizeTest {
     @Test fun recentOutputOfAPaneNotShownYetHasNoHistory() {
         show(null)
         settle()
+        // Long enough that only its state tells it isn't shown.
+        Thread.sleep(1_100)
         select("work on it 1")
         shell.stalled = true
         val opens = shell.opens

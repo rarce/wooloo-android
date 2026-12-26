@@ -805,8 +805,8 @@ private fun TerminalScreenContent(
                 if (selection != null) {
                     // As drawn at once; once the pane's unwrapped text is read, with the terminal's own wraps exact.
                     var oneLine by remember(selection) { mutableStateOf(selection.oneLine()) }
-                    // Without a row that could have run on, or once the read tells which did, it isn't a guess.
-                    var exact by remember(selection) { mutableStateOf(!selection.couldJoin) }
+                    // Exact only where every row ran on, by the terminal's marks or the read: otherwise a guess.
+                    var exact by remember(selection) { mutableStateOf(selection.exact()) }
                     LaunchedEffect(selection) {
                         if (!selection.couldJoin) return@LaunchedEffect
                         val read = withTimeoutOrNull(CopyReadMillis) {
@@ -814,7 +814,7 @@ private fun TerminalScreenContent(
                         }
                         if (read != null) {
                             oneLine = selection.oneLine(read.text)
-                            exact = selection.settledBy(read.text)
+                            exact = selection.exact(read.text)
                         }
                     }
                     oneLine?.let { text ->

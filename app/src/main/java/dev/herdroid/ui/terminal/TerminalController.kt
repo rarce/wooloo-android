@@ -90,7 +90,7 @@ class TerminalController internal constructor(
     var state by mutableStateOf<PaneState>(PaneState.WaitingForLayout)
         private set
 
-    // When this stream drew its first frame, in [System.nanoTime].
+    // When this stream started, then drew its first frame, in [System.nanoTime].
     @Volatile private var liveAt = 0L
 
     /**
@@ -229,6 +229,8 @@ class TerminalController internal constructor(
             waitForHost()
             return
         }
+        // A new stream, its first paint to come: also for a watcher's quiet reopen, which stays Live meanwhile.
+        liveAt = System.nanoTime()
         if (!quiet) state = PaneState.Opening
         val openingGeneration = generation
         streamJob = scope.launch {

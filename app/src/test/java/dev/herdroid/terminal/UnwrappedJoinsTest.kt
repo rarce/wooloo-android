@@ -15,6 +15,33 @@ class UnwrappedJoinsTest {
 
     private fun copy(emu: TerminalEmulator, from: Cell, to: Cell) = SelectionCopy(emu, TerminalSelection.of(emu, from, to))
 
+    /** A command the agent broke itself inside a box [width] wide, on a screen 50 wide: as drawn and as read. */
+    private fun boxed(width: Int): Pair<TerminalEmulator, String> {
+        val inner = width - 4
+        val command = "docker run --rm -v /tmp/a:/b -it image sh -c 'make test && make lint && make build'"
+        val rows = command.chunked(inner).map { "│ " + it.padEnd(inner) + " │" }
+        return repainted(50, rows.size + 1, *rows.toTypedArray()) to (rows.joinToString("\n") + "\n")
+    }
+
+    @Test fun aCommandTheAgentBrokeInABoxIsAGuessThoughTheReadFindsIt() {
+        for (width in listOf(50, 40)) {
+            val (emu, read) = boxed(width)
+            val copy = copy(emu, Cell(0, 0), Cell(emu.rows - 2, width - 1))
+            assertEquals("$width: found, with no row run on", emptyMap<Int, Byte>(), UnwrappedJoins.joins(emu, copy.selection, read))
+            assertFalse("$width of 50 columns", copy.exact(read))
+            assertFalse(copy.exact())
+        }
+    }
+
+    @Test fun rowsThatRanOnAreExact() {
+        val wrapped = TerminalEmulator(10, 3).apply { feed("0123456789abcdef") }
+        assertTrue("marked by the terminal", copy(wrapped, Cell(0, 0), Cell(1, 5)).exact())
+        val emu = repainted(10, 4, "$ curl htt", "ps://a.dev", "/x", "$ ")
+        val copy = copy(emu, Cell(0, 7), Cell(2, 1))
+        assertFalse("without the read", copy.exact())
+        assertTrue("found by the read", copy.exact("older\n$ curl https://a.dev/x\n$ "))
+    }
+
     @Test fun wrapsAsTheEmulatorDoes() {
         assertEquals(listOf(UnwrappedJoins.Row("abcde", RowEnd.WRAPPED), UnwrappedJoins.Row("fg", RowEnd.LINE), UnwrappedJoins.Row("", RowEnd.LINE)),
             UnwrappedJoins.wrap("abcdefg\n", 5))

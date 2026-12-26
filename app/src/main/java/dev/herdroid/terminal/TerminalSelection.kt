@@ -147,8 +147,15 @@ class SelectionCopy(val screen: TerminalEmulator, val selection: TerminalSelecti
     fun text(read: String? = null): String =
         selection.text(screen, read?.let { UnwrappedJoins.joins(screen, selection, it) }.orEmpty())
 
-    /** Whether [read] tells, without doubt, which of its rows ran on: then [oneLine] is exact, not a guess. */
-    fun settledBy(read: String): Boolean = UnwrappedJoins.joins(screen, selection, read) != null
+    /**
+     * Whether [oneLine] is exact, not a guess: every row but the last ran on, as the terminal marked it or [read]
+     * found it. Rows that ended a line of their own, like a command an agent broke itself in a box, are joined by
+     * [OneLine]'s rule, which can be wrong.
+     */
+    fun exact(read: String? = null): Boolean {
+        val joins = read?.let { UnwrappedJoins.joins(screen, selection, it) }
+        return (selection.start.row until selection.end.row).all { screen.wrapAt(it) != RowEnd.LINE || joins?.containsKey(it) == true }
+    }
 
     /** The selection as [OneLine], where it is over several rows, the terminal's wraps found with [read] kept exact. */
     fun oneLine(read: String? = null): String? =
