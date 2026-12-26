@@ -130,4 +130,50 @@ class TerminalLongPressTest {
         compose.waitForIdle()
         assertEquals("scrolled in", clipboard().trimEnd())
     }
+
+    private fun selectRows(from: dev.herdroid.terminal.Cell, to: dev.herdroid.terminal.Cell) {
+        select(from.col, from.row)
+        compose.runOnUiThread {
+            val view = terminal()
+            val emu = view.javaClass.getDeclaredField("held").apply { isAccessible = true }.get(view) as dev.herdroid.terminal.TerminalEmulator
+            view.javaClass.getDeclaredField("selection").apply { isAccessible = true }
+                .set(view, dev.herdroid.terminal.TerminalSelection.of(emu, from, to))
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun moreOffersOneLineForSeveralRowsAndTheHeldScreen() {
+        publish(AgentStatus.IDLE)
+        compose.setContent { TerminalScreen(profile.id, "p1", {}, {}, { _, _ -> }, {}) }
+        compose.waitForIdle()
+        // A command a program broke over rows itself, 40 columns wide.
+        screen("  \$ curl -fsSL\r\n     'https://example.com/a/long/path/to\r\n     /file' -o out")
+        selectRows(dev.herdroid.terminal.Cell(0, 2), dev.herdroid.terminal.Cell(2, 39))
+        screen("something else entirely")
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Copy as one line").performClick()
+        compose.waitForIdle()
+        assertEquals("\$ curl -fsSL 'https://example.com/a/long/path/to/file' -o out", clipboard())
+
+        // The screen it held, not the live one.
+        selectRows(dev.herdroid.terminal.Cell(0, 4), dev.herdroid.terminal.Cell(1, 6))
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Copy screen").performClick()
+        compose.waitForIdle()
+        assertEquals("something else entirely", clipboard())
+
+        // One row: nothing to join.
+        screen("one row only")
+        select(2, 0)
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Copy as one line").assertDoesNotExist()
+        compose.onNodeWithText("Select from history").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Select from history").assertExists()
+        compose.onNodeWithText("Close").performClick()
+        compose.waitForIdle()
+    }
 }

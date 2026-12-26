@@ -326,6 +326,8 @@ private fun TerminalScreenContent(
     var longPress by remember { mutableStateOf<PressedText?>(null) }
     // Where the text selected on the terminal is, while a selection holds its screen.
     var selection by remember(controller) { mutableStateOf<SelectionPlace?>(null) }
+    // The history view, open: the screen's rows then, and whether a full-screen program was up.
+    var history by remember(controller) { mutableStateOf<Pair<Int, Boolean>?>(null) }
     val selectionClipboard = remember(context) {
         SelectionClipboard(context.getSystemService(android.content.ClipboardManager::class.java))
     }
@@ -585,7 +587,7 @@ private fun TerminalScreenContent(
                         onMore = {
                             val pressed = terminalView?.pressedText()
                             terminalView?.clearSelection()
-                            pressed?.let { longPress = PressedText(it.line, it.link, it.screen) }
+                            pressed?.let { longPress = PressedText(it.line, it.link, it.screen, it.oneLine) }
                         },
                     )
                     BackHandler { terminalView?.clearSelection() }
@@ -646,6 +648,14 @@ private fun TerminalScreenContent(
     ConnectionPrompts(connection, prompt)
     DiscardClosedPaneDrafts(connection, ComposerDrafts.shared)
 
+    history?.let { (rows, fullScreen) ->
+        TerminalHistoryDialog(
+            screenRows = rows,
+            fullScreen = fullScreen,
+            load = { connection.readPane(paneId, HistoryLines) },
+            onDismiss = { history = null },
+        )
+    }
     if (readingTerminal) {
         TerminalTextDialog(
             model = controller.model,
@@ -724,7 +734,7 @@ private fun TerminalScreenContent(
         )
     }
 
-    longPress?.let { (line, link, screen) ->
+    longPress?.let { (line, link, screen, oneLine) ->
         val sheetState = rememberModalBottomSheetState()
         val opening = rememberFinishOpening(sheetState) { longPress = null }
         ModalBottomSheet(onDismissRequest = opening.close, sheetState = sheetState) {
@@ -765,6 +775,12 @@ private fun TerminalScreenContent(
                         clipboard.setText(AnnotatedString(link))
                     }
                 }
+                if (oneLine != null) {
+                    SheetItem(Icons.Outlined.ContentCopy, "Copy as one line") {
+                        opening.close()
+                        clipboard.setText(AnnotatedString(oneLine))
+                    }
+                }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy line") {
                     opening.close()
                     clipboard.setText(AnnotatedString(line))
@@ -776,6 +792,10 @@ private fun TerminalScreenContent(
                 SheetItem(Icons.Outlined.ContentCopy, "Copy recent output (400 lines)") {
                     opening.close()
                     copyRecentOutput(paneId)
+                }
+                SheetItem(Icons.Outlined.ContentCopy, "Select from history") {
+                    opening.close()
+                    history = synchronized(controller.model.lock) { controller.model.emulator.let { it.rows to it.alternateScreen } }
                 }
             }
         }
@@ -828,7 +848,7 @@ private const val CopyReadLines = 200
  * The line and link under the finger, read when pressed: the screen can scroll on under the sheet. From a selection,
  * also the [screen] it held.
  */
-private data class PressedText(val line: String, val link: String?, val screen: String? = null)
+private data class PressedText(val line: String, val link: String?, val screen: String? = null, val oneLine: String? = null)
 
 /** The line at [row] and the link at the cell, from the same frame. */
 private fun TerminalModel.pressedAt(column: Int, row: Int) = synchronized(lock) { PressedText(rowText(row), linkAt(column, row)) }

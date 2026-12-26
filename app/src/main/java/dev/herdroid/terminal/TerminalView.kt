@@ -245,7 +245,8 @@ class TerminalView(
     fun pressedText(): PressedSelection? {
         val emu = held ?: return null
         val cell = pressedCell ?: return null
-        return PressedSelection(emu.rowText(cell.row), emu.linkAt(cell.col, cell.row), emu.screenText())
+        return PressedSelection(emu.rowText(cell.row), emu.linkAt(cell.col, cell.row), emu.screenText(),
+            selection?.let { OneLine.text(emu, it) })
     }
 
     /** Selects the word at [col], [row] of the screen as it is now, which it then holds. */
