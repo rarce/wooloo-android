@@ -240,7 +240,8 @@ internal fun SessionOverlays(
                     if (reply.ticks != null) launch { prompt.settle(find = !blocked) }
                     else if (asking && (result.isSuccess || unconfirmed)) launch { prompt.refresh(find = !blocked) }
                     result.onSuccess {
-                        ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
+                        // The box shows it. Over the question, a notice would keep the next ones from being ticked.
+                        if (reply.ticks == null) ui.visibleSnackbar.showReplySent("Sent ${reply.label} to ${agent.displayName}")
                     }.onFailure {
                         if (it !is AnsweredAlreadyException) ui.visibleSnackbar.showReplyFailed(
                             if (unconfirmed) unconfirmedReplyNotice(reply.label, agent.displayName)

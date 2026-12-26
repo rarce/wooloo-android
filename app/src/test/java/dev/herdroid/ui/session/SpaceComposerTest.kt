@@ -26,6 +26,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import dev.herdroid.connection.ConnectionDeps
 import dev.herdroid.connection.HerdrConnection
@@ -48,6 +50,7 @@ import dev.herdroid.ui.terminal.capturedScreens
 import dev.herdroid.ui.terminal.readQuestion
 import dev.herdroid.ui.theme.WoolooMobileTheme
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -586,6 +589,39 @@ class SpaceComposerTest {
         assertEquals(listOf("1 Red"), said)
         box(2).assertIsOff()
         compose.onNodeWithText("Submit").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+    }
+
+    /** Four boxes tapped 250 ms apart, where a notice would come over the question or over them. */
+    private fun allCountWhereThereIsLittleRoom() {
+        show { delay(100); Result.success(multiSelect(colors)) }
+        waitForQuestion("Which ones?")
+        box(1).performScrollTo()
+        compose.mainClock.autoAdvance = false
+        for (number in 1..4) {
+            // Where it is, whatever is over it.
+            val at = box(number).fetchSemanticsNode().boundsInRoot.center
+            compose.onAllNodes(androidx.compose.ui.test.isRoot()).let { it[it.fetchSemanticsNodes().lastIndex] }.performTouchInput { click(at) }
+            compose.mainClock.advanceTimeBy(250)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitUntil(5_000) { compose.onAllNodes(isOn()).fetchSemanticsNodes().size == 4 }
+        compose.runOnIdle { assertEquals(listOf("1", "2", "3", "4"), sent) }
+        assertEquals(0, compose.onAllNodes(hasText("Sent", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test @Config(qualifiers = "w891dp-h411dp-land") fun quickTicksAllCountInLandscape() = allCountWhereThereIsLittleRoom()
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun quickTicksAllCountAtLargeText() {
+        RuntimeEnvironment.setFontScale(2f)
+        allCountWhereThereIsLittleRoom()
+    }
+
+    /** A failure is still told. */
+    @Test fun aTickThatFailsSaysSo() {
+        show(reply = Result.failure(dev.herdroid.herdr.KeysNotSentException("not connected."))) { Result.success(multiSelect(colors)) }
+        waitForQuestion("Which ones?")
+        box(1).performClick()
+        waitForText("not connected.")
     }
 
     /** Closed by [leave] with the first box on its way and three to go. */
