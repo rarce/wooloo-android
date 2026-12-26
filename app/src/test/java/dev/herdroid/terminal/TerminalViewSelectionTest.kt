@@ -1,0 +1,339 @@
+package dev.herdroid.terminal
+
+import android.app.Activity
+import android.content.Context
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
+
+/** Selecting text on the terminal: by touch only, and nothing of it reaches the pane. */
+@RunWith(org.robolectric.RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class TerminalViewSelectionTest {
+    private val activityController = Robolectric.buildActivity(Activity::class.java)
+    private lateinit var view: TerminalView
+    /** Everything the view handed on, in order: input, taps, scrolls, links asked about. */
+    private val done = mutableListOf<String>()
+    private val places = mutableListOf<SelectionPlace?>()
+    private var dropped = 0
+    private var held = 0
+    private val imm get() = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+
+    @Before fun setUp() {
+        val activity = activityController.setup().get()
+        view = TerminalView(activity, TerminalModel(), ModifierState())
+        view.listener = object : TerminalViewListener {
+            override fun onInput(data: String) { done += "input $data" }
+            override fun onGridSizeChanged(cols: Int, rows: Int, cellWidthPx: Int, cellHeightPx: Int) {}
+            override fun onScroll(up: Boolean, lines: Int, column: Int, row: Int) { if (done.lastOrNull() != "scroll") done += "scroll" }
+            override fun tapOpensOwn(column: Int, row: Int): Boolean { done += "link?"; return false }
+            override fun onTap(column: Int, row: Int) { done += "tap" }
+            override fun onLongPress(column: Int, row: Int) { done += "long press" }
+            override fun onFontSizeChanged(sp: Float) {}
+            override fun onSelection(place: SelectionPlace?) { places += place }
+            override fun onInputDropped() { dropped++ }
+            override fun onScrollHeld() { held++ }
+        }
+        frame("echo hello-world/x ok", "second row here", "", "last")
+        activity.setContentView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            // It has the focus first, so that a tap would move it.
+            addView(View(activity).apply { isFocusableInTouchMode = true; requestFocus() }, LinearLayout.LayoutParams(400, 100))
+            addView(FrameLayout(activity).apply { addView(view, FrameLayout.LayoutParams(400, 600)) })
+        })
+        activityController.visible()
+        idle(0)
+    }
+
+    @After fun tearDown() { activityController.pause().stop().destroy(); idle(0) }
+
+    private fun frame(vararg rows: String) = view.model.applyFrame(30, 10, true, rows.joinToString("\r\n").toByteArray())
+
+    private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+    private var began = 0L
+    private fun touch(action: Int, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (action == MotionEvent.ACTION_DOWN) began = now
+        val event = MotionEvent.obtain(began, now, action, x, y, 0)
+        view.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    /** The middle of a cell, in the view. */
+    private fun at(col: Int, row: Int): Pair<Float, Float> {
+        val x = (0 until view.width).first { view.cellAt(it.toFloat(), 0f).first == col }
+        val xEnd = (x until view.width).first { view.cellAt(it.toFloat(), 0f).first != col }
+        val y = (0 until view.height).first { view.cellAt(0f, it.toFloat()).second == row }
+        val yEnd = (y until view.height).first { view.cellAt(0f, it.toFloat()).second != row }
+        return (x + xEnd) / 2f to (y + yEnd) / 2f
+    }
+
+    private val cellWidth get() = at(1, 0).first - at(0, 0).first
+    private val cellHeight get() = at(0, 1).second - at(0, 0).second
+
+    private fun longPress(col: Int, row: Int, thenTo: Pair<Int, Int>? = null) {
+        val (x, y) = at(col, row)
+        touch(MotionEvent.ACTION_DOWN, x, y)
+        idle(1_000)
+        if (thenTo != null) {
+            val (tx, ty) = at(thenTo.first, thenTo.second)
+            for (i in 1..5) { idle(16); touch(MotionEvent.ACTION_MOVE, x + (tx - x) * i / 5, y + (ty - y) * i / 5) }
+        }
+        val (ux, uy) = thenTo?.let { at(it.first, it.second) } ?: (x to y)
+        touch(MotionEvent.ACTION_UP, ux, uy)
+        idle(100)
+    }
+
+    private fun tap(col: Int, row: Int) {
+        val (x, y) = at(col, row)
+        touch(MotionEvent.ACTION_DOWN, x, y); idle(40); touch(MotionEvent.ACTION_UP, x, y); idle(400)
+    }
+
+    private fun drag(fromX: Float, fromY: Float, dx: Float, dy: Float) {
+        touch(MotionEvent.ACTION_DOWN, fromX, fromY)
+        for (i in 1..10) { idle(16); touch(MotionEvent.ACTION_MOVE, fromX + dx * i / 10, fromY + dy * i / 10) }
+        idle(300)
+        touch(MotionEvent.ACTION_UP, fromX + dx, fromY + dy)
+        idle(1_000)
+    }
+
+    /** Where the end handle's disc is: under the right edge of the selection's last cell. */
+    private fun endHandle(): Pair<Float, Float> {
+        val end = view.selection!!.end
+        val (x, y) = at(end.col, end.row)
+        val r = 11f * view.resources.displayMetrics.density
+        return x + cellWidth / 2 + r to y + cellHeight / 2 + r
+    }
+
+    private fun startHandle(): Pair<Float, Float> {
+        val start = view.selection!!.start
+        val (x, y) = at(start.col, start.row)
+        val r = 11f * view.resources.displayMetrics.density
+        return x - cellWidth / 2 - r to y + cellHeight / 2 + r
+    }
+
+    private fun assertNothingReachedThePane() {
+        assertEquals(emptyList<String>(), done)
+        assertFalse("the focus", view.isFocused)
+        assertFalse("the keyboard", shadowOf(imm).isSoftInputVisible)
+    }
+
+    @Test fun aLongPressSelectsTheWordAndNothingReachesThePane() {
+        longPress(9, 0)
+        assertTrue(view.selecting)
+        assertEquals("hello-world/x", view.selectedText())
+        assertNothingReachedThePane()
+        assertNotNull("where it is, for the bar", places.lastOrNull())
+    }
+
+    @Test fun aLongPressOnABlankTakesTheNearestWord() {
+        longPress(25, 3)
+        assertEquals("last", view.selectedText())
+    }
+
+    @Test fun theFingerThatLongPressedDragsTheOtherEnd() {
+        longPress(9, 0, thenTo = 5 to 1)
+        assertEquals("hello-world/x ok\nsecond", view.selectedText())
+        // Back before the word: the word stays selected, from where the finger is.
+        longPress(9, 0, thenTo = 2 to 0)
+        assertEquals("ho hello-world/x", view.selectedText())
+        assertNothingReachedThePane()
+    }
+
+    @Test fun aHandleDragMovesItsEndAndCrossesTheOther() {
+        longPress(9, 0)
+        val (x, y) = endHandle()
+        drag(x, y, 0f, cellHeight)
+        // A row down, under the same column.
+        assertEquals(Cell(1, 17), view.selection!!.end)
+        assertEquals("hello-world/x ok\nsecond row here", view.selectedText())
+        val (sx, sy) = startHandle()
+        drag(sx, sy, 2 * cellWidth, 0f)
+        assertEquals(Cell(0, 7), view.selection!!.start)
+        assertNothingReachedThePane()
+    }
+
+    @Test fun aHandleAtTheEdgeHangsInwardAndCanStillBeDragged() {
+        longPress(2, 1)
+        assertEquals(Cell(1, 0), view.selection!!.start)
+        // At the left edge the start handle's disc hangs to the right of its corner.
+        val (x, y) = at(0, 1)
+        val r = 11f * view.resources.displayMetrics.density
+        drag(x - cellWidth / 2 + r, y + cellHeight / 2 + r, 2 * cellWidth, 0f)
+        assertEquals(Cell(1, 2), view.selection!!.start)
+        assertNothingReachedThePane()
+    }
+
+    @Test fun aTapOutsideEndsItAndATapInsideKeepsIt() {
+        longPress(9, 0)
+        tap(10, 0)
+        assertTrue("inside", view.selecting)
+        tap(3, 3)
+        assertFalse(view.selecting)
+        assertNull(places.last())
+        assertNothingReachedThePane()
+        tap(3, 3)
+        assertEquals("the next tap is one", listOf("link?", "tap"), done)
+    }
+
+    @Test fun aDragAwayFromTheHandlesScrollsNothingWhileItHolds() {
+        longPress(9, 0)
+        val (x, y) = at(15, 6)
+        drag(x, y, 0f, -8 * cellHeight)
+        drag(x, y, 0f, 8 * cellHeight)
+        assertEquals(emptyList<String>(), done)
+        assertEquals("told once a drag", 2, held)
+        assertTrue(view.selecting)
+        tap(3, 3)
+        drag(x, y, 0f, -8 * cellHeight)
+        assertEquals("ended, it scrolls", listOf("scroll"), done)
+    }
+
+    @Test fun framesMeanwhileChangeNeitherWhatIsShownNorWhatIsCopied() {
+        longPress(9, 0)
+        frame("something else entirely", "", "", "")
+        assertEquals("hello-world/x", view.selectedText())
+        assertEquals("echo hello-world/x ok" to null, view.pressedText())
+        tap(3, 3)
+        longPress(2, 0)
+        assertEquals("live again", "something", view.selectedText())
+    }
+
+    @Test fun moreGetsTheRowAndLinkPressedFromTheHeldScreen() {
+        view.model.applyFrame(30, 10, true, "see \u001b]8;;https://a.dev/\u001b\\here\u001b]8;;\u001b\\ now".toByteArray())
+        longPress(5, 0)
+        frame("gone", "", "", "")
+        assertEquals("see here now" to "https://a.dev/", view.pressedText())
+    }
+
+    @Test fun aPinchKeepsTheSelection() {
+        longPress(9, 0)
+        view.setFontSize(20f, notify = false)
+        idle(100)
+        assertEquals("hello-world/x", view.selectedText())
+    }
+
+    @Test fun aStrayLongPressSelectsNothing() {
+        view.listener = object : TerminalViewListener by view.listener!! {
+            override fun pressCounts(yInWindow: Int, ago: Long) = false
+        }
+        longPress(9, 0)
+        assertFalse(view.selecting)
+    }
+
+    // ---- Input while it holds the screen -----------------------------------------------
+
+    private fun prompt(asks: String?) {
+        view.model.prompt = asks?.let { PromptPlace(0, PromptAsks(it)) }
+    }
+
+    @Test fun inputForTheSamePromptEndsItAndIsSent() {
+        prompt("Proceed?")
+        val inputs = listOf<Pair<String, () -> Unit>>(
+            "\r" to { view.sendSpecial(SpecialKey.ENTER) },
+            "1" to { view.sendText("1") },
+            "a" to { view.onKeyDown(KeyEvent.KEYCODE_A, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)) },
+            "\u001b[200~pasted\u001b[201~" to { view.sendPaste("pasted") },
+        )
+        for ((sent, give) in inputs) {
+            done.clear()
+            longPress(9, 0)
+            frame("more output", "", "", "")
+            give()
+            assertFalse(view.selecting)
+            assertEquals(listOf("input $sent"), done)
+            idle(10)
+        }
+        assertEquals(0, dropped)
+    }
+
+    @Test fun withNoPromptEitherWayItIsSent() {
+        longPress(9, 0)
+        view.sendText("1")
+        assertEquals(listOf("input 1"), done)
+    }
+
+    @Test fun inputForAPromptThatChangedEndsItAndIsNotSent() {
+        prompt("Proceed?")
+        val inputs = listOf<() -> Unit>(
+            { view.sendSpecial(SpecialKey.ENTER) },
+            { view.sendText("1") },
+            { view.onKeyDown(KeyEvent.KEYCODE_A, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)) },
+            { view.sendPaste("pasted") },
+        )
+        for ((i, give) in inputs.withIndex()) {
+            longPress(9, 0)
+            prompt("Delete everything?")
+            give()
+            assertFalse(view.selecting)
+            assertEquals(emptyList<String>(), done)
+            assertEquals(i + 1, dropped)
+            idle(10)
+            prompt("Proceed?")
+        }
+        // A prompt that appeared, or one that went, is a change too.
+        prompt(null)
+        longPress(9, 0)
+        prompt("New?")
+        view.sendText("2")
+        assertEquals(emptyList<String>(), done)
+        idle(10)
+        view.sendText("3")
+        assertEquals("after, input goes as before", listOf("input 3"), done)
+    }
+
+    @Test fun theRestOfTheSameEditIsNotSentEither() {
+        prompt("Proceed?")
+        longPress(9, 0)
+        prompt("Other?")
+        view.sendText("1")
+        view.sendSpecial(SpecialKey.ENTER)
+        assertEquals(emptyList<String>(), done)
+        idle(10)
+        view.sendSpecial(SpecialKey.ENTER)
+        assertEquals(listOf("input \r"), done)
+    }
+
+    @Test fun escAndCtrlCAlwaysGo() {
+        prompt("Proceed?")
+        longPress(9, 0)
+        prompt("Other?")
+        view.sendSpecial(SpecialKey.ESCAPE)
+        assertEquals(listOf("input \u001b"), done)
+        longPress(9, 0)
+        prompt("Third?")
+        view.modifiers.ctrl = true
+        view.sendText("c")
+        assertEquals(listOf("input \u001b", "input \u0003"), done)
+        assertEquals(0, dropped)
+    }
+
+    @Test fun aQuickAnswerIsInputLikeAnyOther() {
+        prompt("Proceed?")
+        longPress(9, 0)
+        prompt("Other?")
+        assertFalse(view.sendRaw("1"))
+        assertEquals(emptyList<String>(), done)
+    }
+}

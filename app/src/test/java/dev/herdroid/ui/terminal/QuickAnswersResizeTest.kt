@@ -883,6 +883,81 @@ class QuickAnswersResizeTest {
         assertTrue(onScreen("Yes"))
     }
 
+    // ---- A selection holding the screen -----------------------------------------------------
+
+    private fun select(text: String) {
+        compose.runOnIdle { terminal().selectWordAt(2, drawnRow(text)) }
+        compose.waitForIdle()
+    }
+
+    private fun endSelection() {
+        compose.runOnIdle { terminal().clearSelection() }
+        compose.waitForIdle()
+    }
+
+    @Test fun aSelectionHidesTheAnswersMovingNothingAndTheyWaitWhenBack() {
+        show(BashPrompt)
+        height = 480.dp
+        settle()
+        val bar = covered
+        val top = rowAt(6f)
+        select("touch made")
+        settle(200)
+        assertEquals(emptyList<String>(), texts())
+        compose.onNodeWithText("Copy").assertExists()
+        assertEquals("the held screen stays where it was", top, rowAt(6f))
+        endSelection()
+        assertEquals(4, texts().size)
+        assertEquals(bar, covered)
+        assertEquals(top, rowAt(6f))
+        // The same question, but back in view: a tap at once doesn't count.
+        compose.onNodeWithText("No").performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), shell.input.toList())
+        compose.readQuestion()
+        compose.onNodeWithText("No").performClick()
+        settle(200)
+        assertSent("4")
+    }
+
+    @Test fun aQuestionThatCameWhileHeldWaitsFromWhenItIsShown() {
+        show(null)
+        select("work on it 1")
+        shell.prompt = BashPrompt
+        settle()
+        assertEquals("not over the held screen", emptyList<String>(), texts())
+        endSelection()
+        assertEquals(4, texts().size)
+        compose.onNodeWithText("No").performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), shell.input.toList())
+        compose.readQuestion()
+        compose.onNodeWithText("No").performClick()
+        settle(200)
+        assertSent("4")
+    }
+
+    @Test fun keysForAPromptThatChangedUnderTheSelectionAreNotSent() {
+        show(BashPrompt)
+        select("touch made")
+        shell.prompt = LongQuestion
+        settle()
+        compose.runOnIdle { terminal().sendText("1") }
+        settle(200)
+        compose.onNodeWithText("The prompt changed, so nothing was sent.").assertExists()
+        assertEquals(emptyList<String>(), shell.input.toList())
+        assertFalse(terminal().selecting)
+    }
+
+    @Test fun backEndsTheSelection() {
+        show(BashPrompt)
+        select("touch made")
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertFalse(terminal().selecting)
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
     class Prompt(val header: List<String>, val labels: List<String>, val description: List<String> = emptyList(), val above: Int = 4,
         val footer: List<String> = listOf("", " esc to cancel"))
 

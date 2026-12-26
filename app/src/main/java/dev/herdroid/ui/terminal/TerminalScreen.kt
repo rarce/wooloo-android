@@ -11,6 +11,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.animation.core.animateFloatAsState
@@ -162,6 +163,7 @@ import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.RemoteCommand
 import dev.herdroid.terminal.PerPrompt
 import dev.herdroid.terminal.PromptAsks
+import dev.herdroid.terminal.SelectionPlace
 import dev.herdroid.terminal.TerminalModel
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
@@ -320,6 +322,8 @@ private fun TerminalScreenContent(
     var readingTerminal by remember(controller) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var longPress by remember { mutableStateOf<PressedText?>(null) }
+    // Where the text selected on the terminal is, while a selection holds its screen.
+    var selection by remember(controller) { mutableStateOf<SelectionPlace?>(null) }
     var renaming by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
@@ -508,7 +512,20 @@ private fun TerminalScreenContent(
                                 }
                             }
                             override fun onReadScreen() { readingTerminal = true }
-                            override fun onLongPress(column: Int, row: Int) { longPress = controller.model.pressedAt(column, row) }
+                            override fun onSelection(place: SelectionPlace?) {
+                                // Answers back in view wait as for a new question, whatever came meanwhile.
+                                if (place == null) answerLock.guard.quiet()
+                                selection = place
+                            }
+                            override fun onInputDropped() {
+                                scope.launch { snackbar.showReplyFailed(PromptChangedException().message.orEmpty()) }
+                            }
+                            override fun onScrollHeld() {
+                                scope.launch {
+                                    snackbar.currentSnackbarData?.dismiss()
+                                    snackbar.showSnackbar("Selection holds the screen. Tap outside to scroll.")
+                                }
+                            }
                             override fun onFontSizeChanged(sp: Float) = app.preferences.setFontSize(sp)
                         }
                         // Re-report the grid so a freshly created controller (pane switch) opens its stream.
@@ -518,6 +535,7 @@ private fun TerminalScreenContent(
                         }
                     },
                     onRelease = { view ->
+                        selection = null
                         view.retainInputFocus = false
                         view.listener = null
                         if (terminalView === view) terminalView = null
@@ -530,7 +548,8 @@ private fun TerminalScreenContent(
                     onBack = onBack)
                 // Over the terminal, never beside it: their height follows what the pane shows, so if
                 // it resized the pane, an agent that folds its list to fit would loop forever.
-                if (answering) {
+                // Not over a held screen, which a question may have left: its space stays, so nothing moves.
+                if (answering && selection == null) {
                     QuickAnswersBar(
                         rowHeight, onHeight = { answersHeight = it }, asks = prompt.asks, uncovered = uncovered,
                     ) { oneRow ->
@@ -540,6 +559,25 @@ private fun TerminalScreenContent(
                             oneRow = oneRow,
                             onAnswer = { controller.asAnswer { terminalView?.sendRaw(it) == true } })
                     }
+                }
+                selection?.let { place ->
+                    SelectionBar(
+                        place,
+                        onCopy = {
+                            terminalView?.selectedText()?.let { clipboard.setText(AnnotatedString(it)) }
+                            terminalView?.clearSelection()
+                        },
+                        onMore = {
+                            val pressed = terminalView?.pressedText()
+                            terminalView?.clearSelection()
+                            pressed?.let { (line, link) -> longPress = PressedText(line, link) }
+                        },
+                    )
+                    BackHandler { terminalView?.clearSelection() }
+                }
+                // A closed pane's screen is gone; one that reconnects keeps the held copy.
+                LaunchedEffect(controller.state is PaneState.Closed) {
+                    if (controller.state is PaneState.Closed) terminalView?.clearSelection()
                 }
                 // Over the top rows of the terminal: the switcher, quick answers, extra keys and the
                 // prompt at the bottom of the pane stay visible and usable.
@@ -569,7 +607,7 @@ private fun TerminalScreenContent(
                         ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
                     if (imeVisible) view.hideKeyboard() else view.showKeyboard()
                 },
-                onComposer = { composer = true },
+                onComposer = { terminalView?.clearSelection(); composer = true },
                 composerHighlighted = agent?.agentStatus == AgentStatus.BLOCKED,
                 inputMode = inputMode,
                 onInputModeChange = { mode ->

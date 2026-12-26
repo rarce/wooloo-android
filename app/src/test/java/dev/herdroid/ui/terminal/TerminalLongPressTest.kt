@@ -5,6 +5,7 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.herdroid.WoolooMobileApp
@@ -30,7 +31,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** A long press acts on what was under the finger, even when the screen moves on while its sheet is up. */
+/**
+ * A long press selects on the screen it held: its bar's Copy and More act on what was under the finger, even when the
+ * pane has moved on meanwhile, and so does the sheet More opens.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
 class TerminalLongPressTest {
@@ -79,16 +83,37 @@ class TerminalLongPressTest {
     private fun clipboard() = (app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
         .primaryClip!!.getItemAt(0).text.toString()
 
+    private fun select(column: Int, row: Int) {
+        compose.runOnUiThread { terminal().selectWordAt(column, row) }
+        compose.waitForIdle()
+    }
+
+    @Test fun copyTakesWhatWasHighlightedWhateverCameSince() {
+        publish(AgentStatus.IDLE)
+        compose.setContent { TerminalScreen(profile.id, "p1", {}, {}, { _, _ -> }, {}) }
+        compose.waitForIdle()
+        screen("pressed line\r\nsecond")
+        select(9, 0)
+        screen("scrolled in\r\nother")
+        publish(AgentStatus.WORKING)
+        compose.onNodeWithContentDescription("Copy selected text").performClick()
+        compose.waitForIdle()
+        assertEquals("line", clipboard())
+        assertEquals(false, terminal().selecting)
+        compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
     @Test fun theSheetKeepsThePressedLineAndLinkWhenTheScreenScrolls() {
         publish(AgentStatus.IDLE)
         compose.setContent { TerminalScreen(profile.id, "p1", {}, {}, { _, _ -> }, {}) }
         compose.waitForIdle()
         screen("pressed line\r\n" + link("https://pressed.example/", "open me"))
-        compose.runOnUiThread { terminal().listener!!.onLongPress(2, 1) }
-        compose.waitForIdle()
-
-        // The output scrolls on, and something else makes the screen compose again.
+        select(2, 1)
+        // The output scrolls on before More, and something else makes the screen compose again.
         screen("scrolled in\r\n" + link("https://other.example/", "not me"))
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        compose.waitForIdle()
+        assertEquals(false, terminal().selecting)
         publish(AgentStatus.WORKING)
 
         compose.onNodeWithText("https://pressed.example/").assertExists()
@@ -96,7 +121,8 @@ class TerminalLongPressTest {
         compose.waitForIdle()
         assertEquals("https://pressed.example/", clipboard())
 
-        compose.runOnUiThread { terminal().listener!!.onLongPress(2, 0) }
+        select(2, 0)
+        compose.onNodeWithText("More").performClick()
         compose.waitForIdle()
         screen("another line\r\n")
         publish(AgentStatus.IDLE)

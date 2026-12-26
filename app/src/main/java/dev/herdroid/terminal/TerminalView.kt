@@ -36,6 +36,7 @@ import android.view.inputmethod.TextAttribute
 import android.widget.OverScroller
 import androidx.annotation.RequiresApi
 import dev.herdroid.data.TerminalInputMode
+import dev.herdroid.ui.components.CancelInputs
 import dev.herdroid.ui.components.STRAY_DRAG_SLOPS
 import dev.herdroid.ui.components.millisSinceInput
 import kotlin.math.abs
@@ -78,7 +79,20 @@ interface TerminalViewListener {
      * about the keyboard; otherwise the tap raises the terminal's keyboard.
      */
     fun tapOpensOwn(column: Int, row: Int): Boolean = false
-    fun onLongPress(column: Int, row: Int)
+    /** No longer sent: a long press selects text instead (see [onSelection]). */
+    fun onLongPress(column: Int, row: Int) {}
+
+    /** The selection began, moved or changed: where it is now. Null once it ended. */
+    fun onSelection(place: SelectionPlace?) {}
+
+    /**
+     * Input given while a selection held the screen, which ended it, and wasn't sent: the prompt on the screen
+     * changed underneath, so it was meant for one that is gone.
+     */
+    fun onInputDropped() {}
+
+    /** A drag that would have scrolled the pane, which it doesn't while a selection holds the screen. */
+    fun onScrollHeld() {}
 
     /**
      * Asked as a finger comes down, [yInWindow] pixels down the window and [ago] milliseconds ago. If not, it was
@@ -141,7 +155,7 @@ class TerminalView(
         set(value) {
             if (field == value) return
             field = value
-            if (value == 0) drag.clear()
+            if (value == 0 && held == null) drag.clear()
             invalidate()
         }
 
@@ -155,6 +169,126 @@ class TerminalView(
         set(value) { drag.value[0] = value }
     /** [dragged], of each prompt: another one starts at its own place. */
     private val drag = PerPrompt { FloatArray(1) }
+
+    // ---- Selection ----------------------------------------------------------------------
+
+    /**
+     * The screen as it was when the selection began, drawn and read instead of the live one until it ends: what
+     * is highlighted is what is copied, whatever frames come meanwhile. Null when nothing is selected.
+     */
+    private var held: TerminalEmulator? = null
+    /** [TerminalModel.prompt], [promptOnScreen] and [coveredBottom] of the [held] screen. */
+    private var heldPrompt: PromptPlace? = null
+    private var heldPromptOnScreen = true
+    private var heldCovered = 0
+
+    /** What is selected on the [held] screen. */
+    var selection: TerminalSelection? = null
+        private set
+    /** The cell that was long-pressed, on the [held] screen. */
+    private var pressedCell: Cell? = null
+    /** The word the long press took, while its finger is still down and drags the selection's other end. */
+    private var pressedWord: TerminalSelection? = null
+    /** The handle being dragged, [START_HANDLE] or [END_HANDLE], or 0; and how far above the finger it points. */
+    private var draggedHandle = 0
+    private var handleGrab = 0f
+    private var reportedPlace: SelectionPlace? = null
+    /** Input after some that was dropped, in the same turn of the main thread: the rest of the same edit. */
+    private var dropping = false
+    private val stopDropping = Runnable { dropping = false; resetInputContext(force = true) }
+    /** This gesture already told that it couldn't scroll ([TerminalViewListener.onScrollHeld]). */
+    private var toldHeld = false
+
+    private val handleRadius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 11f, resources.displayMetrics)
+    private val handleTouch = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 48f, resources.displayMetrics)
+    private val selectionPaint = Paint()
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** Whether a selection holds the screen. */
+    val selecting: Boolean get() = held != null
+
+    private val screen: TerminalEmulator get() = held ?: model.emulator
+    private val shownPrompt: PromptPlace? get() = if (held != null) heldPrompt else model.prompt
+    private val shownPromptOnScreen: Boolean get() = if (held != null) heldPromptOnScreen else promptOnScreen
+    private val covered: Int get() = if (held != null) heldCovered else coveredBottom
+
+    /** The text selected, exactly as highlighted, or null. */
+    fun selectedText(): String? {
+        val emu = held ?: return null
+        return selection?.text(emu)
+    }
+
+    /** The row and link that were long-pressed, from the [held] screen, or null. */
+    fun pressedText(): Pair<String, String?>? {
+        val emu = held ?: return null
+        val cell = pressedCell ?: return null
+        return emu.rowText(cell.row) to emu.linkAt(cell.col, cell.row)
+    }
+
+    /** Selects the word at [col], [row] of the screen as it is now, which it then holds. */
+    fun selectWordAt(col: Int, row: Int) {
+        if (held == null) {
+            synchronized(model.lock) {
+                held = model.emulator.copy()
+                heldPrompt = model.prompt
+            }
+            heldPromptOnScreen = promptOnScreen
+            heldCovered = coveredBottom
+        }
+        val emu = held ?: return
+        val word = TerminalSelection.wordAt(emu, Cell(row, col))
+        pressedCell = Cell(row.coerceIn(0, emu.rows - 1), col.coerceIn(0, emu.cols - 1))
+        pressedWord = word
+        selection = word
+        reportedPlace = null
+        selectionChanged()
+    }
+
+    /** Ends the selection, if any, and shows the live screen again. */
+    fun clearSelection() {
+        if (held == null) return
+        held = null
+        heldPrompt = null
+        selection = null
+        pressedCell = null
+        pressedWord = null
+        draggedHandle = 0
+        reportedPlace = null
+        if (coveredBottom == 0) drag.clear()
+        invalidate()
+        listener?.onSelection(null)
+    }
+
+    /** Whether the prompt on the live screen is the one on the [held] one, or neither has one. */
+    private fun heldPromptStands(): Boolean {
+        val then = heldPrompt?.asks
+        val now = synchronized(model.lock) { model.prompt }?.asks
+        return if (then == null || now == null) then == null && now == null else then.isSame(now)
+    }
+
+    /**
+     * Hands [data] on to the pane. Typed while a selection held the screen, it was meant for that screen: the
+     * selection ends, and unless that screen's prompt is still the one on the pane, it isn't sent, nor the rest
+     * of the same edit. Only the keys that cancel always go. Whether it was handed on.
+     */
+    private fun deliver(data: String): Boolean {
+        val listener = listener ?: return false
+        val cancels = data in CancelInputs
+        if (held != null) {
+            val stands = heldPromptStands()
+            clearSelection()
+            if (!stands && !cancels) {
+                dropping = true
+                removeCallbacks(stopDropping)
+                post(stopDropping)
+                listener.onInputDropped()
+                return false
+            }
+        }
+        if (dropping && !cancels) return false
+        listener.onInput(data)
+        return true
+    }
 
     var inputEnabled = true
         set(value) {
@@ -338,6 +472,9 @@ class TerminalView(
     }
 
     override fun onDetachedFromWindow() {
+        clearSelection()
+        removeCallbacks(stopDropping)
+        dropping = false
         removeCallbacks(blinkRunnable)
         removeCallbacks(restoreFocus)
         removeCallbacks(flingRunnable)
@@ -375,7 +512,7 @@ class TerminalView(
         bgPaint.color = theme.background
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         synchronized(model.lock) {
-            val emu = model.emulator
+            val emu = screen
             val available = availableWidth()
             val scale = contentScale(emu)
             val shown = emu.cols * cellWidth * scale
@@ -394,9 +531,121 @@ class TerminalView(
             }
             for (y in 0 until emu.rows) drawRow(canvas, emu, y)
             drawCursor(canvas, emu)
+            drawSelection(canvas, emu)
             canvas.restore()
             drawWideIndicators(canvas, shown, available)
             drawTallIndicators(canvas, maxPanY(emu, scale), uncoveredHeight())
+            drawHandles(canvas, emu, scale)
+        }
+    }
+
+    /** The selected cells, tinted with the theme's selection colour, over the text. */
+    private fun drawSelection(canvas: Canvas, emu: TerminalEmulator) {
+        val selection = selection ?: return
+        selectionPaint.color = theme.selection
+        for (row in selection.start.row..selection.end.row) {
+            val columns = selection.columns(row, emu.cols) ?: continue
+            val top = row * cellHeight
+            canvas.drawRect(columns.first * cellWidth, top, (columns.last + 1) * cellWidth, top + cellHeight, selectionPaint)
+        }
+    }
+
+    /** Where, in the view, the corner of [cell]'s row bottom a handle hangs from: its left edge, or its right with [right]. */
+    private fun handlePoint(emu: TerminalEmulator, scale: Float, cell: Cell, right: Boolean): Pair<Float, Float> {
+        val x = paddingLeft - panX + (cell.col + if (right) 1 else 0).coerceAtMost(emu.cols) * cellWidth * scale
+        val y = paddingTop - panY + (cell.row + 1) * cellHeight * scale
+        return x to y
+    }
+
+    /** Whether a handle hanging from [y] can be seen and touched: its corner is on the uncovered part of the view. */
+    private fun handleShown(x: Float, y: Float): Boolean =
+        x >= paddingLeft - 0.5f && x <= paddingLeft + availableWidth() + 0.5f &&
+            y >= paddingTop + 0.5f && y <= paddingTop + uncoveredHeight() + 0.5f
+
+    /**
+     * The two handles, a disc hanging under each end with a corner at it, the same size whatever the zoom. Then
+     * where the selection is goes to the listener, when it moved.
+     */
+    private fun drawHandles(canvas: Canvas, emu: TerminalEmulator, scale: Float) {
+        val selection = selection ?: return
+        handlePaint.color = theme.selection or 0xFF000000.toInt()
+        val (sx, sy) = handlePoint(emu, scale, selection.start, right = false)
+        val (ex, ey) = handlePoint(emu, scale, selection.end, right = true)
+        if (handleShown(sx, sy)) drawHandle(canvas, sx, sy, handleDiscX(sx, start = true))
+        if (handleShown(ex, ey)) drawHandle(canvas, ex, ey, handleDiscX(ex, start = false))
+        report(placeOf(emu, scale, selection))
+    }
+
+    /** A disc hanging under the corner at [x], [y], centred at [discX], with the corner pointing at the text. */
+    private fun drawHandle(canvas: Canvas, x: Float, y: Float, discX: Float) {
+        val r = handleRadius
+        canvas.drawCircle(discX, y + r, r, handlePaint)
+        canvas.drawRect(minOf(x, discX), y, maxOf(x, discX), y + r, handlePaint)
+    }
+
+    /**
+     * Where the disc of a handle at [x] goes: left of it for the start, right for the end, as text fields do, unless
+     * that is past the view's edge, where it hangs the other way so that all of it can be seen and touched.
+     */
+    private fun handleDiscX(x: Float, start: Boolean): Float {
+        val r = handleRadius
+        return when {
+            start && x - 2 * r < 0f -> x + r
+            !start && x + 2 * r > width -> x - r
+            start -> x - r
+            else -> x + r
+        }
+    }
+
+    /** Where [selection] is in the view: see [SelectionPlace]. */
+    private fun placeOf(emu: TerminalEmulator, scale: Float, selection: TerminalSelection): SelectionPlace {
+        val (_, sy) = handlePoint(emu, scale, selection.start, right = false)
+        val (ex, ey) = handlePoint(emu, scale, selection.end, right = true)
+        return SelectionPlace(
+            top = sy - cellHeight * scale, bottom = ey + 2 * handleRadius, endX = ex,
+            visibleTop = paddingTop.toFloat(), visibleBottom = paddingTop + uncoveredHeight(),
+        )
+    }
+
+    /** Tells the listener where the selection is now, if it moved: after this draw, when the bar can follow. */
+    private fun report(place: SelectionPlace) {
+        if (place == reportedPlace) return
+        reportedPlace = place
+        post { if (reportedPlace == place && held != null) listener?.onSelection(place) }
+    }
+
+    /** [report]s the selection without waiting for a draw. */
+    private fun selectionChanged() {
+        val selection = selection ?: return
+        synchronized(model.lock) {
+            val emu = screen
+            val scale = contentScale(emu)
+            updatePanY(emu, scale)
+            report(placeOf(emu, scale, selection))
+        }
+        invalidate()
+    }
+
+    /** The handle at [x], [y] of the view, if one is shown there: [START_HANDLE], [END_HANDLE] or 0. */
+    private fun handleAt(x: Float, y: Float): Int = synchronized(model.lock) {
+        val selection = selection ?: return 0
+        val emu = screen
+        val scale = contentScale(emu)
+        updatePanY(emu, scale)
+        val r = handleRadius
+        val (sx, sy) = handlePoint(emu, scale, selection.start, right = false)
+        val (ex, ey) = handlePoint(emu, scale, selection.end, right = true)
+        val half = handleTouch / 2
+        fun near(cx: Float, cy: Float) = abs(x - cx) <= half && abs(y - cy) <= half
+        val sd = handleDiscX(sx, start = true)
+        val ed = handleDiscX(ex, start = false)
+        val start = handleShown(sx, sy) && near(sd, sy + r)
+        val end = handleShown(ex, ey) && near(ed, ey + r)
+        when {
+            start && end -> if (hypot(x - sd, y - (sy + r)) <= hypot(x - ed, y - (ey + r))) START_HANDLE else END_HANDLE
+            start -> START_HANDLE
+            end -> END_HANDLE
+            else -> 0
         }
     }
 
@@ -404,7 +653,7 @@ class TerminalView(
     private fun availableHeight() = (height - paddingTop - paddingBottom).toFloat()
 
     /** The height not under [coveredBottom], which only applies in control (a watched pane has no such bar). */
-    private fun uncoveredHeight() = if (panWide) availableHeight() else (availableHeight() - coveredBottom).coerceAtLeast(0f)
+    private fun uncoveredHeight() = if (panWide) availableHeight() else (availableHeight() - covered).coerceAtLeast(0f)
 
     /**
      * A screen wider than the view shrinks to fit its width, unless it is being panned. Fitting a
@@ -429,7 +678,7 @@ class TerminalView(
     private fun maxPanY(emu: TerminalEmulator, scale: Float): Float {
         val rows = when {
             panWide -> emu.rows
-            coveredBottom > 0 -> emu.usedRows()
+            covered > 0 -> emu.usedRows()
             else -> return 0f
         }
         return WideContent.maxOffset(rows * cellHeight * scale, uncoveredHeight())
@@ -443,7 +692,7 @@ class TerminalView(
     private fun updatePanY(emu: TerminalEmulator, scale: Float) {
         if (!panWide) {
             val max = maxPanY(emu, scale)
-            drag.at(model.prompt?.asks)
+            drag.at(shownPrompt?.asks)
             panY = (promptTop(max, scale) + dragged).coerceIn(0f, max)
             return
         }
@@ -454,7 +703,7 @@ class TerminalView(
 
     /** Where the screen goes over [coveredBottom] by itself, at most [max]. */
     private fun promptTop(max: Float, scale: Float): Float =
-        model.prompt?.start?.takeIf { promptOnScreen }?.let { minOf(it * cellHeight * scale, max) } ?: max
+        shownPrompt?.start?.takeIf { shownPromptOnScreen }?.let { minOf(it * cellHeight * scale, max) } ?: max
 
     /** Fades over the top or bottom edge of the [availableH] pixels in view while rows are hidden there. */
     private fun drawTallIndicators(canvas: Canvas, max: Float, availableH: Float) {
@@ -707,6 +956,11 @@ class TerminalView(
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             val (col, row) = cellAt(e.x, e.y)
+            // With a selection, a tap is the user's to it: none goes to the pane, nor raises the keyboard.
+            if (held != null) {
+                if (selection?.contains(Cell(row, col)) != true) clearSelection()
+                return true
+            }
             requestFocus()
             if (listener?.tapOpensOwn(col, row) != true) showKeyboard()
             listener?.onTap(col, row)
@@ -717,7 +971,9 @@ class TerminalView(
             if (scaling || stray) return
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
             val (col, row) = cellAt(e.x, e.y)
-            listener?.onLongPress(col, row)
+            selectWordAt(col, row)
+            extending = true
+            parent?.requestDisallowInterceptTouchEvent(true)
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
@@ -755,19 +1011,19 @@ class TerminalView(
     }
 
     private fun canPan(): Boolean = synchronized(model.lock) {
-        val emu = model.emulator
+        val emu = screen
         emu.cols * cellWidth * contentScale(emu) > availableWidth()
     }
 
     private fun panBy(dx: Float) {
-        val shown = synchronized(model.lock) { model.emulator.let { it.cols * cellWidth * contentScale(it) } }
+        val shown = synchronized(model.lock) { screen.let { it.cols * cellWidth * contentScale(it) } }
         val next = WideContent.clamp(panX + dx, shown, availableWidth())
         if (next != panX) { panX = next; invalidate() }
     }
 
     /** Moves the screen over [coveredBottom] by [dy], as far as it goes. Whether this gesture is doing that. */
     private fun revealBy(dy: Float): Boolean = synchronized(model.lock) {
-        val emu = model.emulator
+        val emu = screen
         val scale = contentScale(emu)
         val max = maxPanY(emu, scale)
         if (panWide || max == 0f) return dragRevealed
@@ -784,6 +1040,11 @@ class TerminalView(
 
     private fun scrollBy(dy: Float, x: Float, y: Float) {
         if (cellHeight <= 0f) return
+        // Scrolled, the pane would show what the held screen doesn't.
+        if (held != null) {
+            if (!toldHeld) { toldHeld = true; listener?.onScrollHeld() }
+            return
+        }
         scrollAccumulator += dy
         val lines = (scrollAccumulator / cellHeight).toInt()
         if (lines != 0) {
@@ -794,8 +1055,80 @@ class TerminalView(
         }
     }
 
+    /** The finger that long-pressed is still down: it drags the selection's other end. */
+    private var extending = false
+    /** From a dragged handle's finger to the middle of the cell its end is on, so the finger doesn't hide it. */
+    private var grabX = 0f
+
+    /**
+     * Touches that only change the selection: a handle dragged, or the finger that long-pressed moving on. They
+     * reach nothing else. Whether [event] was one.
+     */
+    private fun selectionTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                toldHeld = false
+                extending = false
+                draggedHandle = 0
+                val handle = if (held != null) handleAt(event.x, event.y) else 0
+                if (handle == 0) return false
+                val center = synchronized(model.lock) {
+                    val emu = screen
+                    val scale = contentScale(emu)
+                    val cell = if (handle == START_HANDLE) selection!!.start else selection!!.end
+                    val (x, y) = handlePoint(emu, scale, cell, right = false)
+                    (x + cellWidth * scale / 2) to (y - cellHeight * scale / 2)
+                }
+                draggedHandle = handle
+                grabX = event.x - center.first
+                handleGrab = event.y - center.second
+                scroller.forceFinished(true)
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> when {
+                draggedHandle != 0 -> { moveHandle(event.x - grabX, event.y - handleGrab); return true }
+                extending -> { extendWord(event.x, event.y); return true }
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> if (draggedHandle != 0 || extending) return true
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                extending = false
+                if (draggedHandle != 0) { draggedHandle = 0; return true }
+            }
+        }
+        return false
+    }
+
+    /** The dragged handle's end goes to the cell at [x], [y]; past the other end, it becomes the other handle. */
+    private fun moveHandle(x: Float, y: Float) {
+        val emu = held ?: return
+        val current = selection ?: return
+        val (col, row) = cellAt(x, y)
+        val moved = Cell(row, col)
+        val other = if (draggedHandle == START_HANDLE) current.end else current.start
+        val next = TerminalSelection.of(emu, moved, other)
+        draggedHandle = when {
+            moved < other -> START_HANDLE
+            moved > other -> END_HANDLE
+            else -> draggedHandle
+        }
+        if (next != current) { selection = next; selectionChanged() }
+    }
+
+    /** The long-pressed word stays selected; the selection runs from it to the cell at [x], [y]. */
+    private fun extendWord(x: Float, y: Float) {
+        val emu = held ?: return
+        val word = pressedWord ?: return
+        val (col, row) = cellAt(x, y)
+        val cell = Cell(row, col)
+        val next = if (cell < word.start) TerminalSelection.of(emu, cell, word.end)
+        else TerminalSelection.of(emu, word.start, maxOf(cell, word.end))
+        if (next != selection) { selection = next; selectionChanged() }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (selectionTouch(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> { stray = !pressCounts(event); strayDrag = false }
             // Never a tap, but one more of the quick ones.
@@ -817,7 +1150,7 @@ class TerminalView(
     }
 
     fun cellAt(px: Float, py: Float): Pair<Int, Int> = synchronized(model.lock) {
-        val emu = model.emulator
+        val emu = screen
         val scale = contentScale(emu)
         val col = WideContent.column(px - paddingLeft, panX, cellWidth, scale, emu.cols)
         updatePanY(emu, scale)
@@ -879,7 +1212,7 @@ class TerminalView(
     private fun emitText(text: String) {
         if (!inputEnabled || text.isEmpty()) return
         val (ctrl, alt, shift) = modifiers.consume()
-        listener?.onInput(KeyEncoder.text(if (shift) text.uppercase() else text,
+        deliver(KeyEncoder.text(if (shift) text.uppercase() else text,
             ctrl || hardwareModifiers and KeyEvent.META_CTRL_ON != 0,
             alt || hardwareModifiers and KeyEvent.META_ALT_ON != 0))
     }
@@ -913,7 +1246,7 @@ class TerminalView(
             text.length <= ADOPT_PASTE_MAX && text.all { c -> c >= ' ' } && it.canAdopt()
         }
         if (connection == null) resetInputContext()
-        listener?.onInput("\u001b[200~$text\u001b[201~")
+        if (!deliver("\u001b[200~$text\u001b[201~")) return
         connection?.adopt(text)
         restoreInputFocus()
     }
@@ -922,7 +1255,7 @@ class TerminalView(
         if (!inputEnabled) return
         resetInputContext()
         val (ctrl, alt, stickyShift) = modifiers.consume()
-        listener?.onInput(KeyEncoder.special(key,
+        deliver(KeyEncoder.special(key,
             ctrl || hardwareModifiers and KeyEvent.META_CTRL_ON != 0,
             alt || hardwareModifiers and KeyEvent.META_ALT_ON != 0,
             shift || stickyShift || hardwareModifiers and KeyEvent.META_SHIFT_ON != 0))
@@ -939,9 +1272,9 @@ class TerminalView(
         val listener = listener
         if (!inputEnabled || text.isEmpty() || listener == null) return false
         resetInputContext()
-        listener.onInput(text)
+        val sent = deliver(text)
         restoreInputFocus()
-        return true
+        return sent
     }
 
     /** Cursor movement, Enter and shortcuts change the remote line in ways the IME can't follow. */
@@ -959,7 +1292,7 @@ class TerminalView(
     }
 
     private fun emitSpecial(key: SpecialKey, count: Int = 1) {
-        repeat(count.coerceAtLeast(0)) { listener?.onInput(KeyEncoder.special(key)) }
+        repeat(count.coerceAtLeast(0)) { deliver(KeyEncoder.special(key)) }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -994,7 +1327,7 @@ class TerminalView(
         if (special != null) {
             resetInputContext()
             val (_, _, shift) = modifiers.consume()
-            listener?.onInput(KeyEncoder.special(special, ctrl, alt, event.isShiftPressed || shift || hardwareModifiers and KeyEvent.META_SHIFT_ON != 0))
+            deliver(KeyEncoder.special(special, ctrl, alt, event.isShiftPressed || shift || hardwareModifiers and KeyEvent.META_SHIFT_ON != 0))
             return true
         }
         val unicode = event.getUnicodeChar(event.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_ALT_MASK).inv())
@@ -1002,7 +1335,7 @@ class TerminalView(
             resetInputContext()
             val (_, _, shift) = modifiers.consume()
             val text = String(Character.toChars(unicode))
-            listener?.onInput(KeyEncoder.text(if (shift) text.uppercase() else text, ctrl, alt))
+            deliver(KeyEncoder.text(if (shift) text.uppercase() else text, ctrl, alt))
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -1234,5 +1567,7 @@ class TerminalView(
         internal const val MODE_QUIET_MS = 2_000L
         private const val MIN_COLS = 20
         private const val MIN_ROWS = 6
+        private const val START_HANDLE = 1
+        private const val END_HANDLE = 2
     }
 }
