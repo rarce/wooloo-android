@@ -40,6 +40,24 @@ class TerminalKeysTest {
         assertEquals(ctrlR, read.own.single().press)
     }
 
+    @Test fun aBadEntryCostsOnlyItself() {
+        val read = TerminalKeys.read("""{"shown":["esc",7,null,{},"own-1","tab"],"hidden":[true,"enter"],"own":[{"id":"own-1","name":"n","key":"f5"},7]}""")
+        assertEquals(listOf("esc", "own-1", "tab"), ids(read.shown).take(3))
+        assertEquals(listOf("enter"), ids(read.hidden))
+        val ownOnly = TerminalKeys.read("""{"shown":7,"own":[{"id":"own-1","name":"n","key":"f5"}]}""")
+        assertEquals(BuiltInKey.entries to 1, ownOnly.shown to ownOnly.own.size)
+    }
+
+    /** As if this version had added Slash to the row, and an earlier one an own key for it. */
+    @Test fun anOwnKeyStaysWhenTheRowGetsItsOwn() {
+        val read = TerminalKeys.read("""{"shown":["esc","own-1"],"own":[{"id":"own-1","name":"sl","key":"char-/"}]}""")
+        assertEquals("own-1", read.shown[1].id)
+        assertEquals(read, TerminalKeys.read(read.save()))
+        val key = read.own.single()
+        assertEquals("a new name for it", "sla", read.edit(key, key.press, "sla").own.single().name)
+        assertEquals("This sends the same as Slash.", original.problem(key.press, "x")?.message)
+    }
+
     /** Whatever is offered either presses something of its own, or is refused. */
     @Test fun noTwoKeysThatAreTakenSendTheSame() {
         val sent = mutableMapOf<String, KeyPress>()
@@ -73,7 +91,8 @@ class TerminalKeysTest {
         val with = original.add(ctrlR, "find")
         assertEquals(same("find"), why(ctrlR, keys = with))
         assertEquals("Another key has this name.", why(KeyPress(PressedKey.F5), " Find ", with))
-        assertEquals("Give it a name.", why(ctrlR, " \u200b\u202e"))
+        for (blank in listOf("", " \u200b\u202e", "\u3164", "\u2800\u2800", "\u115f\uffa0", "\u0301", " \u00a0"))
+            assertEquals("Give it a name.", why(ctrlR, blank))
         assertNull("itself", with.problem(ctrlR, "find", with.own.single()))
         var full = original
         for (key in PressedKey.entries.filter { it.group == PressedKey.Group.FUNCTION }) full = full.add(KeyPress(key), key.title)

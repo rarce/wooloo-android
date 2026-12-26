@@ -115,6 +115,8 @@ fun TerminalKeysScreen(onBack: () -> Unit) {
 internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> Unit, onBack: () -> Unit) {
     // The id of the own key being edited, or "" for a new one.
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    // Kept while one is edited.
+    val list = rememberLazyListState()
     editing?.let { id ->
         val key = keys.own.firstOrNull { it.id == id }
         KeyEditor(keys, key, onSave = { press, name ->
@@ -129,7 +131,8 @@ internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> 
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(onChange)
-    val list = rememberLazyListState()
+    // An offer to undo is for what was there before: it would take this change back too.
+    val change = remember(snackbar) { { to: TerminalKeys -> snackbar.currentSnackbarData?.dismiss(); latest(to) } }
     val drag = remember(list) { KeyDrag(list) }
     val current by rememberUpdatedState(keys)
     // While one is dragged, in the order it would leave them.
@@ -148,7 +151,7 @@ internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> 
                         DropdownMenuItem(text = { Text("Restore original keys") }, enabled = keys != keys.original(), onClick = {
                             menu = false
                             val before = keys
-                            onChange(keys.original())
+                            change(keys.original())
                             scope.launch {
                                 val answer = snackbar.showSnackbar("Original keys restored", "Undo", duration = SnackbarDuration.Long)
                                 if (answer == SnackbarResult.ActionPerformed) latest(before)
@@ -184,10 +187,10 @@ internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> 
                         if (place == SCROLLING_GUARANTEED_KEYS) item("line") { InViewLine(Modifier.animateItem()) }
                         item(key.id) {
                             val dragged = drag.id == key.id
-                            fun move(to: Int): Boolean { onChange(keys.move(key.id, to)); return true }
+                            fun move(to: Int): Boolean { change(keys.move(key.id, to)); return true }
                             KeyLine(
                                 key, place = "Place ${place + 1} of ${shown.size}", shown = true,
-                                onShown = { onChange(keys.hide(key.id)) },
+                                onShown = { change(keys.hide(key.id)) },
                                 onEdit = (key as? OwnKey)?.let { { editing = it.id } },
                                 actions = listOfNotNull(
                                     CustomAccessibilityAction("Move up") { move(place - 1) }.takeIf { place > 0 },
@@ -198,9 +201,9 @@ internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> 
                                 handle = Modifier.pointerInput(key.id) {
                                     detectVerticalDragGestures(
                                         onDragStart = { drag.start(key.id, current.shown) },
-                                        onDragEnd = { drag.end()?.let { to -> current.move(key.id, to).takeIf { it != current }?.let(latest) } },
-                                        onDragCancel = { drag.end() },
-                                    ) { change, by -> change.consume(); drag.by(by) }
+                                        onDragEnd = { drag.end(key.id)?.let { to -> current.move(key.id, to).takeIf { it != current }?.let(change) } },
+                                        onDragCancel = { drag.end(key.id) },
+                                    ) { pointer, by -> pointer.consume(); drag.by(key.id, by) }
                                 },
                                 modifier = if (dragged) Modifier.zIndex(1f).graphicsLayer { translationY = drag.translation() } else Modifier.animateItem(),
                                 lifted = dragged,
@@ -210,7 +213,7 @@ internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> 
                     if (keys.hidden.isNotEmpty()) {
                         item("hidden") { Heading("Hidden") }
                         keys.hidden.forEach { key -> item(key.id) {
-                            KeyLine(key, place = "Hidden", shown = false, onShown = { onChange(keys.show(key.id)) },
+                            KeyLine(key, place = "Hidden", shown = false, onShown = { change(keys.show(key.id)) },
                                 onEdit = (key as? OwnKey)?.let { { editing = it.id } }, modifier = Modifier.animateItem())
                         } }
                     }
@@ -306,7 +309,7 @@ private fun KeyLine(
     }
 }
 
-/** A key of the list that follows the finger. The others make room as it passes them. */
+/** A key of the list that follows the finger, the first of them. The others make room as it passes them. */
 @Stable
 private class KeyDrag(private val list: LazyListState) {
     var id by mutableStateOf<String?>(null)
@@ -319,22 +322,24 @@ private class KeyDrag(private val list: LazyListState) {
     private fun line(id: String?) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
 
     fun start(id: String, keys: List<TerminalKey>) {
+        if (this.id != null) return
         top = (line(id) ?: return).offset.toFloat()
         order = keys
         this.id = id
     }
 
-    fun by(delta: Float) {
-        if (id != null) top += delta
+    fun by(id: String, delta: Float) {
+        if (id == this.id) top += delta
     }
 
     fun translation(): Float = line(id)?.let { top - it.offset } ?: 0f
 
     /** Its place, or null if it wasn't dragged. */
-    fun end(): Int? {
+    fun end(id: String): Int? {
+        if (id != this.id) return null
         makeRoom()
         val place = order?.indexOfFirst { it.id == id }
-        id = null
+        this.id = null
         order = null
         return place?.takeIf { it >= 0 }
     }

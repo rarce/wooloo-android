@@ -101,6 +101,44 @@ class TerminalKeysScreenTest {
         assertEquals("${ids()}", 2, ids().indexOf("esc"))
     }
 
+    @Test fun aSecondFingerDoesNotTakeTheDragOver() {
+        show()
+        val line = with(compose.density) { 56.dp.toPx() }
+        fun centre(id: String) = compose.onNodeWithTag("handle $id").fetchSemanticsNode().boundsInRoot.center
+        val esc = centre("esc")
+        val right = centre("right")
+        compose.mainClock.autoAdvance = false
+        val root = compose.onRoot()
+        fun step(events: MultiModalInjectionScope.() -> Unit) { root.performMultiModalInput(events); compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+        fun drag(finger: Int, by: Float) = step { touch { moveBy(finger, Offset(0f, by)) } }
+        step { touch { down(0, esc); moveBy(0, Offset(0f, viewConfiguration.touchSlop)) } }
+        repeat(4) { drag(0, line / 4) }
+        step { touch { down(1, right); moveBy(1, Offset(0f, viewConfiguration.touchSlop)) } }
+        repeat(6) { drag(1, line / 2) }
+        repeat(4) { drag(0, line / 4) }
+        step { touch { up(1) } }
+        assertEquals("the second one moves nothing", TerminalKeys(), keys)
+        step { touch { up(0) } }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(listOf("tab", "left", "esc", "down", "up", "right"), ids().take(6))
+        assertEquals(1, changes)
+        drag("right", 1f)
+        assertEquals("and then it can", "right", ids()[6])
+    }
+
+    @Test fun theListIsWhereItWasAfterEditingAKey() {
+        keys = TerminalKeys().add(KeyPress(PressedKey.F5), "go")
+        show()
+        compose.onNodeWithTag("terminal keys").performScrollToNode(hasText("go"))
+        val place = line("go").fetchSemanticsNode().positionInRoot
+        line("go").performClick()
+        compose.onNodeWithText("Edit key").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertEquals(place, line("go").fetchSemanticsNode().positionInRoot)
+    }
+
     @Test fun aScreenReaderMovesKeysWithActions() {
         show()
         assertEquals("Place 1 of 23", place("Escape"))
@@ -194,6 +232,17 @@ class TerminalKeysScreenTest {
         compose.onNodeWithText("Undo").performClick()
         compose.waitForIdle()
         assertEquals(own, keys)
+    }
+
+    @Test fun theOfferToUndoEndsWithTheNextChange() {
+        keys = TerminalKeys().hide("tab")
+        show()
+        compose.onNodeWithContentDescription("More options").performClick()
+        compose.onNodeWithText("Restore original keys").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Undo").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Show Escape").performClick()
+        compose.waitUntil(2_000) { compose.onAllNodesWithText("Undo").fetchSemanticsNodes().isEmpty() }
+        assertEquals(TerminalKeys().hide("esc"), keys)
     }
 
     @Test fun twelveOwnKeysAreEnough() {

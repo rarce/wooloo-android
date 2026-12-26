@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -86,6 +87,8 @@ import dev.herdroid.data.BuiltInKey
 import dev.herdroid.data.OwnKey
 import dev.herdroid.data.TerminalInputMode
 import dev.herdroid.data.TerminalKey
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.herdroid.data.repeatsWhileHeld
 import dev.herdroid.terminal.ModifierState
 import dev.herdroid.terminal.SpecialKey
@@ -352,6 +355,7 @@ private fun KeyButton(
     onPress: () -> Boolean = { onTap(); true },
 ) {
     val currentOnPress by rememberUpdatedState(onPress)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var pressed by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -363,7 +367,9 @@ private fun KeyButton(
             }
             .then(
                 if (enabled) Modifier.pointerInput(repeat) {
-                    detectKeyGestures(repeat, onPressed = { pressed = it }, onTap = { currentOnPress() })
+                    detectKeyGestures(repeat, onPressed = { pressed = it }, onTap = { currentOnPress() },
+                        // Not once the app or another screen came over the row, whose finger may still be down.
+                        mayGoOn = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) })
                 } else Modifier,
             ),
         contentAlignment = Alignment.Center,
@@ -475,9 +481,9 @@ private fun IconKey(
     }
 }
 
-/** A key's whole touch box: [width] exactly, or at least 48 dp, and at least 48 dp tall. */
+/** A key's whole touch box: [width] exactly, or at least 48 dp, and 48 dp tall whatever its name draws: the row's height is the pane's. */
 private fun Modifier.keySize(width: Dp?): Modifier =
-    if (width == null) sizeIn(minWidth = 48.dp, minHeight = 48.dp) else width(width).heightIn(min = 48.dp)
+    (if (width == null) widthIn(min = 48.dp) else width(width)).height(48.dp)
 
 /** Each adjacent touch box owns half the visible gap between caps. */
 private val KeyCapInset = 2.dp
@@ -506,6 +512,7 @@ private suspend fun PointerInputScope.detectKeyGestures(
     onPressed: (Boolean) -> Unit = {},
     onTap: () -> Boolean,
     onDoubleTap: (() -> Unit)? = null,
+    mayGoOn: () -> Boolean = { true },
 ) {
     var lastTapUp: Long? = null
     awaitEachGesture {
@@ -525,7 +532,7 @@ private suspend fun PointerInputScope.detectKeyGestures(
                     waiting = false
                 } catch (_: PointerEventTimeoutCancellationException) {
                     repeated = true
-                    goesOn = onTap()
+                    goesOn = mayGoOn() && onTap()
                 }
             }
         } finally {

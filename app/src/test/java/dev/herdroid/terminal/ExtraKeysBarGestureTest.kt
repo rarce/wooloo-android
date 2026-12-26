@@ -61,7 +61,7 @@ class ExtraKeysBarGestureTest {
     private lateinit var view: View
     private var opening by mutableStateOf(false)
 
-    private fun show(inputEnabled: Boolean = true, keyboardEnabled: Boolean = true) {
+    private fun show(inputEnabled: Boolean = true, keyboardEnabled: Boolean = true, owner: androidx.lifecycle.LifecycleOwner? = null) {
         inputOn = inputEnabled
         val haptics = object : HapticFeedback {
             override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) { buzzes++ }
@@ -69,7 +69,7 @@ class ExtraKeysBarGestureTest {
         compose.setContent {
             view = LocalView.current
             WoolooMobileTheme {
-                CompositionLocalProvider(LocalHapticFeedback provides haptics) {
+                CompositionLocalProvider(LocalHapticFeedback provides haptics, androidx.lifecycle.compose.LocalLifecycleOwner provides (owner ?: androidx.lifecycle.compose.LocalLifecycleOwner.current)) {
                     ExtraKeysBar(modifiers, haptics = true,
                         onSpecial = { sent += it.name; takes }, onText = { sent += it }, onPaste = { sent += "paste" },
                         onToggleKeyboard = { sent += "keyboard" }, onComposer = { sent += "composer" },
@@ -135,6 +135,26 @@ class ExtraKeysBarGestureTest {
         compose.runOnIdle { takes = true }
         compose.mainClock.advanceTimeBy(1_000)
         key("Left arrow").performTouchInput { up() }
+        assertSent("LEFT")
+    }
+
+    /** Another app or screen comes over the row, and the finger's release never gets to it. */
+    @Test fun aHeldKeyStopsWhenTheScreenIsLeft() {
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            override val lifecycle = androidx.lifecycle.LifecycleRegistry(this)
+        }
+        compose.runOnUiThread { owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+        show(owner = owner)
+        key("Left arrow").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { assertTrue("$sent", sent.size > 5); sent.clear(); owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.STARTED }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { owner.lifecycle.currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertSent()
+        key("Left arrow").performTouchInput { up() }
+        assertSent()
+        key("Left arrow").performTouchInput { click() }
         assertSent("LEFT")
     }
 

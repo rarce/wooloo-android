@@ -3,7 +3,9 @@ package dev.herdroid.terminal
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,6 +32,7 @@ import dev.herdroid.data.KeyPress
 import dev.herdroid.data.OwnKey
 import dev.herdroid.data.PressedKey
 import dev.herdroid.data.TerminalInputMode
+import dev.herdroid.data.TerminalKey
 import dev.herdroid.ui.terminal.ExtraKeysBar
 import dev.herdroid.ui.terminal.InputModeCopy
 import dev.herdroid.ui.theme.WoolooMobileTheme
@@ -98,6 +101,28 @@ class ExtraKeysBarInputTest {
         // Scrolls after all of them.
         compose.onNodeWithContentDescription("Edit keys").performScrollTo().assertIsDisplayed().performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, edits) }
+    }
+
+    /** The pane has what the row leaves: it would change its size for a name. */
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    @Test fun noNameMakesTheRowTaller() {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        val names = listOf("WWWWWW", "\u6f22\u5b57\u6f22\u5b57", "Z\u0351\u0352\u0353\u0354\u0355", "\u0f40\u0fb5\u0f90\u0fb5\u0f91", "\ufdfa\ufdfa")
+        var keys by mutableStateOf<List<TerminalKey>>(BuiltInKey.entries)
+        compose.setContent {
+            WoolooMobileTheme {
+                ExtraKeysBar(ModifierState(), false,
+                    onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
+                    modifier = Modifier.testTag("keys"), keys = keys)
+            }
+        }
+        compose.onNodeWithTag("keys").assertHeightIsEqualTo(48.dp)
+        for (name in names) for (before in listOf(0, 7)) {
+            keys = BuiltInKey.entries.take(before) + OwnKey("own-1", name, KeyPress(PressedKey.F5))
+            compose.waitForIdle()
+            compose.onNodeWithTag("keys").assertHeightIsEqualTo(48.dp)
+        }
     }
 
     @Test fun aRowWithoutKeysStillLeadsToThem() {

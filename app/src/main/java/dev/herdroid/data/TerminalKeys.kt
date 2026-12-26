@@ -3,7 +3,9 @@ package dev.herdroid.data
 import dev.herdroid.terminal.KeyEncoder
 import dev.herdroid.terminal.SpecialKey
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** A key of the row under the terminal. [id] is what is saved, and never changes. [spoken] is its name for a screen reader. */
 sealed interface TerminalKey {
@@ -199,6 +201,9 @@ sealed interface KeyProblem {
 const val MAX_OWN_KEYS = 12
 const val MAX_KEY_NAME = 6
 
+// Letters and a symbol that draw nothing: Hangul fillers and the empty Braille cell.
+private val BLANKS = setOf(0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800)
+
 /** [text] as a key's name: on one line, without what can't be seen, and short enough for the row. */
 fun keyName(text: String): String {
     val seen = StringBuilder()
@@ -206,11 +211,13 @@ fun keyName(text: String): String {
         when (Character.getType(point).toByte()) {
             Character.CONTROL, Character.FORMAT, Character.SURROGATE, Character.PRIVATE_USE, Character.UNASSIGNED,
             Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> Unit
-            else -> seen.appendCodePoint(point)
+            else -> if (point !in BLANKS) seen.appendCodePoint(point)
         }
     }
     val trimmed = seen.trim().toString()
     val length = trimmed.codePointCount(0, trimmed.length)
+    // Only spaces and accents on nothing.
+    if (trimmed.codePoints().allMatch { Character.getType(it).toByte() in listOf(Character.SPACE_SEPARATOR, Character.NON_SPACING_MARK, Character.ENCLOSING_MARK) }) return ""
     return if (length <= MAX_KEY_NAME) trimmed else trimmed.substring(0, trimmed.offsetByCodePoints(0, MAX_KEY_NAME)).trimEnd()
 }
 
@@ -225,7 +232,8 @@ data class TerminalKeys(val shown: List<TerminalKey> = BuiltInKey.entries, val h
         val simplest = press.simplest()
         if (simplest != press) return KeyProblem.SameAs(simplest.title)
         val sends = press.encoded()
-        val taken = BuiltInKey.entries.firstOrNull { key -> (key.special?.let(KeyEncoder::special) ?: key.text) == sends }?.spoken
+        // One that a later version puts in the row itself stays the user's.
+        val taken = BuiltInKey.entries.takeIf { editing?.press != press }?.firstOrNull { key -> (key.special?.let(KeyEncoder::special) ?: key.text) == sends }?.spoken
             ?: others.firstOrNull { it.press.encoded() == sends }?.name
         if (taken != null) return KeyProblem.SameAs(taken)
         val clean = keyName(name)
@@ -278,14 +286,8 @@ data class TerminalKeys(val shown: List<TerminalKey> = BuiltInKey.entries, val h
 
     @Serializable
     private data class SavedKeys(
-        val version: Int = VERSION,
-        val shown: List<String> = emptyList(),
-        val hidden: List<String> = emptyList(),
-        val own: List<JsonElement> = emptyList(),
-    ) {
-        constructor(version: Int, shown: List<String>, hidden: List<String>, own: Collection<SavedKey>) :
-            this(version, shown, hidden, own.map { storeJson.encodeToJsonElement(SavedKey.serializer(), it) })
-    }
+        val version: Int, val shown: List<String>, val hidden: List<String>, val own: List<SavedKey>,
+    )
 
     @Serializable
     private data class SavedKey(
@@ -305,18 +307,21 @@ data class TerminalKeys(val shown: List<TerminalKey> = BuiltInKey.entries, val h
          */
         fun read(saved: String?): TerminalKeys {
             if (saved == null) return TerminalKeys()
-            val read = runCatching { storeJson.decodeFromString(SavedKeys.serializer(), saved) }.getOrNull() ?: return TerminalKeys()
+            val read = runCatching { storeJson.parseToJsonElement(saved) }.getOrNull() as? JsonObject ?: return TerminalKeys()
+            fun list(name: String) = read[name] as? JsonArray ?: JsonArray(emptyList())
+            fun ids(name: String) = list(name).mapNotNull { id -> (id as? JsonPrimitive)?.takeIf { it.isString }?.content }.distinct()
             var own = TerminalKeys()
-            for (element in read.own) {
+            for (element in list("own")) {
                 val key = runCatching { storeJson.decodeFromJsonElement(SavedKey.serializer(), element) }.getOrNull() ?: continue
                 val pressed = PressedKey.entries.firstOrNull { it.id == key.key } ?: continue
                 val press = KeyPress(pressed, key.ctrl, key.alt, key.shift)
-                if (!key.id.startsWith(OWN) || own.own.any { it.id == key.id } || own.problem(press, key.name) != null) continue
-                own = own.copy(hidden = own.hidden + OwnKey(key.id, keyName(key.name), press))
+                val kept = OwnKey(key.id, keyName(key.name), press)
+                if (!key.id.startsWith(OWN) || own.own.any { it.id == key.id } || own.problem(press, key.name, kept) != null) continue
+                own = own.copy(hidden = own.hidden + kept)
             }
             val known = (BuiltInKey.entries + own.own).associateBy { it.id }
-            val shown = read.shown.distinct().mapNotNull(known::get)
-            val hidden = read.hidden.distinct().mapNotNull(known::get) - shown.toSet()
+            val shown = ids("shown").mapNotNull(known::get)
+            val hidden = ids("hidden").mapNotNull(known::get) - shown.toSet()
             val (lostOwn, new) = (known.values - shown.toSet() - hidden.toSet()).partition { it is OwnKey }
             return TerminalKeys(shown + new, hidden + lostOwn)
         }
