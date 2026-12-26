@@ -424,6 +424,10 @@ private fun KeyEditor(
                     FilterChip(alt, onClick = { alt = !alt }, label = { Text("Alt") })
                     FilterChip(shift, onClick = { shift = !shift }, label = { Text("Shift") })
                 }
+                if (press?.cancelsQuestions == true) Text(
+                    "If an agent is asking something, this can cancel the question.", Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                )
                 PressedKey.Group.entries.forEach { group ->
                     Text(group.title, Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() },
                         color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)

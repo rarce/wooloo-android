@@ -117,6 +117,9 @@ data class KeyPress(val key: PressedKey, val ctrl: Boolean = false, val alt: Boo
         return KeyEncoder.text(if (withShift) typed.uppercase() else typed, withCtrl, withAlt)
     }
 
+    /** Whether Claude takes it for Esc and then the character: Alt is sent as an Esc before what the key types. */
+    val cancelsQuestions: Boolean get() = alt && key.char != null
+
     /** As a screen reader says it, and the list shows it. */
     val title: String get() = listOfNotNull("Ctrl".takeIf { ctrl }, "Alt".takeIf { alt }, "Shift".takeIf { shift }, key.title).joinToString("-")
 

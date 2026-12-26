@@ -62,6 +62,18 @@ class TerminalKeysScreenTest {
         assertEquals("one change for each drag", 2, changes)
     }
 
+    /** A list follows its first line in view, which here is the one that moves. */
+    @Test fun theListStaysAsItsFirstLineIsDragged() {
+        show()
+        compose.onNodeWithTag("terminal keys").performScrollToIndex(1)
+        compose.waitForIdle()
+        fun top(name: String) = line(name).fetchSemanticsNode().positionInRoot.y
+        val third = top("Down arrow")
+        drag("esc", 1.2f)
+        assertEquals(listOf("tab", "esc", "left", "down"), ids().take(4))
+        assertEquals("Down arrow stays where it was", third, top("Down arrow"), 1f)
+    }
+
     @Test fun aDragElsewhereScrollsTheList() {
         show()
         line("Up arrow").performTouchInput { swipe(center, center - Offset(0f, 300.dp.toPx())) }
@@ -143,7 +155,10 @@ class TerminalKeysScreenTest {
         compose.onNodeWithTag("terminal keys").performScrollToNode(hasText("find"))
         compose.onNodeWithText("Ctrl-R").performClick()
         compose.onNodeWithText("Edit key").assertExists()
+        val cancels = "If an agent is asking something, this can cancel the question."
+        compose.onNodeWithText(cancels).assertDoesNotExist()
         compose.onNodeWithText("Alt").performClick()
+        compose.onNodeWithText(cancels).assertExists()
         compose.onNodeWithText("Save").performClick()
         assertEquals("Ctrl-Alt-R", keys.own.single().press.title)
         compose.onNodeWithTag("terminal keys").performScrollToNode(hasText("find"))
