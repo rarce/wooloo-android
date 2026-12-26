@@ -102,10 +102,12 @@ for executed checks and remaining release gates.
 - **Terminal built for touch.** Server-rendered frames drawn on a Canvas. Swipe scrolls herdr's scrollback with
   fling, pinch zooms (and resizes the remote pane), and tap clicks for mouse-aware TUIs. The IME bridge turns
   Gboard/SwiftKey composition and dictation revisions into correct keystrokes, with readable text/cursor
-  context for the keyboard. The active pane retains input focus unless a dialog or composer is open. Long-press to copy a line, the screen, or 400 lines of
-  history, or to open OSC 8 links.
+  context for the keyboard. The active pane retains input focus unless a dialog or composer is open. Long-press selects text: drag the handles
+  over several lines and tap **Copy**. **More** joins them into one line, copies the screen or 400 lines of history,
+  opens the history to select from, or opens OSC 8 links.
 - **Extra keys.** Sticky `ctrl`/`alt`/`shift` (tap applies to the next key; double-tap locks), auto-repeating arrows, `esc`, `tab`, `^C`, symbols,
-  `pgup`/`pgdn`, and bracketed paste.
+  `pgup`/`pgdn`, and bracketed paste. Reorder or hide them, or add your own combinations such as Ctrl-R, from the pencil
+  at the end of the row or in Settings.
 - **Moving between agents.** Inside a pane, swipe the title sideways or tap the miniature to move between the
   space's agents. When an agent in another space needs you, a snackbar offers to jump to it through its space.
 - **Shared control.** If your desktop herdr already controls a pane, you can choose **Take control** or
