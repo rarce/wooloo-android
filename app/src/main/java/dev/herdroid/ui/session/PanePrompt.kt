@@ -88,9 +88,14 @@ internal class PanePrompt(
         var before: ScreenPrompt? = null
         private var failure: Exception? = null
 
-        /** A tick failed with [reason], so those after it don't go out. */
+        /** A tick failed with [reason], so those after it don't go out. That tells of them too, unless it may have arrived. */
         fun failed(reason: Throwable) {
-            failure = if (reason is PromptChangedException) AnsweredAlreadyException() else UncheckedReplyException("a box ticked before it failed.")
+            failure = if (reason is KeysUnconfirmedException) UncheckedReplyException("a box ticked before it failed.") else AnsweredAlreadyException()
+        }
+
+        /** The pane shows [current] instead, or still what it did before the last tick. */
+        fun replacedBy(current: ScreenPrompt?) {
+            if (failure == null) failure = if (current != null && before?.let(current::isSameForm) == true) notDrawn() else PromptChangedException()
         }
 
         /** Why one of those didn't, told once for all of them. */
@@ -316,7 +321,7 @@ internal class PanePrompt(
             show(current, at, since)
             return Result.failure(PromptChangedException())
         }
-        return Result.failure(UncheckedReplyException("the last box ticked hasn't changed yet."))
+        return Result.failure(notDrawn())
     }
 
     /** Presses [input] unless the pane shows a prompt the agent's status doesn't tell of. */
@@ -418,6 +423,7 @@ internal class PanePrompt(
         if (screen == null || last == null || turn != last.turn || since != wentOn || !screen.isSameForm(last.screen)) {
             // Another question, for all that is known: its answers wait to be read.
             if (last?.before != null) answers++
+            last?.replacedBy(screen)
             form = screen?.let { Form(turn, it) }
         }
         state = if (screen == null) State.Unrecognized else State.Shown(screen, turn, answers, form)
@@ -429,6 +435,7 @@ internal class PanePrompt(
     }
 
     private companion object {
+        fun notDrawn() = UncheckedReplyException("the last box ticked hasn't changed yet.")
         const val READS = 4
         const val READ_INTERVAL_MS = 400L
         /** After a tick, which is waited for as long as before the next one. */

@@ -91,7 +91,7 @@ internal fun paneAnswers(prompt: PromptOptions, claude: Boolean): List<QuickRepl
         reply.copy(checked = checked)
     }
 
-private const val TICKS_DROPPED = "Not all boxes were ticked: the sheet closed first."
+internal const val TICKS_DROPPED = "Not all boxes were ticked: the sheet closed first."
 
 /** A pending dialog on the spaces or space screen. */
 internal sealed interface SessionDialog {
