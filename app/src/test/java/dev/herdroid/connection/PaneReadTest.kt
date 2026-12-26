@@ -10,6 +10,8 @@ import dev.herdroid.herdr.HerdrApi
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,11 +54,11 @@ class PaneReadTest {
 
     private fun core(line: String) = core((line + "\n").toByteArray())
 
-    private fun core(bytes: ByteArray) = connection().also {
+    private fun core(bytes: ByteArray, opening: Long = 0) = connection().also {
         val shell = object : RemoteShell {
             override val isConnected = true
             override fun close() = Unit
-            override suspend fun exec(command: String) = answering(bytes)
+            override suspend fun exec(command: String): CommandChannel { kotlinx.coroutines.delay(opening); return answering(bytes) }
         }
         @Suppress("UNCHECKED_CAST")
         (HerdrConnection::class.java.getDeclaredField("_core").apply { isAccessible = true }.get(it) as MutableStateFlow<CoreSession?>)
@@ -82,6 +84,17 @@ class PaneReadTest {
         // Callers that know nothing of the screen: the message sheet's question reading, among others.
         core(reply).readPane("t1", 24).getOrThrow()
         assertTrue(asked.toString(), "\"lines\":0" in asked.toString())
+    }
+
+    /** What the pane shows is asked right before the read goes out, not before the channel to Core is open. */
+    @Test fun aProgramGoingFullScreenWhileTheChannelOpensIsReadWithoutHistory(): Unit = runBlocking {
+        val connection = core((reply + "\n").toByteArray(), opening = 1_500)
+        val primary = java.util.concurrent.atomic.AtomicBoolean(true)
+        val read = async { connection.readPaneText("t1", 2000) { primary.get() }.getOrThrow() }
+        delay(500)
+        primary.set(false)
+        assertEquals(0, read.await().asked)
+        assertTrue(asked.toString(), "\"lines\":0" in asked.toString() && "\"lines\":2000" !in asked.toString())
     }
 
     @Test fun whatCoreSaysOfTheScreenIsKept(): Unit = runBlocking {

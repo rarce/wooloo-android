@@ -27,8 +27,11 @@ class TerminalHistoryDialogTest {
             historyView(PaneText(lines(30), 2000, complete = true, how = "history", core = true), false).note)
         assertEquals("Part of it may be missing.",
             historyView(PaneText(lines(30), 2000, complete = false, how = "history", core = true), false).note)
-        assertEquals("Only the screen: a full-screen program isn't read while working.",
-            historyView(PaneText(lines(30), 2000, complete = false, how = "screen", why = "working", core = true), false).note)
+        fun why(why: String) = historyView(PaneText(lines(30), 2000, complete = false, how = "screen", why = why, core = true), false).note
+        assertEquals("Only the screen: a full-screen program isn't read further while it works.", why("working"))
+        assertEquals("Only the screen: a full-screen program isn't read further while it asks something.", why("blocked"))
+        assertEquals("Only the screen: the program couldn't be read whole just now.", why("error"))
+        assertEquals("Only the screen.", why("something new"))
     }
 
     @Test fun aFullScreenProgramOnCoreGetsItsScreenAloneAndSaysSo() {
@@ -51,6 +54,14 @@ class TerminalHistoryDialogTest {
         assertTrue(view.text.length <= HistoryChars)
         assertEquals(99, view.text.lines().size)
         assertTrue(view.note, view.note.endsWith("Showing the last 99 of the 2000 lines read, to keep this view quick."))
+    }
+
+    @Test fun aLastLineOverTheLimitShowsItsEnd() {
+        val line = "a".repeat(HistoryChars) + "the end"
+        val view = historyView(PaneText("before\n$line", 2000, complete = true, how = "history", core = true), false)
+        assertEquals(line.takeLast(HistoryChars), view.text)
+        assertTrue(view.text.endsWith("the end"))
+        assertTrue(view.note, view.note.endsWith("Showing the end of its last line, ${line.length} characters long, to keep this view quick."))
     }
 
     @Test fun itShowsTheReadAndAtMost2000Lines() {

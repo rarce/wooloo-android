@@ -1051,6 +1051,38 @@ class QuickAnswersResizeTest {
         assertEquals(line, clip)
     }
 
+    /** Four full rows, by the look of them one line run on: what Copy as one line shows of them. */
+    private fun oneLinePreviewOfLongRows(read: Boolean): Pair<String, List<String>> {
+        show(null)
+        settle()
+        val cols = sizes.last().first
+        val line = (0 until 4 * cols).map { "abcdefghij"[it % 10] }.joinToString("").chunked(7).joinToString(" ").take(4 * cols)
+        shell.output = line.chunked(cols)
+        settle()
+        if (read) {
+            shell.read = (shell.drawn.take(drawnRow(line.take(cols))) + line).joinToString("\n")
+            HerdrConnection::class.java.getDeclaredField("api").apply { isAccessible = true }
+                .set(connection, dev.herdroid.herdr.HerdrApi({ shell.exec("herdr remote-api-bridge") }, "default", null))
+        }
+        selectRows(drawnRow(line.take(cols)), drawnRow(line.take(cols)) + 3)
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(1_200)
+        val texts = compose.onAllNodes(hasText("abcdefg", substring = true)).fetchSemanticsNodes()
+            .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }.map { it.text }
+        return line to texts
+    }
+
+    @Test fun aLongOneLineThatIsAGuessShowsWhole() {
+        val (line, texts) = oneLinePreviewOfLongRows(read = false)
+        assertTrue("${line.length}", line.length > 143)
+        assertTrue(texts.toString(), texts.any { "abcdefg" in it && " … " !in it && it.length > 143 })
+    }
+
+    @Test fun aLongOneLineTheReadSettledShowsItsEnds() {
+        val (line, texts) = oneLinePreviewOfLongRows(read = true)
+        assertTrue(texts.toString(), line.take(70) + " … " + line.takeLast(70) in texts)
+    }
+
     @Test fun aDigitIsNotSentWhenTheOptionsChangedUnderTheSamePrompt() {
         show(BashPrompt)
         select("touch made")
@@ -1127,6 +1159,91 @@ class QuickAnswersResizeTest {
         shell.close("pane exited")
         settle()
         compose.onNodeWithText("Copy").assertDoesNotExist()
+    }
+
+    /** Core behind the connection from now on, with the lines of each terminal.read it got. */
+    private fun coreReads(): List<Int> {
+        val asked = java.io.ByteArrayOutputStream()
+        // A reply for each request on the channel, whichever it is.
+        val reply = (1..10).joinToString("") { """{"jsonrpc":"2.0","id":$it,"result":{"text":"the screen","complete":true,"how":"screen"}}""" + "\n" }
+        val core = object : RemoteShell {
+            override val isConnected = true
+            override fun close() = Unit
+            override suspend fun exec(command: String) = object : CommandChannel {
+                override val stdout = reply.byteInputStream()
+                override val stderr = byteArrayOf().inputStream()
+                override val stdin = asked
+                override val isOpen = true
+                override fun close() = Unit
+            }
+        }
+        @Suppress("UNCHECKED_CAST")
+        (HerdrConnection::class.java.getDeclaredField("_core").apply { isAccessible = true }.get(connection) as MutableStateFlow<dev.herdroid.herdr.CoreSession?>)
+            .value = dev.herdroid.herdr.CoreSession(core, "mobile")
+        return object : AbstractList<Int>() {
+            fun all() = Regex(""""method":"terminal.read".*?"lines":(\d+)""").findAll(asked.toString()).map { it.groupValues[1].toInt() }.toList()
+            override val size get() = all().size
+            override fun get(index: Int) = all()[index]
+        }
+    }
+
+    private fun copyRecentOutput() {
+        select("work on it 1")
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(300)
+        compose.onNodeWithText("Copy recent output (400 lines)").performClick()
+        await { run(50) {}; compose.onAllNodesWithText("Copied", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        settle(300)
+    }
+
+    @Test fun recentOutputHasItsHistoryOnlyOnThePrimaryScreen() {
+        show(null)
+        settle()
+        // Its first paint in, in real time.
+        Thread.sleep(1_100)
+        val reads = coreReads()
+        copyRecentOutput()
+        assertEquals(listOf(400), reads.toList())
+        shell.alternate = true
+        settle()
+        copyRecentOutput()
+        assertEquals("a full-screen program: its screen alone, not to scroll it", listOf(400, 0), reads.toList())
+    }
+
+    /** On a large attach, a full-screen program's switch can come in a later frame of the first paint. */
+    @Test fun recentOutputRightAfterThePaneOpensHasNoHistory() {
+        show(null)
+        settle()
+        val opens = shell.opens
+        shell.drop()
+        await { run(20) {}; shell.opens > opens && frameArrived() }
+        // Only now: with Core there already, the pane would reopen through it.
+        val reads = coreReads()
+        copyRecentOutput()
+        assertEquals("its first paint may not be all in", listOf(0), reads.toList())
+        // In real time, which the pane's first paint is given.
+        Thread.sleep(1_100)
+        settle(200)
+        copyRecentOutput()
+        assertEquals(listOf(0, 400), reads.toList())
+    }
+
+    @Test fun recentOutputOfAPaneNotShownYetHasNoHistory() {
+        show(null)
+        settle()
+        select("work on it 1")
+        shell.stalled = true
+        val opens = shell.opens
+        shell.drop()
+        await { run(50) {}; terminal().selecting && shell.opens == opens }
+        settle(500)
+        val reads = coreReads()
+        compose.onNodeWithContentDescription("More copy options").performClick()
+        settle(300)
+        compose.onNodeWithText("Copy recent output (400 lines)").performClick()
+        await { run(50) {}; reads.isNotEmpty() }
+        settle(300)
+        assertEquals("what the pane shows isn't known", listOf(0), reads.toList())
     }
 
     private fun boxes(vararg ticked: Int) = Prompt(listOf("─".repeat(40), " Which ones?"),
@@ -1230,6 +1347,11 @@ class QuickAnswersResizeTest {
         private var size = 0 to 0
         @Volatile var drawn = emptyList<String>()
         @Volatile var opens = 0
+        /** A full-screen program is up: its frames switch to the alternate screen. */
+        @Volatile var alternate = false
+            set(value) { field = value; draw() }
+        /** Panes opened from now on draw nothing, as one still opening. */
+        @Volatile var stalled = false
         /** Output under the work lines, as an agent streams it. */
         var output = emptyList<String>()
             set(value) { field = value; draw() }
@@ -1255,6 +1377,7 @@ class QuickAnswersResizeTest {
             if (open == null) return channel.also { it.end() }
             val pane = if ("p2" in command) "p2" else "p1"
             channel.onInput = { line -> record(line) }
+            if (stalled) return channel
             synchronized(this) {
                 this.channel = channel
                 if (pane == "p2") prompt = null
@@ -1308,6 +1431,7 @@ class QuickAnswersResizeTest {
             }
             drawn = lines.take(rows)
             val screen = buildString {
+                append(if (alternate) "\u001b[?1049h" else "\u001b[?1049l")
                 append("\u001b[?25l\u001b[0m\u001b[2J")
                 drawn.forEachIndexed { i, line -> append("\u001b[${i + 1};1H").append(line.take(cols)) }
             }

@@ -318,8 +318,8 @@ class HerdrConnection(
         if (api != null) return action { PaneText(readPane(paneId, lines = lines), asked = lines) }
         val coreSession = _core.value ?: return Result.failure(IllegalStateException("Not connected"))
         val result = runCatching {
-            val asked = if (lines > 0 && onPrimaryScreen()) lines else 0
-            coreSession.readText(paneId, asked).let { PaneText(it.text, asked, it.complete, it.how, it.why, core = true) }
+            coreSession.readText(paneId) { if (lines > 0 && onPrimaryScreen()) lines else 0 }
+                .let { PaneText(it.text, it.asked, it.complete, it.how, it.why, core = true) }
         }
         result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
         return result

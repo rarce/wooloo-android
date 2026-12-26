@@ -336,7 +336,7 @@ private fun TerminalScreenContent(
     var history by remember(controller) { mutableStateOf(false) }
     // Whether this pane is known to show its primary screen: then Core can read its history without scrolling it.
     val onPrimaryScreen = { target: String ->
-        target == paneId && controller.state == PaneState.Live &&
+        target == paneId && controller.painted &&
             synchronized(controller.model.lock) { !controller.model.emulator.alternateScreen }
     }
     val fullScreen = { synchronized(controller.model.lock) { controller.model.emulator.alternateScreen } }
@@ -805,12 +805,17 @@ private fun TerminalScreenContent(
                 if (selection != null) {
                     // As drawn at once; once the pane's unwrapped text is read, with the terminal's own wraps exact.
                     var oneLine by remember(selection) { mutableStateOf(selection.oneLine()) }
+                    // Without a row that could have run on, or once the read tells which did, it isn't a guess.
+                    var exact by remember(selection) { mutableStateOf(!selection.couldJoin) }
                     LaunchedEffect(selection) {
                         if (!selection.couldJoin) return@LaunchedEffect
                         val read = withTimeoutOrNull(CopyReadMillis) {
                             connection.readPaneText(paneId, CopyReadLines) { onPrimaryScreen(paneId) }.getOrNull()
                         }
-                        if (read != null) oneLine = selection.oneLine(read.text)
+                        if (read != null) {
+                            oneLine = selection.oneLine(read.text)
+                            exact = selection.settledBy(read.text)
+                        }
                     }
                     oneLine?.let { text ->
                         // What it copies, shown: the rule that joins the rows can be wrong for a command.
@@ -822,7 +827,10 @@ private fun TerminalScreenContent(
                             leadingContent = { Icon(Icons.Outlined.ContentCopy, null) },
                             headlineContent = { Text("Copy as one line") },
                             supportingContent = {
-                                Text(oneLinePreview(text), fontFamily = Mono, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                                // A guess is shown whole: a wrong join can be anywhere in it.
+                                if (exact) Text(oneLinePreview(text), fontFamily = Mono, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                                else Text(text, fontFamily = Mono, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
                             },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         )

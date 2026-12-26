@@ -82,7 +82,13 @@ internal fun screenOnlyNote(read: PaneText, fullScreen: Boolean = true): String?
     read.core && read.asked == 0 ->
         if (fullScreen) "A full-screen program is up: only its screen is read, so as not to scroll it."
         else "Only the screen: what the pane shows wasn't known yet."
-    read.how == "screen" && read.why != null -> "Only the screen: a full-screen program isn't read while ${read.why}."
+    // Core's reasons not to scroll a full-screen program for its history.
+    read.how == "screen" && read.why != null -> when (read.why) {
+        "working" -> "Only the screen: a full-screen program isn't read further while it works."
+        "blocked" -> "Only the screen: a full-screen program isn't read further while it asks something."
+        "error" -> "Only the screen: the program couldn't be read whole just now."
+        else -> "Only the screen."
+    }
     else -> null
 }
 
@@ -113,6 +119,11 @@ internal fun historyView(read: PaneText, fullScreen: Boolean): HistoryView {
         !read.core && read.text.lines().size >= read.asked -> notes += "The last ${read.asked} lines."
     }
     if (!read.core && fullScreen) notes.add(0, "A full-screen program is up: this may not be what it shows.")
+    // The last line alone is over the limit: its end.
+    if (kept == 0 && lines.isNotEmpty()) {
+        notes += "Showing the end of its last line, ${lines.last().length} characters long, to keep this view quick."
+        return HistoryView(lines.last().takeLast(HistoryChars), notes.joinToString(" "))
+    }
     val left = lines.size - kept
     if (left > 0) notes += "Showing the last $kept of the ${lines.size} lines read, to keep this view quick."
     return HistoryView(lines.takeLast(kept).joinToString("\n"), notes.joinToString(" "))

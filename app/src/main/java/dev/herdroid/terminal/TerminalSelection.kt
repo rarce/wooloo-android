@@ -147,6 +147,9 @@ class SelectionCopy(val screen: TerminalEmulator, val selection: TerminalSelecti
     fun text(read: String? = null): String =
         selection.text(screen, read?.let { UnwrappedJoins.joins(screen, selection, it) }.orEmpty())
 
+    /** Whether [read] tells, without doubt, which of its rows ran on: then [oneLine] is exact, not a guess. */
+    fun settledBy(read: String): Boolean = UnwrappedJoins.joins(screen, selection, read) != null
+
     /** The selection as [OneLine], where it is over several rows, the terminal's wraps found with [read] kept exact. */
     fun oneLine(read: String? = null): String? =
         OneLine.text(screen, selection, read?.let { UnwrappedJoins.joins(screen, selection, it) }.orEmpty())

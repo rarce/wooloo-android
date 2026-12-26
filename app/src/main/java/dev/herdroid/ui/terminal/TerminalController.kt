@@ -89,6 +89,15 @@ class TerminalController internal constructor(
 
     var state by mutableStateOf<PaneState>(PaneState.WaitingForLayout)
         private set
+
+    // When this stream drew its first frame, in [System.nanoTime].
+    @Volatile private var liveAt = 0L
+
+    /**
+     * Live for long enough that its first paint is in: a program's switch to the alternate screen can come in a later
+     * frame of it than the first. Before then, what the pane shows isn't known.
+     */
+    val painted: Boolean get() = state == PaneState.Live && System.nanoTime() - liveAt >= PAINTED_MS * 1_000_000
     var readOnly by mutableStateOf(false)
         private set
     /** Watching because another client took control of the pane (not by the user's choice). */
@@ -266,6 +275,7 @@ class TerminalController internal constructor(
 
     private fun onLive() {
         recovering = false
+        liveAt = System.nanoTime()
         state = PaneState.Live
         // A stream that renders a frame and dies must still run out of retries: only a pane that
         // stays live earns them back. A quiet reopen counts as a new stream here too.
@@ -429,6 +439,7 @@ class TerminalController internal constructor(
     private companion object {
         const val OPEN_DEBOUNCE_MS = 150L
         const val STABLE_LIVE_MS = 5_000L
+        const val PAINTED_MS = 1_000L
         val RETRY_DELAYS_MS = longArrayOf(250, 1_000, 3_000)
     }
 
