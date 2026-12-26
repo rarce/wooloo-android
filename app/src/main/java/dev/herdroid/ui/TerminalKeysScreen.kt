@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -218,7 +217,7 @@ internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> 
                 }
             }
         }
-        if (drag.id != null) LaunchedEffect(drag) { while (true) { withFrameNanos { }; drag.scrollAtTheEdge() } }
+        if (drag.id != null) LaunchedEffect(drag) { while (true) withFrameNanos { drag.frame() } }
     }
 }
 
@@ -326,47 +325,63 @@ private class KeyDrag(private val list: LazyListState) {
     }
 
     fun by(delta: Float) {
-        if (id == null) return
-        top += delta
-        makeRoom()
+        if (id != null) top += delta
     }
 
     fun translation(): Float = line(id)?.let { top - it.offset } ?: 0f
 
     /** Its place, or null if it wasn't dragged. */
     fun end(): Int? {
+        makeRoom()
         val place = order?.indexOfFirst { it.id == id }
         id = null
         order = null
         return place?.takeIf { it >= 0 }
     }
 
+    /** Whether the list shows the keys in their present order: its places are of no use before, and each frame tries again. */
+    private fun laidOut(): Boolean {
+        val keys = order ?: return false
+        val places = list.layoutInfo.visibleItemsInfo.map { line -> keys.indexOfFirst { it.id == line.key } }.filter { it >= 0 }
+        return places == places.sorted()
+    }
+
     private fun makeRoom() {
+        if (!laidOut()) return
         val keys = order ?: return
         val own = line(id) ?: return
-        val middle = top + own.size / 2f
         val from = keys.indexOfFirst { it.id == id }
-        // Past the middle of another line, not only its edge: lines of different heights would take turns otherwise.
+        // A line makes room once this one covers half of it. It lands where it was dropped, and lines of different heights don't take turns.
         val to = list.layoutInfo.visibleItemsInfo.mapNotNull { other ->
             val place = keys.indexOfFirst { it.id == other.key }
             val half = other.offset + other.size / 2f
-            place.takeIf { it >= 0 && (it > from && middle > half || it < from && middle < half) }
+            place.takeIf { it >= 0 && (it > from && top + own.size > half || it < from && top < half) }
         }.let { passed -> passed.filter { it > from }.maxOrNull() ?: passed.minOrNull() } ?: return
         // The list stays where it is, also when the first line in view is the one that moves.
         list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
         order = keys.toMutableList().apply { add(to, removeAt(from)) }
     }
 
-    suspend fun scrollAtTheEdge() {
+    /**
+     * Goes on through the list at its edges, and makes room as that or the last move needs. Within the frame, before it
+     * is composed: the list would be laid out once more in its old order otherwise, and then follow its first line.
+     */
+    fun frame() {
+        if (laidOut()) scrollAtTheEdge()
+        makeRoom()
+    }
+
+    private fun scrollAtTheEdge() {
         val own = line(id) ?: return
         val view = list.layoutInfo
+        // Not at the very end, where the system's own gestures are.
+        val end = view.viewportEndOffset - view.afterContentPadding
         val over = when {
             top < view.viewportStartOffset -> top - view.viewportStartOffset
-            top + own.size > view.viewportEndOffset -> top + own.size - view.viewportEndOffset
+            top + own.size > end -> top + own.size - end
             else -> return
         }
-        list.scrollBy((over / 4).coerceIn(-24f, 24f))
-        makeRoom()
+        list.dispatchRawDelta((over / 2).coerceIn(-24f, 24f))
     }
 }
 

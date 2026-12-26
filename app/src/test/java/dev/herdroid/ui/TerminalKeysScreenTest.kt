@@ -38,24 +38,27 @@ class TerminalKeysScreenTest {
     private fun act(name: String, action: String) { compose.runOnUiThread { actions(name).single { it.label == action }.action() }; compose.waitForIdle() }
     private fun ids() = keys.shown.map { it.id }
 
-    /** Drags a line by its handle, [lines] of 56 dp down. */
-    private fun drag(id: String, lines: Float, steps: Int = 20) {
-        compose.onNodeWithTag("handle $id").performTouchInput {
-            down(center)
-            val by = 56.dp.toPx() * lines
-            moveBy(Offset(0f, if (by > 0) viewConfiguration.touchSlop else -viewConfiguration.touchSlop))
-            repeat(steps) { moveBy(Offset(0f, by / steps)) }
-            up()
-        }
+    /** Drags a line by its handle, [lines] of 56 dp down, at a frame for each step, and holds it for [hold] frames. */
+    private fun drag(id: String, lines: Float, steps: Int = 20, hold: Int = 3) {
+        val by = with(compose.density) { 56.dp.toPx() } * lines
+        compose.mainClock.autoAdvance = false
+        val root = compose.onRoot()
+        val at = compose.onNodeWithTag("handle $id").fetchSemanticsNode().boundsInRoot.center
+        fun frame() { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+        root.performTouchInput { down(at); moveBy(Offset(0f, if (by > 0) viewConfiguration.touchSlop else -viewConfiguration.touchSlop)) }
+        repeat(steps) { root.performTouchInput { moveBy(Offset(0f, by / steps)) }; frame() }
+        repeat(hold) { frame() }
+        root.performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
         compose.waitForIdle()
     }
 
     @Test fun aKeyIsDraggedByItsHandle() {
         show()
-        drag("esc", 2.2f)
+        drag("esc", 1.7f)
         assertEquals(listOf("tab", "left", "esc", "down"), ids().take(4))
         assertEquals("Place 3 of 23", place("Escape"))
-        drag("esc", -2.2f)
+        drag("esc", -1.7f)
         assertEquals("back at the top, though it was the first line in view", TerminalKeys(), keys)
         drag("esc", 0.3f)
         assertEquals("not far enough", TerminalKeys(), keys)
@@ -84,16 +87,18 @@ class TerminalKeysScreenTest {
 
     @Test fun aDragToTheEdgeGoesOnThroughTheList() {
         show()
-        val list = compose.onNodeWithTag("terminal keys").fetchSemanticsNode().boundsInRoot
-        val handle = compose.onNodeWithTag("handle tab")
-        compose.mainClock.autoAdvance = false
-        val at = handle.fetchSemanticsNode().boundsInRoot.center
-        handle.performTouchInput { down(center); moveBy(Offset(0f, 40f)); moveBy(Offset(0f, list.bottom - at.y)) }
-        repeat(250) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
-        compose.onNodeWithTag("handle tab").performTouchInput { up() }
-        compose.mainClock.autoAdvance = true
-        compose.waitForIdle()
+        drag("tab", 12.5f, hold = 200)
         assertEquals("${ids()}", "tab", ids().last())
+        drag("tab", -13f, hold = 200)
+        assertEquals("${ids()}", "tab", ids().first())
+    }
+
+    @Test fun aQuickDragLandsWhereItIsDropped() {
+        show()
+        drag("esc", 5f, steps = 2)
+        assertEquals("${ids()}", 5, ids().indexOf("esc"))
+        drag("esc", -3f, steps = 1)
+        assertEquals("${ids()}", 2, ids().indexOf("esc"))
     }
 
     @Test fun aScreenReaderMovesKeysWithActions() {
