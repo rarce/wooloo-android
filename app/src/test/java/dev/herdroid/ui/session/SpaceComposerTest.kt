@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
@@ -636,6 +637,10 @@ class SpaceComposerTest {
         assertEquals(1, compose.onAllNodes(hasText("Not all boxes", substring = true) or hasText("Not sent", substring = true), useUnmergedTree = true).fetchSemanticsNodes().size)
         compose.runOnIdle { ui.composeFor = agent }
         waitForText("Reading the agent's question…")
+        // Over the sheet that now covers the screen, not left under it.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Not all boxes were ticked", substring = true) and hasAnyAncestor(isDialog())).fetchSemanticsNodes().size == 1
+        }
         compose.mainClock.advanceTimeBy(3_000)
         assertEquals("the older one is still being written", 0, compose.onAllNodes(hasText("Which ones?", substring = true)).fetchSemanticsNodes().size)
         compose.runOnIdle { delivering!!.complete(Unit) }

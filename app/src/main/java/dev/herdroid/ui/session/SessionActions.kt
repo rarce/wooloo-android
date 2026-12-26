@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.collectAsState
@@ -71,6 +72,9 @@ import dev.herdroid.ui.terminal.composerAnswers
 import dev.herdroid.ui.terminal.isClaudeAgent
 import dev.herdroid.ui.terminal.paneRectIn
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
 
 /** The height of a pane's screen, or 0 when it isn't known. */
@@ -134,6 +138,7 @@ internal fun rememberSessionUi(connection: HerdrConnection, snackbar: SnackbarHo
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @Composable
 internal fun SessionOverlays(
     ui: SessionUi,
@@ -168,7 +173,10 @@ internal fun SessionOverlays(
 
     val dropped = lines.dropped
     LaunchedEffect(dropped) {
-        if (lines.takeDropped()) scope.launch { ui.visibleSnackbar.showReplyFailed(TICKS_DROPPED) }
+        // A sheet opened, or closed, over the notice takes it along.
+        if (lines.takeDropped()) scope.launch {
+            snapshotFlow { ui.visibleSnackbar }.mapLatest { it.showReplyFailed(TICKS_DROPPED) }.first()
+        }
     }
 
     ui.composeFor?.let { opened -> key(opened.paneId) {
