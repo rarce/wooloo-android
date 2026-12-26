@@ -42,7 +42,8 @@ internal class CoreLook(val text: String, val turn: Long?, val state: String?) {
 
 /** A terminal attached only to press keys in it, once. */
 internal interface CoreKeys {
-    suspend fun look(lines: Int): CoreLook
+    /** Its screen alone: Core reads a full-screen program's history by scrolling it, and the app never does that. */
+    suspend fun look(): CoreLook
     /**
      * Returns once Core has the keys that a terminal reads as [input]. [answers]: a prompt known to be up takes
      * them, so they leave nothing in an input line.
@@ -187,10 +188,10 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
              * trip older, and miss a question that reads the same as the one before. Core works on both at once,
              * so either reply can come first.
              */
-            override suspend fun look(lines: Int): CoreLook {
+            override suspend fun look(): CoreLook {
                 val read = nextId++
                 val get = nextId++
-                write(Frame(0, 0, request(read, "terminal.read", buildJsonObject { put("terminal", terminal); put("lines", lines) }).toByteArray()))
+                write(Frame(0, 0, request(read, "terminal.read", buildJsonObject { put("terminal", terminal); put("lines", 0) }).toByteArray()))
                 write(Frame(0, 0, request(get, "terminal.get", buildJsonObject { put("terminal", terminal) }).toByteArray()))
                 var text: String? = null
                 var now: JsonObject? = null
