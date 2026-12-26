@@ -152,6 +152,8 @@ class TerminalLongPressTest {
         screen("something else entirely")
         compose.onNodeWithContentDescription("More copy options").performClick()
         compose.waitForIdle()
+        // Shown before it is copied.
+        compose.onNodeWithText("\$ curl -fsSL 'https://example.com/a/long/path/to/file' -o out").assertExists()
         compose.onNodeWithText("Copy as one line").performClick()
         compose.waitForIdle()
         assertEquals("\$ curl -fsSL 'https://example.com/a/long/path/to/file' -o out", clipboard())

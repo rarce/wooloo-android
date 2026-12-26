@@ -36,6 +36,7 @@ class TerminalViewSelectionTest {
     private val done = mutableListOf<String>()
     private val places = mutableListOf<SelectionPlace?>()
     private var dropped = 0
+    private var stillDropped = 0
     private var held = 0
     private val imm get() = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 
@@ -52,6 +53,7 @@ class TerminalViewSelectionTest {
             override fun onFontSizeChanged(sp: Float) {}
             override fun onSelection(place: SelectionPlace?) { places += place }
             override fun onInputDropped() { dropped++ }
+            override fun onInputStillDropped() { stillDropped++ }
             override fun onScrollHeld() { held++ }
         }
         frame("echo hello-world/x ok", "second row here", "", "last")
@@ -453,7 +455,7 @@ class TerminalViewSelectionTest {
 
     @Test fun whatIsTypedOnAfterADropIsDroppedUntilItHasBeenQuiet() {
         for (gap in listOf(10L, 50L, 150L, 400L)) {
-            done.clear(); dropped = 0
+            done.clear(); dropped = 0; stillDropped = 0
             prompt("Proceed?")
             longPress(9, 0)
             prompt("Delete everything?")
@@ -464,6 +466,7 @@ class TerminalViewSelectionTest {
             view.sendSpecial(SpecialKey.ENTER)
             assertEquals("$gap ms apart", emptyList<String>(), done)
             assertEquals("one notice", 1, dropped)
+            assertEquals("and the rest told, for a notice gone meanwhile", 2, stillDropped)
             idle(600)
             view.sendSpecial(SpecialKey.ENTER)
             assertEquals(listOf("input \r"), done)
@@ -487,6 +490,9 @@ class TerminalViewSelectionTest {
         key(KeyEvent.KEYCODE_ENTER)
         assertEquals(listOf("input \r"), done)
         assertEquals(1, dropped)
+        // Let go, it is a key like any other again: held down, it repeats.
+        key(KeyEvent.KEYCODE_ENTER, repeat = 1)
+        assertEquals(listOf("input \r", "input \r"), done)
     }
 
     @Test fun theKeyboardsNextCallsAreDroppedTooWhateverItsConnection() {

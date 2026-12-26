@@ -383,7 +383,6 @@ class TerminalController internal constructor(
             generation++
             promptOptions = PromptOptions()
             model.prompt = null
-            model.promptRead = null
             foldedOptions = null
             appearance.lost()
         }

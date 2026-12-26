@@ -146,10 +146,14 @@ class SelectionCopy(val screen: TerminalEmulator, val selection: TerminalSelecti
     /** The highlighted text, its rows joined where they ran on by themselves or, without doubt, [read] says so. */
     fun text(read: String? = null): String =
         selection.text(screen, read?.let { UnwrappedJoins.joins(screen, selection, it) }.orEmpty())
+
+    /** The selection as [OneLine], where it is over several rows, the terminal's wraps found with [read] kept exact. */
+    fun oneLine(read: String? = null): String? =
+        OneLine.text(screen, selection, read?.let { UnwrappedJoins.joins(screen, selection, it) }.orEmpty())
 }
 
 /**
  * What the More sheet offers, from the held screen: the [line] and [link] long-pressed, the whole [screen], and the
- * selection as [oneLine] when it is over several rows.
+ * selection to copy as one line ([SelectionCopy.oneLine]) when it is over several rows.
  */
-data class PressedSelection(val line: String, val link: String?, val screen: String, val oneLine: String? = null)
+data class PressedSelection(val line: String, val link: String?, val screen: String, val copy: SelectionCopy? = null)

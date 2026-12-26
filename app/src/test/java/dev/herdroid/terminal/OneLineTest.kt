@@ -83,4 +83,54 @@ class OneLineTest {
         val emu = TerminalEmulator(10, 3).apply { feed("0123456789abc def\r\n") }
         assertEquals("0123456789abc def", emu.oneLine(Cell(0, 0), Cell(1, 9)))
     }
+
+    @Test fun theTerminalsOwnWrapsAreExact() {
+        // Spaces at a row's end or start that the terminal wrapped are text.
+        val raw = TerminalEmulator(10, 3).apply { feed("01234567 9 next one") }
+        assertEquals("01234567 9 next one", raw.oneLine(Cell(0, 0), Cell(1, 9)))
+        val command = TerminalEmulator(10, 3).apply { feed("docker rm -m x") }
+        assertEquals("docker rm -m x", command.oneLine(Cell(0, 0), Cell(1, 9)))
+    }
+
+    @Test fun wrapsThePanesUnwrappedTextFoundAreExactToo() {
+        // Placed row by row, as a repaint does, so only the read tells they ran on.
+        val emu = screen("01234567 9", " next one", cols = 10)
+        val selection = TerminalSelection.of(emu, Cell(0, 0), Cell(1, 9))
+        assertEquals("01234567 9next one", OneLine.text(emu, selection))
+        assertEquals("01234567 9 next one", OneLine.text(emu, selection, mapOf(0 to RowEnd.WRAPPED)))
+    }
+
+    @Test fun commandsTheTerminalWrappedComeOutAsTheyWere() {
+        val words = listOf("git", "commit", "-m", "'fix", "the", "bug'", "&&", "rm", "-rf", "build", "docker", "run", "--rm", "-v", "/tmp/a:/b", "x", "-it")
+        for (seed in 1..2000) {
+            val random = kotlin.random.Random(seed)
+            val cols = random.nextInt(20, 57)
+            val command = List(random.nextInt(6, 25)) { words[random.nextInt(words.size)] }.joinToString(" ")
+            val rows = (command.length + cols - 1) / cols
+            if (rows < 2) continue
+            val emu = TerminalEmulator(cols, rows + 1).apply { feed(command) }
+            assertEquals("seed $seed", command, emu.oneLine(Cell(0, 0), Cell(rows - 1, cols - 1)))
+        }
+    }
+
+    @Test fun aWideGlyphThatDidntFitJoinsDirectly() {
+        // Eight columns inside the box: "abcdefg" left one, too few for 漢.
+        assertEquals("abcdefg漢字", screen("│ abcdefg  │", "│ 漢字     │", cols = 12).oneLine(Cell(0, 0), Cell(1, 11)))
+        // The last column left empty, as Claude's boxes do: 字 didn't fit in the one before it.
+        assertEquals("漢字漢字漢字", screen("漢字漢字", "漢字", cols = 10).oneLine(Cell(0, 0), Cell(1, 9)))
+        // With room for it, it was broken at a space.
+        assertEquals("漢字漢字 漢字", screen("漢字漢字", "漢字", cols = 12).oneLine(Cell(0, 0), Cell(1, 11)))
+    }
+
+    @Test fun aTreesBarIsTextAndABoxsIsABorder() {
+        assertEquals("│   ├── a.kt │   └── b.kt", screen("│   ├── a.kt", "│   └── b.kt", cols = 24).oneLine(Cell(0, 0), Cell(1, 23)))
+        assertEquals("a b", screen("╭──────╮", "│ a    │", "│ b    │", "╰──────╯", cols = 24).oneLine(Cell(1, 0), Cell(2, 23)))
+        assertEquals("a b", screen("─────", "│ a", "│ b", cols = 24).oneLine(Cell(1, 0), Cell(2, 23)))
+    }
+
+    @Test fun thePreviewShowsBothEndsOfALongLine() {
+        assertEquals("short", dev.herdroid.ui.terminal.oneLinePreview("short"))
+        val long = "a".repeat(100) + "MIDDLE" + "z".repeat(100)
+        assertEquals("a".repeat(70) + " … " + "z".repeat(70), dev.herdroid.ui.terminal.oneLinePreview(long))
+    }
 }

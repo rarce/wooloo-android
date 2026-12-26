@@ -370,10 +370,24 @@ class CoreSession(
         }
     }.conflate()
 
-    suspend fun read(terminal: String, lines: Int = 100): String = call("terminal.read", buildJsonObject {
+    suspend fun read(terminal: String, lines: Int = 100): String = readText(terminal, lines).text
+
+    /**
+     * The screen and [lines] of history above it, with what Core says of them. Beware: with lines > 0, Core reads a
+     * full-screen program's history by scrolling it ("stitched"), sending it wheel events; with 0 it never does.
+     */
+    suspend fun readText(terminal: String, lines: Int): CoreRead = call("terminal.read", buildJsonObject {
         put("terminal", terminal)
         put("lines", lines)
-    }, retryable = true).getValue("text").jsonPrimitive.content
+    }, retryable = true).let { result ->
+        fun field(name: String) = (result[name] as? JsonPrimitive)?.takeIf { it !is JsonNull }
+        CoreRead(
+            text = result.getValue("text").jsonPrimitive.content,
+            complete = field("complete")?.booleanOrNull,
+            how = field("how")?.contentOrNull,
+            why = field("why")?.contentOrNull,
+        )
+    }
 
     /** Pastes [text] and presses Enter: for a message or a command, not for keys. Refused while the program asks something. */
     suspend fun send(terminal: String, text: String) {
@@ -851,3 +865,10 @@ class CoreSession(
         (removed.terminals + hidden).toCollection(LinkedHashSet())
     }
 }
+
+/**
+ * What terminal.read gave: [complete] is false when part of what was asked for may be missing; [how] is "screen",
+ * "history" or "stitched" (a full-screen program read by scrolling it); [why] says why only the screen was read
+ * ("working", "blocked" or "error": a full-screen program isn't scrolled then). Null where Core didn't say.
+ */
+data class CoreRead(val text: String, val complete: Boolean?, val how: String?, val why: String?)

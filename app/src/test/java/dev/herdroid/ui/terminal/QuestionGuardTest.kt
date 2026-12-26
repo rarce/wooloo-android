@@ -98,6 +98,17 @@ class QuestionGuardTest {
         assertEquals("answered, but not yet gone", false, restarts(yesNo, yesNo, answered = 1))
     }
 
+    @Test fun answersBackInViewWaitAgainEvenIfAHalfDrawnFrameWasUpThen() {
+        show(yesNo)
+        time += 5_000
+        // The answers come back (a selection ended) while a frame caught the screen half redrawn.
+        show(prompt("Yes, and always", "No", asks = "Run rm?"))
+        guard.quiet()
+        time += 100
+        show(yesNo)
+        assertEquals("100 ms after they came back", false, guard.press())
+    }
+
     @Test fun aHalfDrawnFrameThatReadsAsAnotherQuestionChangesNothing() {
         show(yesNo)
         time += 5_000

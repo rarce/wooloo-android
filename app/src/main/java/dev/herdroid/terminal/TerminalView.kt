@@ -91,6 +91,9 @@ interface TerminalViewListener {
      */
     fun onInputDropped() {}
 
+    /** More input dropped after [onInputDropped], before [TerminalView.DROP_QUIET_MS] without any. */
+    fun onInputStillDropped() {}
+
     /** A drag that would have scrolled the pane, which it doesn't while a selection holds the screen. */
     fun onScrollHeld() {}
 
@@ -246,7 +249,7 @@ class TerminalView(
         val emu = held ?: return null
         val cell = pressedCell ?: return null
         return PressedSelection(emu.rowText(cell.row), emu.linkAt(cell.col, cell.row), emu.screenText(),
-            selection?.let { OneLine.text(emu, it) })
+            selection?.takeIf { it.start.row != it.end.row }?.let { SelectionCopy(emu, it) })
     }
 
     /** Selects the word at [col], [row] of the screen as it is now, which it then holds. */
@@ -317,6 +320,7 @@ class TerminalView(
             }
         }
         if (dropping && !cancels) {
+            listener.onInputStillDropped()
             keepDropping()
             return false
         }
@@ -1184,7 +1188,6 @@ class TerminalView(
                 draggedHandle != 0 -> { moveHandle(event.x - grabX, event.y - handleGrab); return true }
                 extending -> { extendWord(event.x, event.y); return true }
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> if (draggedHandle != 0 || extending) return true
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 extending = false
                 if (draggedHandle != 0) { draggedHandle = 0; return true }
