@@ -11,6 +11,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.compose.animation.core.animateFloatAsState
@@ -81,6 +82,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -162,6 +165,8 @@ import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.RemoteCommand
 import dev.herdroid.terminal.PerPrompt
 import dev.herdroid.terminal.PromptAsks
+import dev.herdroid.terminal.SelectionCopy
+import dev.herdroid.terminal.SelectionPlace
 import dev.herdroid.terminal.TerminalModel
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
@@ -205,6 +210,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 /**
@@ -325,11 +331,23 @@ private fun TerminalScreenContent(
     var readingTerminal by remember(controller) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var longPress by remember { mutableStateOf<PressedText?>(null) }
+    // Where the text selected on the terminal is, while a selection holds its screen.
+    var selection by remember(controller) { mutableStateOf<SelectionPlace?>(null) }
+    var history by remember(controller) { mutableStateOf(false) }
+    // Whether this pane is known to show its primary screen: then Core can read its history without scrolling it.
+    val onPrimaryScreen = { target: String ->
+        target == paneId && controller.painted &&
+            synchronized(controller.model.lock) { !controller.model.emulator.alternateScreen }
+    }
+    val fullScreen = { synchronized(controller.model.lock) { controller.model.emulator.alternateScreen } }
+    val selectionClipboard = remember(context) {
+        SelectionClipboard(context.getSystemService(android.content.ClipboardManager::class.java))
+    }
     var renaming by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
         controller.state is PaneState.Live && !controller.readOnly &&
-        !composer && !readingTerminal && !menu && longPress == null && !renaming && !closing && prompt == null
+        !composer && !readingTerminal && !history && !menu && longPress == null && !renaming && !closing && prompt == null
 
     // Keep the screen awake while watching a pane, if enabled.
     DisposableEffect(keepScreenOn) {
@@ -363,13 +381,27 @@ private fun TerminalScreenContent(
         }
     }
 
+    // One notice that input was dropped at a time: another comes only once it has gone.
+    // Up or on its way, from the moment it is asked for: input dropped and a tap on the answers in the same frame
+    // say it once.
+    val dropNoticeUp = remember { booleanArrayOf(false) }
+    fun showDropNotice() {
+        if (dropNoticeUp[0]) return
+        dropNoticeUp[0] = true
+        scope.launch {
+            try { snackbar.showReplyFailed(PromptChangedException().message.orEmpty()) } finally { dropNoticeUp[0] = false }
+        }
+    }
+
     fun copyRecentOutput(target: String) {
         scope.launch {
-            val result = connection.readPane(target)
+            val result = connection.readPaneText(target, RecentLines) { onPrimaryScreen(target) }
             if (target != paneId) return@launch
-            result.onSuccess { output ->
-                clipboard.setText(AnnotatedString(output))
-                if (Build.VERSION.SDK_INT < 33) snackbar.showSnackbar("Copied ${output.lines().size} lines")
+            result.onSuccess { read ->
+                clipboard.setText(AnnotatedString(read.text))
+                val screenOnly = screenOnlyNote(read, fullScreen())
+                if (screenOnly != null) snackbar.showSnackbar("Copied the screen. $screenOnly")
+                else if (Build.VERSION.SDK_INT < 33) snackbar.showSnackbar("Copied ${read.text.lines().size} lines")
             }.onFailure {
                 val action = snackbar.showSnackbar(
                     message = "Could not copy recent output: ${it.message}",
@@ -513,7 +545,20 @@ private fun TerminalScreenContent(
                                 }
                             }
                             override fun onReadScreen() { readingTerminal = true }
-                            override fun onLongPress(column: Int, row: Int) { longPress = controller.model.pressedAt(column, row) }
+                            override fun onSelection(place: SelectionPlace?) {
+                                // Answers back in view wait as for a new question, whatever came meanwhile.
+                                if (place == null) answerLock.guard.quiet()
+                                selection = place
+                            }
+                            override fun onInputDropped() = showDropNotice()
+                            // The notice again if it went while input is still being dropped.
+                            override fun onInputStillDropped() = showDropNotice()
+                            override fun onScrollHeld() {
+                                scope.launch {
+                                    snackbar.currentSnackbarData?.dismiss()
+                                    snackbar.showSnackbar("Selection holds the screen. Tap outside to scroll.")
+                                }
+                            }
                             override fun onFontSizeChanged(sp: Float) = app.preferences.setFontSize(sp)
                         }
                         // Re-report the grid so a freshly created controller (pane switch) opens its stream.
@@ -523,6 +568,7 @@ private fun TerminalScreenContent(
                         }
                     },
                     onRelease = { view ->
+                        selection = null
                         view.retainInputFocus = false
                         view.listener = null
                         if (terminalView === view) terminalView = null
@@ -535,7 +581,8 @@ private fun TerminalScreenContent(
                     onBack = onBack)
                 // Over the terminal, never beside it: their height follows what the pane shows, so if
                 // it resized the pane, an agent that folds its list to fit would loop forever.
-                if (answering) {
+                // Not over a held screen, which a question may have left: its space stays, so nothing moves.
+                if (answering && selection == null) {
                     QuickAnswersBar(
                         rowHeight, onHeight = { answersHeight = it }, asks = prompt.asks, uncovered = uncovered,
                     ) { oneRow ->
@@ -543,13 +590,39 @@ private fun TerminalScreenContent(
                             turn = agent?.stateChangeSeq?.takeIf { blocked },
                             current = { if (detectOptions) controller.promptOptions else PromptOptions() },
                             oneRow = oneRow,
-                            onChanged = {
-                                val notice = PromptChangedException().message.orEmpty()
-                                // Once for quick taps.
-                                if (snackbar.currentSnackbarData?.visuals?.message != notice) scope.launch { snackbar.showReplyFailed(notice) }
-                            },
+                            // Once for quick taps.
+                            onChanged = { showDropNotice() },
                             onAnswer = { controller.asAnswer { terminalView?.sendRaw(it) == true } })
                     }
+                }
+                selection?.let { place ->
+                    SelectionBar(
+                        place,
+                        onCopy = {
+                            val copy = terminalView?.selectionCopy()
+                            terminalView?.clearSelection()
+                            if (copy != null) {
+                                // The rows one line each at once; their breaks put right when the read comes, if
+                                // nothing was copied since.
+                                val plain = copy.text()
+                                val mark = selectionClipboard.put(plain)
+                                if (copy.couldJoin) scope.launch {
+                                    val text = copyText(copy) { lines -> connection.readPaneText(paneId, lines) { onPrimaryScreen(paneId) }.map { it.text } }
+                                    if (text != plain) selectionClipboard.replace(mark, text)
+                                }
+                            }
+                        },
+                        onMore = {
+                            val pressed = terminalView?.pressedText()
+                            terminalView?.clearSelection()
+                            pressed?.let { longPress = PressedText(it.line, it.link, it.screen, it.copy) }
+                        },
+                    )
+                    BackHandler { terminalView?.clearSelection() }
+                }
+                // A closed pane's screen is gone; one that reconnects keeps the held copy.
+                LaunchedEffect(controller.state is PaneState.Closed) {
+                    if (controller.state is PaneState.Closed) terminalView?.clearSelection()
                 }
                 // Over the top rows of the terminal: the switcher, quick answers, extra keys and the
                 // prompt at the bottom of the pane stay visible and usable.
@@ -579,7 +652,7 @@ private fun TerminalScreenContent(
                         ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
                     if (imeVisible) view.hideKeyboard() else view.showKeyboard()
                 },
-                onComposer = { composer = true },
+                onComposer = { terminalView?.clearSelection(); composer = true },
                 composerHighlighted = agent?.agentStatus == AgentStatus.BLOCKED,
                 inputMode = inputMode,
                 onInputModeChange = { mode ->
@@ -603,10 +676,17 @@ private fun TerminalScreenContent(
     ConnectionPrompts(connection, prompt)
     DiscardClosedPaneDrafts(connection, ComposerDrafts.shared)
 
+    if (history) {
+        TerminalHistoryDialog(
+            fullScreen = fullScreen,
+            load = { connection.readPaneText(paneId, HistoryLines) { onPrimaryScreen(paneId) } },
+            onDismiss = { history = false },
+        )
+    }
     if (readingTerminal) {
         TerminalTextDialog(
             model = controller.model,
-            loadHistory = { connection.readPane(paneId) },
+            loadHistory = { connection.readPaneText(paneId, RecentLines) { onPrimaryScreen(paneId) } },
             onDismiss = { readingTerminal = false },
         )
     }
@@ -681,7 +761,7 @@ private fun TerminalScreenContent(
         )
     }
 
-    longPress?.let { (line, link) ->
+    longPress?.let { (line, link, screen, selection) ->
         val sheetState = rememberModalBottomSheetState()
         val opening = rememberFinishOpening(sheetState) { longPress = null }
         ModalBottomSheet(onDismissRequest = opening.close, sheetState = sheetState) {
@@ -722,17 +802,55 @@ private fun TerminalScreenContent(
                         clipboard.setText(AnnotatedString(link))
                     }
                 }
+                if (selection != null) {
+                    // As drawn at once; once the pane's unwrapped text is read, with the terminal's own wraps exact.
+                    var oneLine by remember(selection) { mutableStateOf(selection.oneLine()) }
+                    // Exact only where every row ran on, by the terminal's marks or the read: otherwise a guess.
+                    var exact by remember(selection) { mutableStateOf(selection.exact()) }
+                    LaunchedEffect(selection) {
+                        if (!selection.couldJoin) return@LaunchedEffect
+                        val read = withTimeoutOrNull(CopyReadMillis) {
+                            connection.readPaneText(paneId, CopyReadLines) { onPrimaryScreen(paneId) }.getOrNull()
+                        }
+                        if (read != null) {
+                            oneLine = selection.oneLine(read.text)
+                            exact = selection.exact(read.text)
+                        }
+                    }
+                    oneLine?.let { text ->
+                        // What it copies, shown: the rule that joins the rows can be wrong for a command.
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                opening.close()
+                                clipboard.setText(AnnotatedString(text))
+                            },
+                            leadingContent = { Icon(Icons.Outlined.ContentCopy, null) },
+                            headlineContent = { Text("Copy as one line") },
+                            supportingContent = {
+                                // A guess is shown whole: a wrong join can be anywhere in it.
+                                if (exact) Text(oneLinePreview(text), fontFamily = Mono, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                                else Text(text, fontFamily = Mono, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        )
+                    }
+                }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy line") {
                     opening.close()
                     clipboard.setText(AnnotatedString(line))
                 }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy screen") {
                     opening.close()
-                    clipboard.setText(AnnotatedString(controller.model.screenText()))
+                    clipboard.setText(AnnotatedString(screen ?: controller.model.screenText()))
                 }
                 SheetItem(Icons.Outlined.ContentCopy, "Copy recent output (400 lines)") {
                     opening.close()
                     copyRecentOutput(paneId)
+                }
+                SheetItem(Icons.Outlined.ContentCopy, "Select from history") {
+                    opening.close()
+                    history = true
                 }
             }
         }
@@ -767,8 +885,31 @@ private fun TerminalScreenContent(
     }
 }
 
-/** The line and link under the finger, read when pressed: the screen can scroll on under the sheet. */
-private data class PressedText(val line: String, val link: String?)
+/**
+ * [copy]'s text. Where a row of it may have run on to the next, the pane's unwrapped text, from [read], says whether it
+ * did; one that fails, or takes longer than [CopyReadMillis], leaves the rows one line each.
+ */
+internal suspend fun copyText(copy: SelectionCopy, read: suspend (lines: Int) -> Result<String>): String {
+    if (!copy.couldJoin) return copy.text()
+    val text = withTimeoutOrNull(CopyReadMillis) { read(CopyReadLines).getOrNull() }
+    return copy.text(text)
+}
+
+internal const val CopyReadMillis = 1_000L
+/** What Copy recent output and Read recent output ask for. */
+private const val RecentLines = 400
+/** Enough for the screen and what scrolled it on since: Core counts the lines above the screen, classic all of them. */
+private const val CopyReadLines = 200
+
+/**
+ * The line and link under the finger, read when pressed: the screen can scroll on under the sheet. From a selection,
+ * also the [screen] it held.
+ */
+private data class PressedText(val line: String, val link: String?, val screen: String? = null, val copy: SelectionCopy? = null)
+
+/** [text] to show whole if short, else its start and its end, which a long command's mistakes are likeliest at. */
+internal fun oneLinePreview(text: String, keep: Int = 70): String =
+    if (text.length <= 2 * keep + 3) text else text.take(keep) + " … " + text.takeLast(keep)
 
 /** The line at [row] and the link at the cell, from the same frame. */
 private fun TerminalModel.pressedAt(column: Int, row: Int) = synchronized(lock) { PressedText(rowText(row), linkAt(column, row)) }

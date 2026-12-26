@@ -221,7 +221,7 @@ class TerminalPresentationTest {
             WoolooMobileTheme {
                 TerminalTextDialog(model, loadHistory = {
                     calls++
-                    if (calls == 1) Result.failure(Exception("Offline fixture")) else Result.success("older output")
+                    if (calls == 1) Result.failure(Exception("Offline fixture")) else Result.success(dev.herdroid.connection.PaneText("older output", 400))
                 }, onDismiss = { dismissed = true })
             }
         }

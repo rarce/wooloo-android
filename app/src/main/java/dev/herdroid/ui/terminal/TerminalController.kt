@@ -89,6 +89,15 @@ class TerminalController internal constructor(
 
     var state by mutableStateOf<PaneState>(PaneState.WaitingForLayout)
         private set
+
+    // When this stream started, then drew its first frame, in [System.nanoTime].
+    @Volatile private var liveAt = 0L
+
+    /**
+     * Live for long enough that its first paint is in: a program's switch to the alternate screen can come in a later
+     * frame of it than the first. Before then, what the pane shows isn't known.
+     */
+    val painted: Boolean get() = state == PaneState.Live && System.nanoTime() - liveAt >= PAINTED_MS * 1_000_000
     var readOnly by mutableStateOf(false)
         private set
     /** Watching because another client took control of the pane (not by the user's choice). */
@@ -220,6 +229,8 @@ class TerminalController internal constructor(
             waitForHost()
             return
         }
+        // A new stream, its first paint to come: also for a watcher's quiet reopen, which stays Live meanwhile.
+        liveAt = System.nanoTime()
         if (!quiet) state = PaneState.Opening
         val openingGeneration = generation
         streamJob = scope.launch {
@@ -266,6 +277,7 @@ class TerminalController internal constructor(
 
     private fun onLive() {
         recovering = false
+        liveAt = System.nanoTime()
         state = PaneState.Live
         // A stream that renders a frame and dies must still run out of retries: only a pane that
         // stays live earns them back. A quiet reopen counts as a new stream here too.
@@ -412,6 +424,7 @@ class TerminalController internal constructor(
         }
         val (options, place) = appearance.read(read.first, read.second, rows)
         model.prompt = place
+        model.promptRead = options.takeIf { it.options.isNotEmpty() || it.asks != null }
         foldedOptions = foldedOptions(rows)
         // Only publish a change, so Compose doesn't recompose on every frame.
         if (options != promptOptions) promptOptions = options
@@ -419,12 +432,16 @@ class TerminalController internal constructor(
 
     /** The agent's status in the last snapshot, with its sequence number: a new one can mean a new prompt. */
     fun agentStatus(status: AgentStatus?, seq: Long?) = synchronized(model.lock) {
-        if (appearance.status(status?.let { it to seq })) promptOptions = appearance.renumber(promptOptions)
+        if (appearance.status(status?.let { it to seq })) {
+            promptOptions = appearance.renumber(promptOptions)
+            model.promptRead = promptOptions.takeIf { it.options.isNotEmpty() || it.asks != null }
+        }
     }
 
     private companion object {
         const val OPEN_DEBOUNCE_MS = 150L
         const val STABLE_LIVE_MS = 5_000L
+        const val PAINTED_MS = 1_000L
         val RETRY_DELAYS_MS = longArrayOf(250, 1_000, 3_000)
     }
 

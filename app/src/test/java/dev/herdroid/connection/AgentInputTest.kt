@@ -99,8 +99,12 @@ class AgentInputTest {
                 }
             }
             var look: PaneLook? = null
+            asked.reset()
             val used = core(replies.toByteArray()).withPaneKeys("t1") { keys -> keys.look!!(50).map { look = it } }
             assertTrue("$used", used.isSuccess)
+            // However many rows the composer asks for, whatever the agent does: Core scrolls a full-screen program
+            // to read its history.
+            assertTrue(asked.toString(), "\"lines\":0" in asked.toString() && "\"lines\":50" !in asked.toString())
             assertEquals(state, listOf("the screen", 7L, state == "blocked", state == "working"), look!!.run { listOf(text, seq, blocked, working) })
         }
     }

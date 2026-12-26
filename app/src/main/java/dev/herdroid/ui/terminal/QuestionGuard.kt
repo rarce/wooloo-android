@@ -43,6 +43,16 @@ internal class QuestionGuard(private val now: () -> Long = SystemClock::uptimeMi
         return false
     }
 
+    /**
+     * The answers come back into view after being hidden (a selection held the screen): whatever question they are
+     * for, taps wait again as for a new one.
+     */
+    fun quiet() {
+        val time = now()
+        shown?.quietSince = time
+        before?.quietSince = time
+    }
+
     /** The answers on screen are those of [asked]. */
     fun show(asked: AskedQuestion) {
         val time = now()

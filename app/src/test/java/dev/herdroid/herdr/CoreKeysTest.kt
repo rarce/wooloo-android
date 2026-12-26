@@ -108,14 +108,15 @@ class CoreKeysTest {
     @Test(timeout = 20_000) fun aLastLookThenTheKeysThenCoreHasThem(): Unit = runBlocking {
         val hc = Hc()
         CoreSession(hc, "mobile").keys("t1") {
-            val look = it.look(50)
+            val look = it.look()
             assertEquals(listOf("the screen", 9L, true), listOf(look.text, look.turn, look.blocked))
             it.press("\u001b[B\u001b[B\r", answers = true)
         }
         assertEquals(listOf(
             // No size: the terminal keeps its own.
             """"terminal.attach","params":{"terminal":"t1","cols":0,"rows":0,"history":0,"observe":false,"resumed":true}}""",
-            """"terminal.read","params":{"terminal":"t1","lines":50}}""",
+            // The screen alone, never scrolled.
+            """"terminal.read","params":{"terminal":"t1","lines":0}}""",
             """"terminal.get","params":{"terminal":"t1"}}""",
             // With Enter, as typed: see answerKind.
             "1 credit", "0 \u001b[B\u001b[B\r", "2 ",
@@ -237,7 +238,7 @@ class CoreKeysTest {
         assertEquals("busy all along", true, tap(AgentStatus.WORKING, working, working).first)
     }
 
-    private fun CoreKeys.asPaneKeys() = PaneKeys({ lines -> runCatching { look(lines).let { PaneLook(it.text, it.turn, it.blocked, it.working) } } }) { input, answers ->
+    private fun CoreKeys.asPaneKeys() = PaneKeys({ _ -> runCatching { look().let { PaneLook(it.text, it.turn, it.blocked, it.working) } } }) { input, answers ->
         runCatching { press(input, answers) }
     }
 
@@ -273,7 +274,7 @@ class CoreKeysTest {
     }
 
     @Test(timeout = 20_000) fun withoutAFreshTurnTheAttachsCounts(): Unit = runBlocking {
-        suspend fun turn(hc: Hc) = CoreSession(hc, "mobile").keys("t1") { it.look(50).turn }
+        suspend fun turn(hc: Hc) = CoreSession(hc, "mobile").keys("t1") { it.look().turn }
         assertEquals(9L, turn(Hc(turnNow = null)))
         assertEquals(9L, turn(Hc(refuseGet = true)))
         assertEquals(10L, turn(Hc(turn = null, turnNow = 10)))

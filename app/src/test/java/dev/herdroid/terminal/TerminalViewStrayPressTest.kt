@@ -100,14 +100,17 @@ class TerminalViewStrayPressTest {
     }
 
     @Test fun norDoesALongPress() {
-        for ((count, expected) in listOf(false to emptyList(), true to listOf("long press"))) {
+        for (count in listOf(false, true)) {
             counts = count
             touch(MotionEvent.ACTION_DOWN, 200f to 300f)
             // Asked once, as it comes down.
             counts = !count
             idle(2_000)
             touch(MotionEvent.ACTION_UP, 200f to 300f)
-            assertEquals(expected, done)
+            // One that counts selects, which reaches nothing either.
+            assertEquals(count, view.selecting)
+            assertEquals(emptyList<String>(), done)
+            view.clearSelection()
         }
     }
 
