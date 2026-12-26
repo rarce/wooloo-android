@@ -57,6 +57,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -133,10 +134,10 @@ internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> 
     val latest by rememberUpdatedState(onChange)
     // An offer to undo is for what was there before: it would take this change back too.
     val change = remember(snackbar) { { to: TerminalKeys -> snackbar.currentSnackbarData?.dismiss(); latest(to) } }
-    val drag = remember(list) { KeyDrag(list) }
     val current by rememberUpdatedState(keys)
+    val drag = remember(list) { KeyDrag(list) { current } }
     // While one is dragged, in the order it would leave them.
-    val shown = drag.order ?: keys.shown
+    val shown = drag.moved(keys).shown
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -200,8 +201,8 @@ internal fun TerminalKeysEditor(keys: TerminalKeys, onChange: (TerminalKeys) -> 
                                 ),
                                 handle = Modifier.pointerInput(key.id) {
                                     detectVerticalDragGestures(
-                                        onDragStart = { drag.start(key.id, current.shown) },
-                                        onDragEnd = { drag.end(key.id)?.let { to -> current.move(key.id, to).takeIf { it != current }?.let(change) } },
+                                        onDragStart = { drag.start(key.id) },
+                                        onDragEnd = { drag.end(key.id)?.takeIf { it != current }?.let(change) },
                                         onDragCancel = { drag.end(key.id) },
                                     ) { pointer, by -> pointer.consume(); drag.by(key.id, by) }
                                 },
@@ -311,20 +312,23 @@ private fun KeyLine(
 
 /** A key of the list that follows the finger, the first of them. The others make room as it passes them. */
 @Stable
-private class KeyDrag(private val list: LazyListState) {
+private class KeyDrag(private val list: LazyListState, private val keys: () -> TerminalKeys) {
     var id by mutableStateOf<String?>(null)
         private set
-    var order by mutableStateOf<List<TerminalKey>?>(null)
-        private set
+    /** Its place by now. The keys may change meanwhile, so nothing else is kept of them. */
+    private var place by mutableIntStateOf(0)
     /** Where its top is, in the list's view. */
     private var top by mutableFloatStateOf(0f)
 
     private fun line(id: String?) = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }
 
-    fun start(id: String, keys: List<TerminalKey>) {
+    /** [keys] as the drag would leave them. */
+    fun moved(keys: TerminalKeys): TerminalKeys = id?.let { keys.move(it, place) } ?: keys
+
+    fun start(id: String) {
         if (this.id != null) return
         top = (line(id) ?: return).offset.toFloat()
-        order = keys
+        place = keys().shown.indexOfFirst { it.id == id }
         this.id = id
     }
 
@@ -334,19 +338,16 @@ private class KeyDrag(private val list: LazyListState) {
 
     fun translation(): Float = line(id)?.let { top - it.offset } ?: 0f
 
-    /** Its place, or null if it wasn't dragged. */
-    fun end(id: String): Int? {
+    /** The keys with [id] where it was dropped, or null if it wasn't dragged. */
+    fun end(id: String): TerminalKeys? {
         if (id != this.id) return null
         makeRoom()
-        val place = order?.indexOfFirst { it.id == id }
-        this.id = null
-        order = null
-        return place?.takeIf { it >= 0 }
+        return moved(keys()).also { this.id = null }
     }
 
     private fun makeRoom() {
-        val keys = order ?: return
         val own = line(id) ?: return
+        val keys = moved(keys()).shown
         val from = keys.indexOfFirst { it.id == id }
         // A line makes room once this one covers half of it. It lands where it was dropped, and lines of different heights don't take turns.
         val to = list.layoutInfo.visibleItemsInfo.mapNotNull { other ->
@@ -356,7 +357,7 @@ private class KeyDrag(private val list: LazyListState) {
         }.let { passed -> passed.filter { it > from }.maxOrNull() ?: passed.minOrNull() } ?: return
         // The list stays where it is, also when the first line in view is the one that moves.
         list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
-        order = keys.toMutableList().apply { add(to, removeAt(from)) }
+        place = to
     }
 
     /**

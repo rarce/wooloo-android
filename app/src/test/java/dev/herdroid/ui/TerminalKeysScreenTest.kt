@@ -127,6 +127,112 @@ class TerminalKeysScreenTest {
         assertEquals("and then it can", "right", ids()[6])
     }
 
+    /** Drags Esc one line down, does [change] with the finger still there, and lets go. */
+    private fun duringADrag(row: TerminalKeys, change: () -> Unit) {
+        keys = row
+        show()
+        val at = compose.onNodeWithTag("handle esc").fetchSemanticsNode().boundsInRoot.center
+        val line = with(compose.density) { 56.dp.toPx() }
+        val root = compose.onRoot()
+        fun frames(count: Int = 3) = repeat(count) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle() }
+        compose.mainClock.autoAdvance = false
+        root.performTouchInput { down(0, at); moveBy(0, Offset(0f, viewConfiguration.touchSlop)) }
+        repeat(4) { root.performTouchInput { moveBy(0, Offset(0f, line / 4)) }; frames(1) }
+        frames(30)
+        change()
+        frames(30)
+        // Every key once, wherever it is by now.
+        val lines = compose.onAllNodes(SemanticsMatcher("a handle") { it.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith("handle ") }).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag] }
+        assertEquals(lines.toSet().size, lines.size)
+        root.performTouchInput { up(0) }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("none lost, none twice", BuiltInKey.entries.toSet(), (keys.shown + keys.hidden).filterIsInstance<BuiltInKey>().toSet())
+        assertEquals(BuiltInKey.entries.size + keys.own.size, keys.shown.size + keys.hidden.size)
+    }
+
+    private fun only(count: Int) = BuiltInKey.entries.drop(count).fold(TerminalKeys()) { row, key -> row.hide(key.id) }
+
+    /** With a second finger, on a switch. */
+    private fun switch(name: String) {
+        val at = compose.onNodeWithContentDescription("Show $name").fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(1, at) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onRoot().performTouchInput { up(1) }
+        compose.mainClock.advanceTimeByFrame()
+        compose.waitForIdle()
+    }
+
+    private fun dragAgain() {
+        val before = ids()
+        drag(before[0], 1f)
+        assertEquals("the next drag works", listOf(before[1], before[0]), ids().take(2))
+    }
+
+    @Test fun anotherKeyIsHiddenDuringADrag() {
+        duringADrag(only(3)) { switch("Left arrow"); assertEquals(listOf("esc", "tab"), ids()) }
+        assertEquals(listOf("tab", "esc"), ids())
+        dragAgain()
+    }
+
+    @Test fun orOneOfSeven() {
+        duringADrag(only(7)) { switch("Left arrow") }
+        assertEquals(listOf("tab", "esc", "down", "up", "right", "enter"), ids())
+    }
+
+    @Test fun orTheOneAboveIt() {
+        duringADrag(only(7)) { switch("Tab") }
+        assertEquals("it stays under the finger", listOf("left", "esc", "down", "up", "right", "enter"), ids())
+        dragAgain()
+    }
+
+    @Test fun orTheDraggedOne() {
+        duringADrag(only(7)) { switch("Escape") }
+        assertEquals(listOf("tab", "left", "down", "up", "right", "enter"), ids())
+        dragAgain()
+    }
+
+    @Test fun aKeyIsShownDuringADrag() {
+        duringADrag(only(3)) { switch("Down arrow") }
+        assertEquals(listOf("tab", "esc", "left", "down"), ids())
+    }
+
+    private val withOwn = only(3).add(KeyPress(PressedKey.F5), "go").move("own-1", 1)
+
+    @Test fun theOriginalRowIsRestoredDuringADrag() {
+        duringADrag(withOwn) { compose.runOnUiThread { keys = keys.original() } }
+        assertEquals(listOf("go"), keys.hidden.map { it.label })
+        assertEquals(BuiltInKey.entries.map { it.id } - "esc", ids() - "esc")
+        // The notes on what was hidden go, and the lines move up under the finger.
+        assertTrue("${ids()}", ids().indexOf("esc") in 1..3)
+    }
+
+    @Test fun anOwnKeyIsDeletedDuringADrag() {
+        duringADrag(withOwn) { compose.runOnUiThread { keys = keys.delete(keys.own.single()) } }
+        assertEquals(setOf("esc", "tab", "left"), ids().toSet())
+        assertTrue(keys.own.isEmpty())
+        dragAgain()
+    }
+
+    @Test fun orEdited() {
+        duringADrag(withOwn) { compose.runOnUiThread { keys = keys.edit(keys.own.single(), KeyPress(PressedKey.F6), "new") } }
+        assertEquals(listOf("new", "Esc"), keys.shown.take(2).map { if (it is OwnKey) it.name else "Esc" })
+        assertEquals("F6", keys.own.single().press.title)
+        dragAgain()
+    }
+
+    /** Its screen takes the place of the list, and the drag with it. */
+    @Test fun orOpened() {
+        duringADrag(withOwn) {
+            line("go").performSemanticsAction(SemanticsActions.OnClick)
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithText("Edit key").assertExists()
+        }
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        dragAgain()
+    }
+
     @Test fun theListIsWhereItWasAfterEditingAKey() {
         keys = TerminalKeys().add(KeyPress(PressedKey.F5), "go")
         show()
