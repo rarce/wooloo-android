@@ -1175,6 +1175,14 @@ class QuickAnswersResizeTest {
         assertEquals(1, shown.size)
     }
 
+    /** The sheet closed as its space did, for this terminal. */
+    @Test fun boxesDroppedOnTheWayHereAreTold() {
+        show(BashPrompt)
+        compose.runOnUiThread { dev.herdroid.ui.session.PaneLines.of(connection).droppedTicks() }
+        settle(300)
+        compose.onAllNodes(hasText("Not all boxes were ticked: the sheet closed first.")).assertCountEquals(1)
+    }
+
     /** The finger is down on Submit as another box gets ticked. */
     @Test fun aSubmitRefusedAsTheBoxesChangedSaysSo() {
         fun form(vararg ticked: Int) = Prompt(listOf("─".repeat(40), " Which ones?"),
