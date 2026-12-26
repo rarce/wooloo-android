@@ -71,7 +71,7 @@ class ExtraKeysBarGestureTest {
             WoolooMobileTheme {
                 CompositionLocalProvider(LocalHapticFeedback provides haptics) {
                     ExtraKeysBar(modifiers, haptics = true,
-                        onSpecial = { sent += it.name }, onText = { sent += it }, onPaste = { sent += "paste" },
+                        onSpecial = { sent += it.name; takes }, onText = { sent += it }, onPaste = { sent += "paste" },
                         onToggleKeyboard = { sent += "keyboard" }, onComposer = { sent += "composer" },
                         composerHighlighted = false,
                         inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
@@ -84,7 +84,7 @@ class ExtraKeysBarGestureTest {
     }
 
     private var keys by mutableStateOf(TerminalKeys())
-    /** Whether the pane takes what an own key sends. */
+    /** Whether the pane takes what a key sends. */
     private var takes = true
 
     private fun withOwnKeys() {
@@ -124,6 +124,18 @@ class ExtraKeysBarGestureTest {
         compose.runOnIdle { takes = true; sent.clear() }
         key("word, Alt-Left").performTouchInput { click() }
         assertSent("\u001b[1;3D")
+    }
+
+    @Test fun aHeldArrowStopsOnceThePaneDoesNotTakeIt() {
+        show()
+        key("Left arrow").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { assertTrue("$sent", sent.size > 5); sent.clear(); takes = false }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.runOnIdle { takes = true }
+        compose.mainClock.advanceTimeBy(1_000)
+        key("Left arrow").performTouchInput { up() }
+        assertSent("LEFT")
     }
 
     @Test fun ownKeysAreOffWithTheOthers() {

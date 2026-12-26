@@ -640,7 +640,7 @@ private fun TerminalScreenContent(
             ExtraKeysBar(
                 modifiers = controller.modifiers,
                 haptics = haptics,
-                onSpecial = { key -> terminalView?.sendSpecial(key) },
+                onSpecial = { key -> terminalView?.sendSpecial(key) == true },
                 onText = { text -> terminalView?.sendText(text) },
                 keys = terminalKeys.shown,
                 onOwn = { input -> terminalView?.sendRaw(input) == true },

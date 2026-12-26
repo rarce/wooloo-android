@@ -110,7 +110,7 @@ import kotlinx.coroutines.delay
 fun ExtraKeysBar(
     modifiers: ModifierState,
     haptics: Boolean,
-    onSpecial: (SpecialKey) -> Unit,
+    onSpecial: (SpecialKey) -> Boolean,
     onText: (String) -> Unit,
     onPaste: () -> Unit,
     onToggleKeyboard: () -> Unit,
@@ -229,7 +229,10 @@ fun ExtraKeysBar(
                     is BuiltInKey -> {
                         val special = item.special
                         KeyButton(item.label, item.spoken, width = width, repeat = special != null && repeatsWhileHeld(special), enabled = inputEnabled,
-                            onTap = { buzz(); if (special != null) onSpecial(special) else item.text?.let(onText) })
+                            onPress = {
+                                buzz()
+                                if (special != null) onSpecial(special) else { item.text?.let(onText); true }
+                            })
                     }
                 }
             } }

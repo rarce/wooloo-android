@@ -227,7 +227,7 @@ private fun KeysPreview(keys: List<TerminalKey>) = WoolooMobileTheme(darkTheme =
     // Surface sets the color of what is on it, which is the app's theme's otherwise.
     Surface(Modifier.fillMaxWidth().testTag("preview").clearAndSetSemantics {}, color = MaterialTheme.colorScheme.surface) {
         ExtraKeysBar(
-            remember { ModifierState() }, haptics = false, onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+            remember { ModifierState() }, haptics = false, onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
             composerHighlighted = false, inputMode = TerminalInputMode.COMMAND, onInputModeChange = {},
             inputEnabled = false, keyboardEnabled = false, keys = keys, onEditKeys = {}, preview = true,
             modifier = Modifier.padding(vertical = 8.dp),

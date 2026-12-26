@@ -53,7 +53,7 @@ class ExtraKeysBarInputTest {
         compose.setContent {
             WoolooMobileTheme {
                 ExtraKeysBar(ModifierState(), false,
-                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {},
+                    onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {},
                     onComposer = { conversations++ }, composerHighlighted = false,
                     inputMode = inputMode.value, onInputModeChange = { inputMode.value = it },
                     modifier = Modifier.testTag("keys"))
@@ -85,7 +85,7 @@ class ExtraKeysBarInputTest {
         compose.setContent {
             WoolooMobileTheme {
                 ExtraKeysBar(ModifierState(), false,
-                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                     composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
                     modifier = Modifier.testTag("keys"), keys = first + BuiltInKey.ENTER, onEditKeys = { edits++ })
             }
@@ -104,7 +104,7 @@ class ExtraKeysBarInputTest {
         compose.setContent {
             WoolooMobileTheme {
                 ExtraKeysBar(ModifierState(), false,
-                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                     composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
                     inputEnabled = false, keys = emptyList(), onEditKeys = {})
             }
@@ -116,7 +116,7 @@ class ExtraKeysBarInputTest {
         compose.setContent {
             WoolooMobileTheme {
                 ExtraKeysBar(ModifierState(), false,
-                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                     composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
@@ -135,7 +135,7 @@ class ExtraKeysBarInputTest {
         compose.setContent {
             WoolooMobileTheme {
                 ExtraKeysBar(ModifierState(), false,
-                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                     composerHighlighted = false, inputMode = inputMode.value, onInputModeChange = { inputMode.value = it })
             }
         }
@@ -151,7 +151,7 @@ class ExtraKeysBarInputTest {
         compose.setContent {
             WoolooMobileTheme(darkTheme = true) {
                 ExtraKeysBar(modifiers, false,
-                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                     composerHighlighted = true, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
@@ -170,7 +170,7 @@ class ExtraKeysBarInputTest {
         compose.setContent {
             WoolooMobileTheme {
                 ExtraKeysBar(ModifierState(), false,
-                    onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                    onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                     composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }
         }
@@ -202,7 +202,7 @@ class ExtraKeysBarInputTest {
         compose.setContent {
             WoolooMobileTheme {
                 ExtraKeysBar(modifiers, false,
-                    onSpecial = {}, onText = { sent += it }, onPaste = {}, onToggleKeyboard = {},
+                    onSpecial = { true }, onText = { sent += it }, onPaste = {}, onToggleKeyboard = {},
                     onComposer = {}, composerHighlighted = false,
                     inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
             }

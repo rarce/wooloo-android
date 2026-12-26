@@ -1354,15 +1354,16 @@ class TerminalView(
         restoreInputFocus()
     }
 
-    fun sendSpecial(key: SpecialKey, shift: Boolean = false) {
-        if (!inputEnabled) return
+    fun sendSpecial(key: SpecialKey, shift: Boolean = false): Boolean {
+        if (!inputEnabled) return false
         resetInputContext()
         val (ctrl, alt, stickyShift) = modifiers.consume()
-        deliver(KeyEncoder.special(key,
+        val sent = deliver(KeyEncoder.special(key,
             ctrl || hardwareModifiers and KeyEvent.META_CTRL_ON != 0,
             alt || hardwareModifiers and KeyEvent.META_ALT_ON != 0,
             shift || stickyShift || hardwareModifiers and KeyEvent.META_SHIFT_ON != 0))
         restoreInputFocus()
+        return sent
     }
 
     /**
