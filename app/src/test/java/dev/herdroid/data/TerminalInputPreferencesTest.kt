@@ -50,4 +50,15 @@ class TerminalInputPreferencesTest {
         // A new process reads the saved preferences afresh: the pane's choice is gone.
         assertNull(UiPreferences(saved).paneInputMode("host-a", "w1:p1"))
     }
+
+    @Test fun theTerminalKeysAreSavedOnceTheyAreNotTheOriginalOnes() {
+        val prefs = saved("keys")
+        val own = TerminalKeys().add(KeyPress(PressedKey.R, ctrl = true), "find").hide("tab")
+        UiPreferences(prefs).setTerminalKeys(own)
+        assertEquals(own, UiPreferences(prefs).terminalKeys.value)
+        UiPreferences(prefs).setTerminalKeys(TerminalKeys())
+        assertEquals("for later versions to change", false, prefs.contains("terminal_keys"))
+        prefs.edit().putInt("terminal_keys", 3).commit()
+        assertEquals(TerminalKeys(), UiPreferences(prefs).terminalKeys.value)
+    }
 }

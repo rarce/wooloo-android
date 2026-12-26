@@ -232,7 +232,7 @@ class TerminalCritiqueTest {
                 WoolooMobileTheme(darkTheme = true) {
                     Box(Modifier.fillMaxWidth().testTag("screen")) {
                         ExtraKeysBar(ModifierState(), false,
-                            onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                            onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                             composerHighlighted = false, inputMode = TerminalInputMode.PROSE, onInputModeChange = {})
                     }
                 }

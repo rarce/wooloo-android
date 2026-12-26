@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit, onOpenHelp: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit, onOpenHelp: () -> Unit, onOpenKeys: () -> Unit = {}) {
     val context = LocalContext.current
     var document by remember { mutableStateOf<Pair<String, String>?>(null) }
     val scope = rememberCoroutineScope()
@@ -173,6 +173,13 @@ fun SettingsScreen(onBack: () -> Unit, onOpenDemo: (hostId: String) -> Unit, onO
                                 "The Cmd/Prose key changes one pane until the app restarts.")
                         }
                     },
+                )
+                SettingsDivider()
+                ListItem(
+                    colors = settingsItemColors(),
+                    modifier = Modifier.clickable(onClick = onOpenKeys),
+                    headlineContent = { Text("Terminal keys") },
+                    supportingContent = { Text("Reorder, hide or add keys under the terminal") },
                 )
                 SettingsDivider()
                 ListItem(

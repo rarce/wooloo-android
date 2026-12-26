@@ -21,12 +21,18 @@ import androidx.compose.ui.test.performTouchInput
 import dev.herdroid.WoolooMobileApp
 import dev.herdroid.connection.ConnectionStatus
 import dev.herdroid.connection.HerdrConnection
+import dev.herdroid.data.KeyPress
+import dev.herdroid.data.PressedKey
+import dev.herdroid.data.TerminalKeys
+import dev.herdroid.terminal.PromptAsks
+import dev.herdroid.terminal.PromptPlace
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
 import java.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -57,11 +63,82 @@ class KeysWhileOfflineTest {
         val pane = snapshot.panes.first { shell ->
             snapshot.agentFor(shell.paneId) == null && snapshot.panes.count { it.workspaceId == shell.workspaceId } > 1
         }.paneId
-        compose.setContent { TerminalScreen(host, pane, {}, {}, { _, _ -> }, {}) }
+        compose.setContent { TerminalScreen(host, pane, {}, {}, { _, _ -> }, {}, onEditKeys = { edits++ }) }
         untilLive()
     }
 
-    @After fun tearDown() = app.connections.disconnectAll()
+    private var edits = 0
+
+    @After fun tearDown() {
+        app.preferences.setTerminalKeys(TerminalKeys())
+        app.connections.disconnectAll()
+    }
+
+    @Test fun theUsersKeysGoToThePaneLikeTheOthers() {
+        app.preferences.setTerminalKeys(TerminalKeys().add(KeyPress(PressedKey.R, ctrl = true), "find").move("own-1", 0).hide("esc"))
+        compose.waitForIdle()
+        key("Escape").assertDoesNotExist()
+        val sent = mutableListOf<String>()
+        compose.runOnUiThread {
+            val listener = terminal().listener!!
+            terminal().listener = object : TerminalViewListener by listener {
+                override fun onInput(data: String) { sent += data }
+            }
+        }
+        key("find, Ctrl-R").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("\u0012"), sent)
+        key("Edit keys").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(1, edits)
+        drop()
+        key("find, Ctrl-R").assertIsNotEnabled()
+        key("Edit keys").assertIsEnabled()
+    }
+
+    /** Typed on a selection, keys are for the screen that it holds: none goes to a prompt that changed under it. */
+    @Test fun keysWithASelectionOnlyGoToThePromptItShows() {
+        app.preferences.setTerminalKeys(TerminalKeys().add(KeyPress(PressedKey.LEFT, ctrl = true), "word").move("own-1", 0))
+        compose.waitForIdle()
+        val sent = mutableListOf<String>()
+        var dropped = 0
+        compose.runOnUiThread {
+            val listener = terminal().listener!!
+            terminal().listener = object : TerminalViewListener by listener {
+                override fun onInput(data: String) { sent += data }
+                override fun onInputDropped() { dropped++ }
+            }
+        }
+        fun prompt(asks: String) = compose.runOnUiThread {
+            val model = terminal().model
+            synchronized(model.lock) { model.prompt = PromptPlace(0, PromptAsks(asks)) }
+        }
+        fun hold(name: String) {
+            key(name).performTouchInput { down(center) }
+            // The drop ends by itself once nothing more is typed, on Android's own clock.
+            repeat(20) { compose.mainClock.advanceTimeBy(100); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)) }
+            key(name).performTouchInput { up() }
+            compose.waitForIdle()
+        }
+        for ((name, bytes) in listOf("word, Ctrl-Left" to "\u001b[1;5D", "Left arrow" to "\u001b[D")) {
+            sent.clear(); dropped = 0
+            prompt("Proceed?")
+            compose.runOnUiThread { terminal().selectWordAt(0, 0); assertTrue(terminal().selecting) }
+            hold(name)
+            assertTrue("$name, the same prompt: $sent", sent.size > 3 && sent.all { it == bytes })
+            assertFalse(terminal().selecting)
+            sent.clear()
+            compose.runOnUiThread { terminal().selectWordAt(0, 0) }
+            prompt("Delete everything?")
+            hold(name)
+            assertEquals("$name, another prompt", emptyList<String>(), sent)
+            assertEquals("$name: told once", 1, dropped)
+            assertFalse(terminal().selecting)
+            key(name).performClick()
+            compose.waitForIdle()
+            assertEquals("$name, pressed again", listOf(bytes), sent)
+        }
+    }
 
     private fun key(name: String) = compose.onNodeWithContentDescription(name)
 

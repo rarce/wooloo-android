@@ -178,7 +178,7 @@ class ScreenshotsTest {
                     ExtraKeysBar(
                         modifiers = ModifierState().apply { ctrl = true },
                         haptics = false,
-                        onSpecial = {}, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
+                        onSpecial = { true }, onText = {}, onPaste = {}, onToggleKeyboard = {}, onComposer = {},
                         composerHighlighted = true,
                         inputMode = TerminalInputMode.PROSE, onInputModeChange = {},
                     )

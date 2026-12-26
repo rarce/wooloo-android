@@ -343,7 +343,8 @@ class TerminalViewSelectionTest {
     @Test fun inputForTheSamePromptEndsItAndIsSent() {
         prompt("Proceed?")
         val inputs = listOf<Pair<String, () -> Unit>>(
-            "\r" to { view.sendSpecial(SpecialKey.ENTER) },
+            "\r" to { assertTrue(view.sendSpecial(SpecialKey.ENTER)) },
+            "\u0012" to { assertTrue(view.sendRaw("\u0012")) },
             "1" to { view.sendText("1") },
             "a" to { view.onKeyDown(KeyEvent.KEYCODE_A, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)) },
             "\u001b[200~pasted\u001b[201~" to { view.sendPaste("pasted") },
@@ -369,7 +370,8 @@ class TerminalViewSelectionTest {
     @Test fun inputForAPromptThatChangedEndsItAndIsNotSent() {
         prompt("Proceed?")
         val inputs = listOf<() -> Unit>(
-            { view.sendSpecial(SpecialKey.ENTER) },
+            { assertFalse(view.sendSpecial(SpecialKey.ENTER)) },
+            { assertFalse(view.sendRaw("\u0012")) },
             { view.sendText("1") },
             { view.onKeyDown(KeyEvent.KEYCODE_A, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)) },
             { view.sendPaste("pasted") },

@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -40,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -80,7 +83,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.herdroid.data.BuiltInKey
+import dev.herdroid.data.OwnKey
 import dev.herdroid.data.TerminalInputMode
+import dev.herdroid.data.TerminalKey
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.herdroid.data.repeatsWhileHeld
 import dev.herdroid.terminal.ModifierState
 import dev.herdroid.terminal.SpecialKey
 import dev.herdroid.ui.theme.Mono
@@ -90,9 +99,9 @@ import kotlinx.coroutines.delay
  * The keys a phone keyboard lacks. Ctrl/Alt/Shift are sticky (tap = next key, double-tap = lock),
  * arrows auto-repeat while held, and the composer button opens the prompt sheet.
  *
- * esc, tab, the four arrows and Enter are always in view without scrolling, beside the pinned
+ * The first seven of [keys] (at first esc, tab, the four arrows and Enter) are always in view without scrolling, beside the pinned
  * keyboard and composer keys: on a screen narrower than nine 48 dp keys (432 dp) those nine share its
- * width, down to 40 dp each (360 dp), still 48 dp tall. The rest scroll after Enter.
+ * width, down to 40 dp each (360 dp), still 48 dp tall. The rest scroll after them.
  *
  * Without [inputEnabled] (watching a pane, or one that isn't live) the keys that write to it are disabled,
  * which also ends a held key's repeats and lets go of Ctrl, Alt and Shift; the row still scrolls and the
@@ -104,7 +113,7 @@ import kotlinx.coroutines.delay
 fun ExtraKeysBar(
     modifiers: ModifierState,
     haptics: Boolean,
-    onSpecial: (SpecialKey) -> Unit,
+    onSpecial: (SpecialKey) -> Boolean,
     onText: (String) -> Unit,
     onPaste: () -> Unit,
     onToggleKeyboard: () -> Unit,
@@ -117,6 +126,13 @@ fun ExtraKeysBar(
     inputEnabled: Boolean = true,
     keyboardEnabled: Boolean = true,
     opening: Boolean = false,
+    keys: List<TerminalKey> = BuiltInKey.entries,
+    /** An [OwnKey]'s press, with the modifiers that were on. False: it didn't go out, so a held key stops. */
+    onOwn: (String) -> Boolean = { false },
+    /** Null: the row has no way to where its keys are chosen. */
+    onEditKeys: (() -> Unit)? = null,
+    /** Only shows the keys, as they look in a live pane: they do nothing. */
+    preview: Boolean = false,
 ) {
     LaunchedEffect(modifiers, inputEnabled) { if (!inputEnabled) modifiers.release() }
     var lookedOn by remember { mutableStateOf(true) }
@@ -143,92 +159,93 @@ fun ExtraKeysBar(
     val haptic = LocalHapticFeedback.current
     fun buzz() { if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
-    CompositionLocalProvider(LocalKeepsLook provides (!inputEnabled && opening && lookedOn)) {
+    CompositionLocalProvider(LocalKeepsLook provides (preview || !inputEnabled && opening && lookedOn)) {
     BoxWithConstraints(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
-    val key = guaranteedKeyWidth(constraints.maxWidth, LocalDensity.current)
+    val share = guaranteedKeyWidth(constraints.maxWidth, LocalDensity.current)
     Row(
         Modifier
             .fillMaxWidth()
             // The last cap's own 2dp half-gap keeps it off the edge; no room for more when the keys share the width.
-            .padding(start = (maxWidth - key * GUARANTEED_KEYS).coerceIn(0.dp, 2.dp)),
+            .padding(start = (maxWidth - share * GUARANTEED_KEYS).coerceIn(0.dp, 2.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val keys = rememberScrollState()
-        val clear = with(LocalDensity.current) { (key * SCROLLING_GUARANTEED_KEYS).toPx() }
-        Row(Modifier.weight(1f).scrollFade(keys, clear).horizontalScroll(keys)) {
-            KeyButton("esc", "Escape", width = key, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.ESCAPE) })
-            KeyButton("tab", "Tab", width = key, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.TAB) })
-            // Arrows and Enter come right after esc and tab, all in view without scrolling.
-            KeyButton("←", "Left arrow", width = key, repeat = true, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.LEFT) })
-            KeyButton("↓", "Down arrow", width = key, repeat = true, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.DOWN) })
-            KeyButton("↑", "Up arrow", width = key, repeat = true, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.UP) })
-            KeyButton("→", "Right arrow", width = key, repeat = true, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.RIGHT) })
-            KeyButton("⏎", "Enter", width = key, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.ENTER) })
-            // Interrupt and paste are used far more than the modifiers and symbols after them.
-            KeyButton("^C", "Control C", enabled = inputEnabled, onTap = { buzz(); onText("\u0003") })
-            IconKey(Icons.Outlined.ContentPaste, "Paste", enabled = inputEnabled, onTap = { buzz(); onPaste() })
-            ModifierKey("ctrl", "Control", ctrl, ctrlLocked, inputEnabled,
-                onTap = {
-                    buzz(); onModifier()
-                    modifiers.ctrl = !modifiers.ctrl
-                    modifiers.ctrlLocked = false
-                    modifiers.onChange?.invoke()
-                },
-                onDoubleTap = {
-                    buzz(); onModifier()
-                    modifiers.ctrl = true
-                    modifiers.ctrlLocked = true
-                    modifiers.onChange?.invoke()
-                },
-            )
-            ModifierKey("shift", "Shift", shift, shiftLocked, inputEnabled,
-                onTap = {
-                    buzz(); onModifier()
-                    modifiers.shift = !modifiers.shift
-                    modifiers.shiftLocked = false
-                    modifiers.onChange?.invoke()
-                },
-                onDoubleTap = {
-                    buzz(); onModifier()
-                    modifiers.shift = true
-                    modifiers.shiftLocked = true
-                    modifiers.onChange?.invoke()
-                },
-            )
-            ModifierKey("alt", "Alt", alt, altLocked, inputEnabled,
-                onTap = {
-                    buzz(); onModifier()
-                    modifiers.alt = !modifiers.alt
-                    modifiers.altLocked = false
-                    modifiers.onChange?.invoke()
-                },
-                onDoubleTap = {
-                    buzz(); onModifier()
-                    modifiers.alt = true
-                    modifiers.altLocked = true
-                    modifiers.onChange?.invoke()
-                },
-            )
-            listOf("/" to "Slash", "|" to "Pipe", "-" to "Hyphen", "~" to "Tilde",
-                "_" to "Underscore", ":" to "Colon").forEach { (symbol, description) ->
-                KeyButton(symbol, description, enabled = inputEnabled, onTap = { buzz(); onText(symbol) })
-            }
-            KeyButton("home", "Home", enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.HOME) })
-            KeyButton("end", "End", enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.END) })
-            KeyButton("pgup", "Page up", repeat = true, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.PAGE_UP) })
-            KeyButton("pgdn", "Page down", repeat = true, enabled = inputEnabled, onTap = { buzz(); onSpecial(SpecialKey.PAGE_DOWN) })
-            // Set once and rarely changed, so it scrolls: the fixed tail stays two keys wide and the
-            // row shows esc, tab and all four arrows on a phone. Images attach from the composer.
-            InputModeTooltip { InputModeKey(inputMode) { next ->
-                buzz()
-                onInputModeChange(next)
+        val scroll = rememberScrollState()
+        val clear = with(LocalDensity.current) { (share * minOf(keys.size, SCROLLING_GUARANTEED_KEYS)).toPx() }
+        Row(Modifier.weight(1f).scrollFade(scroll, clear).horizontalScroll(scroll)) {
+            keys.forEachIndexed { place, item -> key(item.id) {
+                // The first ones share the width, whichever they are.
+                val width = share.takeIf { place < SCROLLING_GUARANTEED_KEYS }
+                when (item) {
+                    BuiltInKey.PASTE -> IconKey(Icons.Outlined.ContentPaste, item.spoken, width = width, enabled = inputEnabled, onTap = { buzz(); onPaste() })
+                    BuiltInKey.CTRL -> ModifierKey(item.label, item.spoken, ctrl, ctrlLocked, inputEnabled, width,
+                        onTap = {
+                            buzz(); onModifier()
+                            modifiers.ctrl = !modifiers.ctrl
+                            modifiers.ctrlLocked = false
+                            modifiers.onChange?.invoke()
+                        },
+                        onDoubleTap = {
+                            buzz(); onModifier()
+                            modifiers.ctrl = true
+                            modifiers.ctrlLocked = true
+                            modifiers.onChange?.invoke()
+                        },
+                    )
+                    BuiltInKey.SHIFT -> ModifierKey(item.label, item.spoken, shift, shiftLocked, inputEnabled, width,
+                        onTap = {
+                            buzz(); onModifier()
+                            modifiers.shift = !modifiers.shift
+                            modifiers.shiftLocked = false
+                            modifiers.onChange?.invoke()
+                        },
+                        onDoubleTap = {
+                            buzz(); onModifier()
+                            modifiers.shift = true
+                            modifiers.shiftLocked = true
+                            modifiers.onChange?.invoke()
+                        },
+                    )
+                    BuiltInKey.ALT -> ModifierKey(item.label, item.spoken, alt, altLocked, inputEnabled, width,
+                        onTap = {
+                            buzz(); onModifier()
+                            modifiers.alt = !modifiers.alt
+                            modifiers.altLocked = false
+                            modifiers.onChange?.invoke()
+                        },
+                        onDoubleTap = {
+                            buzz(); onModifier()
+                            modifiers.alt = true
+                            modifiers.altLocked = true
+                            modifiers.onChange?.invoke()
+                        },
+                    )
+                    // Images attach from the composer.
+                    BuiltInKey.INPUT_MODE -> InputModeTooltip { InputModeKey(inputMode, width) { next ->
+                        buzz()
+                        onInputModeChange(next)
+                    } }
+                    is OwnKey -> KeyButton(item.label, item.spoken, width = width, repeat = item.press.repeats, enabled = inputEnabled, onPress = {
+                        buzz()
+                        val (withCtrl, withAlt, withShift) = modifiers.consume()
+                        onOwn(item.press.encoded(withCtrl, withAlt, withShift))
+                    })
+                    is BuiltInKey -> {
+                        val special = item.special
+                        KeyButton(item.label, item.spoken, width = width, repeat = special != null && repeatsWhileHeld(special), enabled = inputEnabled,
+                            onPress = {
+                                buzz()
+                                if (special != null) onSpecial(special) else { item.text?.let(onText); true }
+                            })
+                    }
+                }
             } }
+            if (onEditKeys != null) IconKey(Icons.Outlined.Edit, "Edit keys", onTap = { buzz(); onEditKeys() })
         }
-        IconKey(Icons.Outlined.Keyboard, "Toggle keyboard", width = key, enabled = keyboardEnabled, onTap = onToggleKeyboard)
+        IconKey(Icons.Outlined.Keyboard, "Toggle keyboard", width = share, enabled = keyboardEnabled, onTap = onToggleKeyboard)
         IconKey(
             Icons.AutoMirrored.Outlined.Chat,
             "Compose prompt",
-            width = key,
+            width = share,
             highlighted = composerHighlighted,
             onTap = { buzz(); onComposer() },
         )
@@ -250,8 +267,8 @@ private val LocalKeepsLook = compositionLocalOf { false }
 /** Longer than a pane takes to open on an ordinary connection. */
 internal const val OPENING_LOOK_MS = 600L
 
-/** esc, tab, four arrows and Enter: the keys in view without scrolling. */
-private const val SCROLLING_GUARANTEED_KEYS = 7
+/** At first esc, tab, four arrows and Enter: the keys in view without scrolling. */
+internal const val SCROLLING_GUARANTEED_KEYS = 7
 
 /** Those and the pinned keyboard and composer keys. */
 internal const val GUARANTEED_KEYS = SCROLLING_GUARANTEED_KEYS + 2
@@ -273,8 +290,7 @@ internal val MinGuaranteedKeyWidth = 40.dp
  * These are glyphs, never ellipsized or clipped.
  */
 @Composable
-private fun glyphStyle(label: String, room: Dp): TextStyle {
-    val base = MaterialTheme.typography.labelLarge.copy(fontFamily = Mono)
+private fun glyphStyle(label: String, room: Dp, base: TextStyle = MaterialTheme.typography.labelLarge.copy(fontFamily = Mono)): TextStyle {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     return remember(label, room, base, density) {
@@ -290,12 +306,12 @@ private fun glyphStyle(label: String, room: Dp): TextStyle {
 }
 
 @Composable
-private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) -> Unit) {
+private fun InputModeKey(mode: TerminalInputMode, width: Dp?, onSelect: (TerminalInputMode) -> Unit) {
     val command = mode == TerminalInputMode.COMMAND
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .keySize(width)
             .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button, onClickLabel = if (command) "Use prose mode in this pane" else "Use command mode in this pane") {
                 onSelect(if (command) TerminalInputMode.PROSE else TerminalInputMode.COMMAND)
@@ -307,17 +323,20 @@ private fun InputModeKey(mode: TerminalInputMode, onSelect: (TerminalInputMode) 
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.padding(horizontal = 2.dp).heightIn(min = 38.dp).widthIn(min = 44.dp)
+            Modifier.padding(horizontal = KeyCapInset).heightIn(min = 38.dp).widthIn(min = width?.let { it - KeyCapInset * 2 } ?: 44.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (command) colors.primaryContainer else colors.surfaceContainerHighest)
-                .padding(horizontal = 5.dp),
+                .padding(horizontal = if (width == null) 5.dp else 1.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val label = if (command) "Cmd" else "Prose"
             Text(
-                if (command) "Cmd" else "Prose",
+                label,
                 Modifier.clearAndSetSemantics { },
                 color = if (command) colors.onPrimaryContainer else colors.onSurface,
-                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                softWrap = false,
+                style = MaterialTheme.typography.labelMedium.let { if (width == null) it else glyphStyle(label, width - KeyCapInset * 2 - 2.dp, it) },
             )
         }
     }
@@ -331,9 +350,12 @@ private fun KeyButton(
     width: Dp? = null,
     repeat: Boolean = false,
     enabled: Boolean = true,
-    onTap: () -> Unit,
+    onTap: () -> Unit = {},
+    /** [onTap], telling whether a held key goes on. */
+    onPress: () -> Boolean = { onTap(); true },
 ) {
-    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnPress by rememberUpdatedState(onPress)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var pressed by remember { mutableStateOf(false) }
     Box(
         Modifier
@@ -341,11 +363,13 @@ private fun KeyButton(
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = description
-                if (enabled) onClick { currentOnTap(); true } else disabled()
+                if (enabled) onClick { currentOnPress(); true } else disabled()
             }
             .then(
                 if (enabled) Modifier.pointerInput(repeat) {
-                    detectKeyGestures(repeat, onPressed = { pressed = it }, onTap = { currentOnTap() })
+                    detectKeyGestures(repeat, onPressed = { pressed = it }, onTap = { currentOnPress() },
+                        // Not once the app or another screen came over the row, whose finger may still be down.
+                        mayGoOn = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) })
                 } else Modifier,
             ),
         contentAlignment = Alignment.Center,
@@ -369,6 +393,7 @@ private fun ModifierKey(
     active: Boolean,
     locked: Boolean,
     enabled: Boolean,
+    width: Dp?,
     onTap: () -> Unit,
     onDoubleTap: () -> Unit,
 ) {
@@ -377,7 +402,7 @@ private fun ModifierKey(
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
     Box(
         Modifier
-            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .keySize(width)
             .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = spokenName
@@ -394,7 +419,7 @@ private fun ModifierKey(
             }
             .then(
                 if (enabled) Modifier.pointerInput(Unit) {
-                    detectKeyGestures(onTap = { currentOnTap() }, onDoubleTap = { currentOnDoubleTap() })
+                    detectKeyGestures(onTap = { currentOnTap(); true }, onDoubleTap = { currentOnDoubleTap() })
                 } else Modifier,
             ),
         contentAlignment = Alignment.Center,
@@ -404,18 +429,21 @@ private fun ModifierKey(
             active -> colors.primaryContainer
             else -> colors.surfaceContainerHighest
         }
-        KeyCap(background, minWidth = 46.dp, enabled) {
+        val padding = if (width == null) 7.dp else 2.dp
+        KeyCap(background, minWidth = width?.let { it - KeyCapInset * 2 } ?: 46.dp, enabled) {
             Text(
                 label,
-                modifier = Modifier.padding(horizontal = 7.dp),
-                fontFamily = Mono,
+                modifier = Modifier.padding(horizontal = padding),
+                maxLines = 1,
+                softWrap = false,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                 color = when {
                     locked -> colors.onPrimary
                     active -> colors.onPrimaryContainer
                     else -> colors.onSurface
                 },
-                style = MaterialTheme.typography.labelLarge,
+                style = if (width == null) MaterialTheme.typography.labelLarge.copy(fontFamily = Mono)
+                else glyphStyle(label, width - KeyCapInset * 2 - padding * 2),
             )
         }
     }
@@ -440,7 +468,7 @@ private fun IconKey(
                 if (enabled) onClick { currentOnTap(); true } else disabled()
             }
             .then(
-                if (enabled) Modifier.pointerInput(Unit) { detectKeyGestures(onTap = { currentOnTap() }) }
+                if (enabled) Modifier.pointerInput(Unit) { detectKeyGestures(onTap = { currentOnTap(); true }) }
                 else Modifier,
             ),
         contentAlignment = Alignment.Center,
@@ -453,9 +481,9 @@ private fun IconKey(
     }
 }
 
-/** A key's whole touch box: [width] exactly, or at least 48 dp, and at least 48 dp tall. */
+/** A key's whole touch box: [width] exactly, or at least 48 dp, and 48 dp tall whatever its name draws: the row's height is the pane's. */
 private fun Modifier.keySize(width: Dp?): Modifier =
-    if (width == null) sizeIn(minWidth = 48.dp, minHeight = 48.dp) else width(width).heightIn(min = 48.dp)
+    (if (width == null) widthIn(min = 48.dp) else width(width)).height(48.dp)
 
 /** Each adjacent touch box owns half the visible gap between caps. */
 private val KeyCapInset = 2.dp
@@ -476,33 +504,35 @@ private fun KeyCap(background: Color, minWidth: Dp, enabled: Boolean, content: @
 /**
  * A key acts when the finger lifts, so a scroll that starts on it sends nothing. With [repeat], a
  * held key acts after [REPEAT_DELAY_MS] and then every [REPEAT_INTERVAL_MS], and its release adds
- * nothing. The first tap of a double tap acts at once, without waiting for a second: [onDoubleTap]
+ * nothing. Once [onTap] tells that it didn't act, the hold is over. The first tap of a double tap acts at once, without waiting for a second: [onDoubleTap]
  * replaces only the second tap.
  */
 private suspend fun PointerInputScope.detectKeyGestures(
     repeat: Boolean = false,
     onPressed: (Boolean) -> Unit = {},
-    onTap: () -> Unit,
+    onTap: () -> Boolean,
     onDoubleTap: (() -> Unit)? = null,
+    mayGoOn: () -> Boolean = { true },
 ) {
     var lastTapUp: Long? = null
     awaitEachGesture {
         val down = awaitFirstDown()
         down.consume()
         var repeated = false
+        var goesOn = true
         var up: PointerInputChange? = null
         onPressed(true)
         try {
             var waiting = true
             while (waiting) {
                 try {
-                    up = if (repeat) {
+                    up = if (repeat && goesOn) {
                         withTimeout(if (repeated) REPEAT_INTERVAL_MS else REPEAT_DELAY_MS) { awaitRelease(down.id) }
                     } else awaitRelease(down.id)
                     waiting = false
                 } catch (_: PointerEventTimeoutCancellationException) {
                     repeated = true
-                    onTap()
+                    goesOn = mayGoOn() && onTap()
                 }
             }
         } finally {
