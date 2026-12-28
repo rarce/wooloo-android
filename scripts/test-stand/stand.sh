@@ -6,9 +6,10 @@
 #   stand.sh core|classic screen        the end of the agent's screen
 #   stand.sh core|classic ran           whether the bash prompt's command ran
 #   stand.sh core run quiz|flip         a scripted agent, see quiz.py and flip.py; its log: stand.sh core log quiz|flip
+#   stand.sh core run image             draws an image for each Enter, see image.py
 #   stand.sh core|classic stop
 IMG=wooloo-test-stand; D=$(cd "$(dirname "$0")" && pwd)
-usage() { sed -n 2,9p "$0"; exit 1; }
+usage() { sed -n 2,10p "$0"; exit 1; }
 [ "$1" = build ] && exec docker build -t $IMG "$D"
 M=$1; C=$IMG-$M
 u() { docker exec -u tester -e LANG=C.UTF-8 -e HC_SESSION=qa -w /tmp "$C" "$@"; }

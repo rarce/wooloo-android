@@ -163,6 +163,7 @@ import dev.herdroid.herdr.PaneLayoutSnapshot
 import dev.herdroid.herdr.SessionSnapshot
 import dev.herdroid.herdr.TabInfo
 import dev.herdroid.herdr.RemoteCommand
+import dev.herdroid.terminal.KittyImage
 import dev.herdroid.terminal.PerPrompt
 import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.terminal.SelectionCopy
@@ -337,6 +338,8 @@ private fun TerminalScreenContent(
     // Where the text selected on the terminal is, while a selection holds its screen.
     var selection by remember(controller) { mutableStateOf<SelectionPlace?>(null) }
     var history by remember(controller) { mutableStateOf(false) }
+    // The terminal's image shown large, which stays while the pane goes on.
+    var viewedImage by remember(controller) { mutableStateOf<KittyImage?>(null) }
     // Whether this pane is known to show its primary screen: then Core can read its history without scrolling it.
     val onPrimaryScreen = { target: String ->
         target == paneId && controller.painted &&
@@ -350,7 +353,7 @@ private fun TerminalScreenContent(
     var closing by remember { mutableStateOf(false) }
     val retainInputFocus = lifecycleState == Lifecycle.State.RESUMED &&
         controller.state is PaneState.Live && !controller.readOnly &&
-        !composer && !readingTerminal && !history && !menu && longPress == null && !renaming && !closing && prompt == null
+        !composer && !readingTerminal && !history && viewedImage == null && !menu && longPress == null && !renaming && !closing && prompt == null
 
     // Keep the screen awake while watching a pane, if enabled.
     DisposableEffect(keepScreenOn) {
@@ -535,14 +538,18 @@ private fun TerminalScreenContent(
                                 controller.scroll(up, lines, column, row)
                             // A link read when the tap came, so the sheet shows the one that left the keyboard as it was.
                             private var tappedLink: PressedText? = null
+                            private var tappedImage: KittyImage? = null
                             override fun tapOpensOwn(column: Int, row: Int): Boolean {
                                 tappedLink = controller.model.pressedAt(column, row).takeIf { it.link != null }
-                                return tappedLink != null
+                                tappedImage = if (tappedLink == null) controller.model.imageAt(column, row) else null
+                                return tappedLink != null || tappedImage != null
                             }
                             override fun onTap(column: Int, row: Int) {
                                 val link = tappedLink ?: controller.model.pressedAt(column, row).takeIf { it.link != null }
+                                val image = tappedImage
                                 tappedLink = null
-                                if (link != null) longPress = link else {
+                                tappedImage = null
+                                if (link != null) longPress = link else if (image != null) viewedImage = image else {
                                     answerLock.inputSent(controller.promptOptions) // a click can move the focus
                                     controller.tap(column, row)
                                 }
@@ -689,6 +696,7 @@ private fun TerminalScreenContent(
             onDismiss = { history = false },
         )
     }
+    viewedImage?.let { TerminalImageDialog(it, onDismiss = { viewedImage = null }) }
     if (readingTerminal) {
         TerminalTextDialog(
             model = controller.model,

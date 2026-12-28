@@ -24,4 +24,6 @@ everything for about 20 s at a time, which looks like a fault in the app.
 - `quiz.py` asks a new question after each answer, or for each line added to `/tmp/quiz.cmd`.
 - `flip.py` shows a "(y/n)" question, or none, for each `blocked` or `idle` line added to `/tmp/flip.cmd`.
 
-Both log what reaches them, with times: `stand.sh core log quiz`.
+`stand.sh core run image` starts `image.py`, which draws an image in a box for each Enter typed in its terminal.
+
+Both agents log what reaches them, with times: `stand.sh core log quiz`.

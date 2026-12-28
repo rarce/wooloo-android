@@ -35,6 +35,31 @@ data class ImageRun(
     val rows: Int,
 )
 
+/** A terminal's images and the (cols, rows) of their virtual placements, by image id. */
+class KittySnapshot(val images: List<KittyImage>, val placements: Map<Int, Pair<Int, Int>>) {
+    val bytes: Long get() = images.sumOf { it.data.size.toLong() }
+}
+
+/**
+ * The images of panes that were left, by pane, to show them again on return: herdr-core paints a terminal without
+ * them. In memory only; the panes left longest ago go first past [maxBytes]. Images that arrive while the pane isn't
+ * open are not here.
+ */
+class KeptImages(private val maxBytes: Long = 32L * 1024 * 1024) {
+    private val panes = LinkedHashMap<String, KittySnapshot>()
+
+    @Synchronized fun take(paneId: String): KittySnapshot? = panes.remove(paneId)
+
+    @Synchronized fun keep(paneId: String, images: KittySnapshot) {
+        panes.remove(paneId)
+        if (images.images.isEmpty() || images.bytes > maxBytes) return
+        panes[paneId] = images
+        val eldest = panes.values.iterator()
+        var total = panes.values.sumOf { it.bytes }
+        while (total > maxBytes) { total -= eldest.next().bytes; eldest.remove() }
+    }
+}
+
 /** Where to draw part of an image: [src] in image pixels, [dst] relative to the run's first cell. */
 class ImageSlice(
     val srcLeft: Float, val srcTop: Float, val srcRight: Float, val srcBottom: Float,
@@ -71,10 +96,20 @@ class KittyGraphics {
     fun image(id: Int): KittyImage? = images[id]
     fun placement(id: Int): Pair<Int, Int>? = placements[id]
 
-    fun clear() {
-        if (images.isEmpty() && placements.isEmpty() && pendingKeys == null) return
-        images.clear(); placements.clear(); storedBytes = 0
-        pendingKeys = null; pendingPayload.reset()
+    /**
+     * The screen was reset, by the program or because a stream starts to paint it anew. Only an unfinished
+     * transmission goes: the images stay, unseen without cells that show them, because herdr-core's paint of a
+     * terminal brings those cells back but not their images (herdr-core#234). [MAX_STORED] bounds them.
+     */
+    fun screenReset() { pendingKeys = null; pendingPayload.reset() }
+
+    /** The images and virtual placements as they are now, oldest first, to [restore] in another terminal. */
+    fun snapshot(): KittySnapshot = KittySnapshot(images.values.toList(), HashMap(placements))
+
+    /** Takes [from]'s images, for a terminal that has none yet. */
+    fun restore(from: KittySnapshot) {
+        from.images.forEach(::store)
+        placements.putAll(from.placements)
         generation++
     }
 

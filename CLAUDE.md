@@ -92,6 +92,9 @@ lint/format tooling configured beyond `kotlin.code.style=official`. Dependencies
 ### Terminal rendering (`terminal/`, `ui/terminal/`)
 
 - `TerminalEmulator` parses ANSI from frames into a cell grid (`TerminalModel`); `CharWidth` handles wide chars.
+- `KittyGraphics` holds the images programs show over placeholder cells; a tap on one opens `TerminalImageDialog`.
+  herdr-core's paint on attach brings the cells but not the images (herdr-core#234), so a screen reset keeps them and
+  `HerdrConnection.keptImages` keeps those of panes that were left.
 - `TerminalView` is a Canvas renderer plus the IME bridge (turns keyboard composition into keystrokes) and
   gestures (scroll → herdr scrollback, pinch → resize remote pane, tap → mouse click).
 - `KeyEncoder` maps keys/modifiers to terminal byte sequences. `TerminalController` ties a `TerminalStream`

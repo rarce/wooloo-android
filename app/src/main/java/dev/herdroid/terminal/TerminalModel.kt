@@ -97,6 +97,7 @@ class TerminalModel {
 
     fun screenText(): String = synchronized(lock) { emulator.screenText() }
     fun linkAt(x: Int, y: Int): String? = synchronized(lock) { emulator.linkAt(x, y) }
+    fun imageAt(x: Int, y: Int): KittyImage? = synchronized(lock) { emulator.imageAt(x, y) }
     fun rowText(y: Int): String = synchronized(lock) {
         if (y in 0 until emulator.rows) emulator.rowText(y) else ""
     }

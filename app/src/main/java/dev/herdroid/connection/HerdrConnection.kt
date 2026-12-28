@@ -10,6 +10,7 @@ import dev.herdroid.data.Transport
 import dev.herdroid.data.RemoteContextKey
 import dev.herdroid.data.remoteContextKey
 import dev.herdroid.herdr.AgentAskingException
+import dev.herdroid.terminal.KeptImages
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.DirListing
@@ -135,6 +136,9 @@ class HerdrConnection(
 
     private val _status = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Idle)
     val status: StateFlow<ConnectionStatus> = _status.asStateFlow()
+
+    /** Images of terminals that were open, for when they are opened again. */
+    val keptImages = KeptImages()
 
     private val _core = MutableStateFlow<CoreSession?>(null)
     val core = _core.asStateFlow()

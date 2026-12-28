@@ -120,15 +120,73 @@ class KittyGraphicsTest {
         assertNull(emu.graphics.image(6))
     }
 
-    @Test fun deleteAndResetDropImages() {
+    @Test fun deletedImagesGo() {
         val emu = TerminalEmulator(10, 2)
         val data = Base64.getEncoder().encodeToString(png(8, 8))
         emu.feed("\u001b_Ga=T,U=1,q=2,f=100,i=1;$data\u001b\\\u001b_Ga=T,U=1,q=2,f=100,i=2;$data\u001b\\")
         emu.feed("\u001b_Ga=d,d=I,i=1\u001b\\")
         assertNull(emu.graphics.image(1))
         assertNotNull(emu.graphics.image(2))
+    }
+
+    /** herdr-core paints a terminal anew, on every attach, with a reset and the placeholder cells but not the images. */
+    @Test fun aNewPaintShowsTheImagesItDoesNotBring() {
+        val emu = TerminalEmulator(10, 2)
+        val data = Base64.getEncoder().encodeToString(png(8, 8))
+        emu.feed("\u001b_Ga=T,U=1,q=2,f=100,i=42,c=2,r=1;$data\u001b\\")
+        emu.feed(placeholders(2, 1))
         emu.feed("\u001bc")
-        assertNull(emu.graphics.image(2))
+        assertTrue("without its cells it isn't seen", emu.imageRuns(0).isEmpty())
+        emu.feed(placeholders(2, 1))
+        assertEquals(42, emu.imageRuns(0).single().image.id)
+
+        val images = KeptImages().apply { keep("pane", emu.graphics.snapshot()) }
+        val reopened = TerminalEmulator(10, 2)
+        reopened.graphics.restore(images.take("pane")!!)
+        reopened.reset()
+        reopened.feed(placeholders(2, 1))
+        assertEquals(42, reopened.imageRuns(0).single().image.id)
+        assertNull("taken once", images.take("pane"))
+    }
+
+    @Test fun aResetEndsAnUnfinishedTransmission() {
+        val emu = TerminalEmulator(10, 2)
+        emu.feed("\u001b_Ga=T,U=1,f=100,i=3,c=2,r=1,m=1;AAAA\u001b\\\u001bc")
+        emu.feed("\u001b_Ga=T,U=1,q=2,f=100,i=4,c=2,r=1;${Base64.getEncoder().encodeToString(png(8, 8))}\u001b\\")
+        assertNull(emu.graphics.image(3))
+        assertNotNull(emu.graphics.image(4))
+    }
+
+    @Test fun keptImagesOfThePanesLeftLongestAgoGoFirst() {
+        fun images(id: Int, bytes: Int) =
+            KittySnapshot(listOf(KittyImage(id, KittyImage.Format.PNG, ByteArray(bytes), 1, 1)), emptyMap())
+        val kept = KeptImages(maxBytes = 100)
+        kept.keep("a", images(1, 40)); kept.keep("b", images(2, 40)); kept.keep("a", images(3, 40))
+        kept.keep("c", images(4, 40))
+        assertNull(kept.take("b"))
+        assertEquals(3, kept.take("a")!!.images.single().id)
+        kept.keep("d", images(5, 101))
+        assertNull(kept.take("d"))
+        assertNotNull(kept.take("c"))
+    }
+
+    @Test fun anImageIsFoundAtItsCellsOnly() {
+        val emu = TerminalEmulator(10, 2)
+        emu.feed("\u001b_Ga=T,U=1,q=2,f=100,i=42,c=2,r=1;${Base64.getEncoder().encodeToString(png(8, 8))}\u001b\\│")
+        emu.feed(placeholders(2, 1))
+        assertEquals(listOf(null, 42, 42, null), (0..3).map { emu.imageAt(it, 0)?.id })
+        assertNull(emu.imageAt(1, 1))
+        assertNull(emu.imageAt(1, 5))
+    }
+
+    /** As herdr-core paints Claude Code's image boxes: borders and blanks as one character and a count. */
+    @Test fun repeatedCharactersKeepTheBoxesAroundImagesInPlace() {
+        val emu = TerminalEmulator(20, 3)
+        emu.feed("╭─\u001b[5b╮ ╭─\u001b[5b╮\r\n")
+        emu.feed("│ \u001b[5b│ │ \u001b[5b│\r\n╰─\u001b[5b╯")
+        assertEquals("╭──────╮ ╭──────╮", emu.rowText(0))
+        assertEquals("│      │ │      │", emu.rowText(1))
+        assertEquals("╰──────╯", emu.rowText(2))
     }
 
     @Test fun otherApcAndUnterminatedCommandsDoNotLeakIntoText() {
