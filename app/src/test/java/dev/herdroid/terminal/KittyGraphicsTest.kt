@@ -179,7 +179,7 @@ class KittyGraphicsTest {
         assertNull(emu.imageAt(1, 5))
     }
 
-    /** As herdr-core paints Claude Code's image boxes: borders and blanks as one character and a count. */
+    /** As Claude Code draws its image boxes on herdr-core: borders and blanks as one character and a count. */
     @Test fun repeatedCharactersKeepTheBoxesAroundImagesInPlace() {
         val emu = TerminalEmulator(20, 3)
         emu.feed("╭─\u001b[5b╮ ╭─\u001b[5b╮\r\n")

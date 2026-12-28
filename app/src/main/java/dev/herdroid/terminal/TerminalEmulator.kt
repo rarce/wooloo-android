@@ -662,7 +662,8 @@ class TerminalEmulator(
                 val blank = if (final == '@') start else end - count
                 clearRegion(blank, blank + count)
             }
-            // REP: herdr-core paints runs of a character (box borders, rules, coloured blanks) this way.
+            // REP: Claude Code draws runs of a character (box borders, rules, coloured blanks) this way on
+            // herdr-core, whose terminal passes the test for it that Claude makes at its start.
             'b' -> if (repeatable != 0) repeat(arg(0, 1).coerceAtMost(cols * rows)) { print(repeatable) }
             'S' -> scrollUp(arg(0, 1))
             'T' -> scrollDown(arg(0, 1))
