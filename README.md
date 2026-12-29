@@ -104,7 +104,7 @@ for executed checks and remaining release gates.
   Gboard/SwiftKey composition and dictation revisions into correct keystrokes, with readable text/cursor
   context for the keyboard. The active pane retains input focus unless a dialog or composer is open. Long-press selects text: drag the handles
   over several lines and tap **Copy**. **More** joins them into one line, copies the screen or 400 lines of history,
-  opens the history to select from, or opens OSC 8 links.
+  opens the history to select from, or opens OSC 8 links. On herdr-core, dragging down on the primary screen scrolls back through up to 1,000 lines of history. Tap inline terminal image previews to open them full screen with zoom.
 - **Extra keys.** Sticky `ctrl`/`alt`/`shift` (tap applies to the next key; double-tap locks), auto-repeating arrows, `esc`, `tab`, `^C`, symbols,
   `pgup`/`pgdn`, and bracketed paste. Reorder or hide them, or add your own combinations such as Ctrl-R, from the pencil
   at the end of the row or in Settings.
