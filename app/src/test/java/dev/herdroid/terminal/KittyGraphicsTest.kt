@@ -170,6 +170,21 @@ class KittyGraphicsTest {
         assertNotNull(kept.take("c"))
     }
 
+    @Test fun keptImagesTrimOldestWhenPaneExceedsLimit() {
+        fun snapshot(vararg entries: Pair<Int, Int>) = KittySnapshot(
+            entries.map { (id, bytes) -> KittyImage(id, KittyImage.Format.PNG, ByteArray(bytes), 1, 1) },
+            entries.associate { (id, _) -> id to (2 to 1) },
+        )
+        val kept = KeptImages(maxBytes = 100)
+        kept.keep("pane", snapshot(1 to 40, 2 to 45, 3 to 45))
+        val trimmed = kept.take("pane")!!
+        assertEquals(listOf(2, 3), trimmed.images.map { it.id })
+        assertEquals(setOf(2, 3), trimmed.placements.keys)
+
+        kept.keep("huge", snapshot(4 to 101))
+        assertNull(kept.take("huge"))
+    }
+
     @Test fun anImageIsFoundAtItsCellsOnly() {
         val emu = TerminalEmulator(10, 2)
         emu.feed("\u001b_Ga=T,U=1,q=2,f=100,i=42,c=2,r=1;${Base64.getEncoder().encodeToString(png(8, 8))}\u001b\\│")
@@ -187,6 +202,12 @@ class KittyGraphicsTest {
         assertEquals("╭──────╮ ╭──────╮", emu.rowText(0))
         assertEquals("│      │ │      │", emu.rowText(1))
         assertEquals("╰──────╯", emu.rowText(2))
+    }
+
+    @Test fun repeatAfterZwjEmojiDoesNotRepeatTrailingCodepoint() {
+        val emu = TerminalEmulator(10, 1)
+        emu.feed("a\u001b[2b \uD83D\uDC68\u200D\uD83D\uDCBB\u001b[2b")
+        assertEquals("aaa \uD83D\uDC68\u200D\uD83D\uDCBB", emu.rowText(0))
     }
 
     @Test fun otherApcAndUnterminatedCommandsDoNotLeakIntoText() {

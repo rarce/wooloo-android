@@ -30,4 +30,14 @@ class ImageZoomTest {
         assertEquals(ImageZoom(ImageZoom.DOUBLE_TAP_SCALE), near)
         assertEquals(ImageZoom(), near.toggled(Offset(0f, 0f), view, image))
     }
+
+    @Test fun resizeClampsZoomOffsetToNewEdges() {
+        val zoomed = ImageZoom(2f).changed(Offset(50f, 100f), Offset(50f, 0f), 1f, view, image)
+        assertEquals(Offset(50f, 0f), zoomed.offset)
+        // Rotated to landscape (200x100): fits exactly, so at 2x max offset is (100, 50)
+        // Shrunk/narrower view (50x200): fits as 50x25, at 2x width is 100 -> max offset is (25, 0)
+        val clamped = zoomed.clamped(Size(50f, 200f), image)
+        assertEquals(2f, clamped.scale)
+        assertEquals(Offset(25f, 0f), clamped.offset)
+    }
 }

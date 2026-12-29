@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
@@ -60,6 +61,9 @@ internal data class ImageZoom(val scale: Float = 1f, val offset: Offset = Offset
     /** A double tap: closer around [at], or back to the whole image. */
     fun toggled(at: Offset, view: Size, image: Size): ImageZoom =
         if (scale > 1f) ImageZoom() else changed(at, Offset.Zero, DOUBLE_TAP_SCALE, view, image)
+
+    /** Keeps the current scale's offset within the edges of [view] (for example after rotation). */
+    fun clamped(view: Size, image: Size): ImageZoom = changed(Offset.Zero, Offset.Zero, 1f, view, image)
 
     companion object {
         const val MAX_SCALE = 8f
@@ -96,6 +100,7 @@ internal fun TerminalImageDialog(image: KittyImage, onDismiss: () -> Unit) {
                         filterQuality = FilterQuality.High,
                         modifier = Modifier
                             .fillMaxSize()
+                            .onSizeChanged { if (zoom.scale > 1f) zoom = zoom.clamped(it.toSize(), size) }
                             .pointerInput(bitmap) {
                                 detectTapGestures(onDoubleTap = { zoom = zoom.toggled(it, this.size.toSize(), size) })
                             }

@@ -52,11 +52,29 @@ class KeptImages(private val maxBytes: Long = 32L * 1024 * 1024) {
 
     @Synchronized fun keep(paneId: String, images: KittySnapshot) {
         panes.remove(paneId)
-        if (images.images.isEmpty() || images.bytes > maxBytes) return
-        panes[paneId] = images
+        val kept = trim(images) ?: return
+        panes[paneId] = kept
         val eldest = panes.values.iterator()
         var total = panes.values.sumOf { it.bytes }
         while (total > maxBytes) { total -= eldest.next().bytes; eldest.remove() }
+    }
+
+    /** The newest images of [snapshot] that fit in [maxBytes], oldest first, or null if none fit. */
+    private fun trim(snapshot: KittySnapshot): KittySnapshot? {
+        if (snapshot.images.isEmpty()) return null
+        if (snapshot.bytes <= maxBytes) return snapshot
+        val kept = ArrayList<KittyImage>()
+        var bytes = 0L
+        for (image in snapshot.images.asReversed()) {
+            val size = image.data.size.toLong()
+            if (bytes + size > maxBytes) continue
+            kept.add(image)
+            bytes += size
+        }
+        if (kept.isEmpty()) return null
+        kept.reverse()
+        val ids = kept.mapTo(HashSet()) { it.id }
+        return KittySnapshot(kept, snapshot.placements.filterKeys { it in ids })
     }
 }
 
@@ -109,7 +127,7 @@ class KittyGraphics {
     /** Takes [from]'s images, for a terminal that has none yet. */
     fun restore(from: KittySnapshot) {
         from.images.forEach(::store)
-        placements.putAll(from.placements)
+        for ((id, size) in from.placements) if (id in images) placements[id] = size
         generation++
     }
 

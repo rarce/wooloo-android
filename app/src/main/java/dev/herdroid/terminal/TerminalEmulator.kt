@@ -128,6 +128,7 @@ class TerminalEmulator(
         }
         scrollTop = 0
         scrollBottom = rows - 1
+        repeatable = 0
     }
 
     /**
@@ -472,13 +473,14 @@ class TerminalEmulator(
             lastPrintedCp = cp
             return
         }
-        repeatable = cp
         if (lastPrintedCp == 0x200D && lastPrintedIndex in text.indices) {
             // Emoji ZWJ sequence continues in the same cell.
             text[lastPrintedIndex] = text[lastPrintedIndex] + String(Character.toChars(cp))
             lastPrintedCp = cp
+            repeatable = 0
             return
         }
+        repeatable = cp
         if (pendingWrap) {
             wraps[cursorY] = RowEnd.WRAPPED
             cursorX = 0
