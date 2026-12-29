@@ -52,7 +52,12 @@ internal interface CoreKeys {
 }
 
 /** One framed terminal stream per SSH exec. Disposing the exec also releases its viewer. */
-class CoreAttachment internal constructor(private val wire: CommandChannel, val observing: Boolean) {
+class CoreAttachment internal constructor(
+    private val wire: CommandChannel,
+    val observing: Boolean,
+    /** How many lines above the primary screen its first paint brings. */
+    private val history: Int = 0,
+) {
     private val input = DataInputStream(wire.stdout.buffered())
     private val output = DataOutputStream(wire.stdin)
     private val writes = Mutex()
@@ -151,7 +156,7 @@ class CoreAttachment internal constructor(private val wire: CommandChannel, val 
             put("terminal", terminal)
             put("cols", cols)
             put("rows", rows)
-            put("history", 0)
+            put("history", history)
             put("observe", observing)
             if (resumed) put("resumed", true)
             if (observing && hello["features"]?.jsonArray?.any { it.jsonPrimitive.content == "resize_notifications" } == true) {

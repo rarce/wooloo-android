@@ -11,8 +11,10 @@ import dev.herdroid.herdr.TerminalEvent
 import dev.herdroid.herdr.TerminalStream
 import dev.herdroid.terminal.Attr
 import dev.herdroid.terminal.KeptImages
+import dev.herdroid.terminal.KittySnapshot
 import dev.herdroid.terminal.ModifierState
 import dev.herdroid.terminal.ScrollInput
+import dev.herdroid.terminal.TerminalEmulator
 import dev.herdroid.terminal.TerminalModel
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +73,8 @@ internal interface TerminalConnection {
     val keptImages: KeptImages? get() = null
     suspend fun openTerminal(paneId: String, cols: Int, rows: Int, takeover: Boolean,
                              readOnly: Boolean, scope: CoroutineScope): TerminalStream
+    /** See [HerdrConnection.readHistory]. */
+    suspend fun readHistory(paneId: String, cols: Int, rows: Int, images: KittySnapshot? = null): TerminalEmulator? = null
 }
 
 class TerminalController internal constructor(
@@ -84,6 +88,8 @@ class TerminalController internal constructor(
         override suspend fun openTerminal(paneId: String, cols: Int, rows: Int, takeover: Boolean,
                                           readOnly: Boolean, scope: CoroutineScope) =
             connection.openTerminal(paneId, cols, rows, takeover, readOnly, scope)
+        override suspend fun readHistory(paneId: String, cols: Int, rows: Int, images: KittySnapshot?) =
+            connection.readHistory(paneId, cols, rows, images)
     }, paneId)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -114,6 +120,16 @@ class TerminalController internal constructor(
     /** The active prompt's numbered options, read from every frame (the screen decides when to show them). */
     var promptOptions by mutableStateOf(PromptOptions())
         private set
+
+    /** Reading what scrolled off the screen, for a drag that asked for it. */
+    var historyLoading by mutableStateOf(false)
+        private set
+    /** Gets the history read, on the main thread. */
+    var onHistory: ((TerminalEmulator) -> Unit)? = null
+    var onHistoryFailed: (() -> Unit)? = null
+    private var historyJob: Job? = null
+    /** After a read that brought nothing, a drag's many scrolls don't ask again before this, in [System.nanoTime]. */
+    private var historyQuietUntil: Long? = null
 
     /** Used holding the [model]'s lock. */
     private val appearance = PromptAppearance()
@@ -335,10 +351,14 @@ class TerminalController internal constructor(
     private var answering = false
 
     fun input(data: String) {
+        dropHistory()
         if (answering) stream?.tryAnswer(data) else stream?.input(data)
     }
 
-    fun tryInput(data: String): Boolean = stream?.tryInput(data) ?: false
+    fun tryInput(data: String): Boolean {
+        dropHistory()
+        return stream?.tryInput(data) ?: false
+    }
 
     /** [data] that answers a question on screen; see [TerminalStream.tryAnswer]. */
     fun tryAnswer(data: String): Boolean = stream?.tryAnswer(data) ?: false
@@ -366,10 +386,42 @@ class TerminalController internal constructor(
         } else {
             // herdr-core: only what the app asked for, never keys it didn't (see ScrollInput).
             val watching = readOnly || active.readOnly
-            synchronized(model.lock) { ScrollInput.encode(model.emulator, up, lines, column, row, watching) }
-                ?.let(active::inputBytes)
+            val (bytes, primary) = synchronized(model.lock) {
+                ScrollInput.encode(model.emulator, up, lines, column, row, watching) to !model.emulator.alternateScreen
+            }
+            // On the primary screen what scrolled off is the terminal's to show, as Antigravity's chat and shells expect.
+            if (bytes != null) active.inputBytes(bytes) else if (up && primary) loadHistory()
         }
     }
+
+    private fun loadHistory() {
+        if (state != PaneState.Live || historyJob?.isActive == true) return
+        if (historyQuietUntil?.let { System.nanoTime() - it < 0 } == true) return
+        historyJob = scope.launch {
+            historyLoading = true
+            try {
+                val (width, height, images) = synchronized(model.lock) {
+                    Triple(model.emulator.cols, model.emulator.rows, model.emulator.graphics.snapshot())
+                }
+                val history = connection.readHistory(paneId, width, height, images)
+                // A full-screen program may have come up meanwhile.
+                val primary = synchronized(model.lock) { !model.emulator.alternateScreen }
+                if (history != null && primary) onHistory?.invoke(history) else quietHistory()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                quietHistory()
+                onHistoryFailed?.invoke()
+            } finally {
+                historyLoading = false
+            }
+        }
+    }
+
+    private fun quietHistory() { historyQuietUntil = System.nanoTime() + HISTORY_QUIET_MS * 1_000_000 }
+
+    /** What was typed is for the live screen: a history still on its way must not cover it. */
+    private fun dropHistory() { historyJob?.cancel() }
 
     fun tap(column: Int, row: Int) {
         stream?.click(column, row)
@@ -395,6 +447,7 @@ class TerminalController internal constructor(
     fun toggleWatching() = if (readOnly) takeControl() else setObserveOnly(true)
 
     private fun closeStream() {
+        dropHistory()
         synchronized(model.lock) {
             generation++
             promptOptions = PromptOptions()
@@ -447,6 +500,7 @@ class TerminalController internal constructor(
         const val OPEN_DEBOUNCE_MS = 150L
         const val STABLE_LIVE_MS = 5_000L
         const val PAINTED_MS = 1_000L
+        const val HISTORY_QUIET_MS = 2_000L
         val RETRY_DELAYS_MS = longArrayOf(250, 1_000, 3_000)
     }
 

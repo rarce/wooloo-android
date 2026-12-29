@@ -3,17 +3,22 @@ package dev.herdroid.herdr
 import dev.herdroid.ssh.CommandChannel
 import dev.herdroid.ssh.RemoteShell
 import dev.herdroid.ssh.closeBounded
+import dev.herdroid.terminal.KittySnapshot
+import dev.herdroid.terminal.TerminalEmulator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
@@ -28,8 +33,9 @@ class CoreTerminalStream private constructor(
     private val initialCols: Int,
     private val initialRows: Int,
     override val readOnly: Boolean,
+    history: Int = 0,
 ) : TerminalStream {
-    private val attachment = CoreAttachment(channel, observing = readOnly)
+    private val attachment = CoreAttachment(channel, observing = readOnly, history = history)
     private val _events = Channel<TerminalEvent>(capacity = 32)
     private val seq = AtomicLong(0)
     private val resizeLock = Any()
@@ -211,8 +217,38 @@ class CoreTerminalStream private constructor(
             cols: Int,
             rows: Int,
             readOnly: Boolean = false,
+            history: Int = 0,
         ): CoreTerminalStream =
-            CoreTerminalStream(channel, scope, target, cols, rows, readOnly).also { it.start() }
+            CoreTerminalStream(channel, scope, target, cols, rows, readOnly, history).also { it.start() }
+
+        /** How many lines above the screen [readHistory] asks for: some 100 KB, a second or two on a slow line. */
+        internal const val HISTORY_LINES = 1_000
+        private const val HISTORY_MS = 10_000L
+
+        /**
+         * The primary screen that [stream] paints with the history above it ([TerminalEmulator.withHistory]), or null
+         * without any: nothing scrolled off, or a full-screen program is up. Takes only the first paint, and closes it.
+         */
+        internal suspend fun readHistory(stream: TerminalStream, images: KittySnapshot? = null): TerminalEmulator? = try {
+            // Room for the blank row the paint ends the history with.
+            val emulator = TerminalEmulator(historyLimit = HISTORY_LINES + 1).apply {
+                images?.let(graphics::restore)
+            }
+            withTimeout(HISTORY_MS) {
+                stream.events.first { event ->
+                    if (event !is TerminalEvent.Frame) throw IOException("the terminal closed")
+                    if (event.width > 0 && event.height > 0) emulator.resize(event.width, event.height)
+                    if (event.full) emulator.reset()
+                    emulator.feed(event.bytes)
+                    emulator.painted
+                }
+            }
+            if (emulator.alternateScreen) null else emulator.withHistory().takeIf { it.rows > emulator.rows }
+        } catch (e: TimeoutCancellationException) {
+            throw IOException("no answer", e)
+        } finally {
+            stream.close()
+        }
 
         suspend fun open(
             ssh: RemoteShell,
@@ -222,6 +258,7 @@ class CoreTerminalStream private constructor(
             cols: Int,
             rows: Int,
             readOnly: Boolean,
+            history: Int = 0,
         ): CoreTerminalStream {
             val channel = try {
                 ssh.exec(RemoteCommand.coreConnect(session))
@@ -230,7 +267,7 @@ class CoreTerminalStream private constructor(
             } catch (e: Exception) {
                 throw TerminalOpenException(e.message ?: "Couldn't open the pane stream", e)
             }
-            return fromChannel(channel, scope, target, cols, rows, readOnly)
+            return fromChannel(channel, scope, target, cols, rows, readOnly, history)
         }
     }
 }

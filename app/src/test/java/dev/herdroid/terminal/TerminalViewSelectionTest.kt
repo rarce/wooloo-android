@@ -55,6 +55,7 @@ class TerminalViewSelectionTest {
             override fun onInputDropped() { dropped++ }
             override fun onInputStillDropped() { stillDropped++ }
             override fun onScrollHeld() { held++ }
+            override fun onHistory(shown: Boolean) { done += if (shown) "history" else "live" }
         }
         frame("echo hello-world/x ok", "second row here", "", "last")
         activity.setContentView(LinearLayout(activity).apply {
@@ -147,6 +148,122 @@ class TerminalViewSelectionTest {
         assertEquals("hello-world/x", view.selectedText())
         assertNothingReachedThePane()
         assertNotNull("where it is, for the bar", places.lastOrNull())
+    }
+
+    /** [rows] of history above the screen of [setUp], "old 0" the oldest. */
+    private fun history(rows: Int) = TerminalEmulator(30, 10, historyLimit = 100).apply {
+        feed(List(rows) { "old $it" }.joinToString("") { "$it\r\n" } + "\n".repeat(9))
+        feed("\u001b[H\u001b[2Jecho hello-world/x ok\r\nsecond row here\r\n\r\nlast")
+    }.withHistory()
+
+    /** The first row in view. */
+    private fun topRow() = view.pressedAt(0, view.cellAt(0f, 1f).second).first
+
+    /** A drag of [rows] rows down the view (up, if negative) that ends still, so nothing flings. */
+    private fun dragRows(rows: Float) {
+        val y = if (rows > 0) 100f else 500f
+        touch(MotionEvent.ACTION_DOWN, 100f, y)
+        for (i in 1..10) { idle(16); touch(MotionEvent.ACTION_MOVE, 100f, y + rows * ROW * i / 10) }
+        repeat(10) { idle(30); touch(MotionEvent.ACTION_MOVE, 100f, y + rows * ROW) }
+        touch(MotionEvent.ACTION_UP, 100f, y + rows * ROW)
+        idle(1_000)
+    }
+
+    private fun scrollBack(rows: Int, history: Int = 40) {
+        assertEquals(ROW, cellHeight)
+        dragRows(rows + 0.5f)
+        assertEquals(listOf("scroll"), done)
+        view.showHistory(history(history))
+        assertTrue(view.showingHistory)
+        done.clear()
+    }
+
+    @Test fun aDragUpOpensTheHistoryWhereItWentAndDownReturnsToTheLiveScreen() {
+        val live = topRow()
+        scrollBack(3)
+        assertEquals("old 36", topRow())
+        dragRows(5f)
+        assertEquals("old 31", topRow())
+        dragRows(-5f)
+        assertEquals("old 36", topRow())
+        assertEquals("nothing reached the pane", emptyList<String>(), done)
+        dragRows(-6f)
+        assertFalse(view.showingHistory)
+        assertEquals("live", done.first())
+        assertEquals(live, topRow())
+    }
+
+    @Test fun theHistoryStopsAtItsStart() {
+        scrollBack(3, history = 12)
+        repeat(3) { dragRows(20f) }
+        assertEquals("old 0", topRow())
+        dragRows(-2f)
+        assertEquals("not further than was seen", "old 2", topRow())
+    }
+
+    @Test fun aHistoryNobodyWantsAnyMoreIsNotShown() {
+        dragRows(-5f)
+        view.showHistory(history(40))
+        assertFalse(view.showingHistory)
+    }
+
+    @Test fun framesUnderTheHistoryDoNotMoveIt() {
+        scrollBack(3)
+        frame("other", "output")
+        assertEquals("old 36", topRow())
+        view.endHistory()
+        assertEquals("other", topRow())
+    }
+
+    @Test fun typingOnTheHistoryGoesToTheLiveScreenUnlessItsPromptChanged() {
+        scrollBack(3)
+        view.sendText("a")
+        assertFalse(view.showingHistory)
+        assertEquals(listOf("live", "input a"), done)
+        done.clear()
+        scrollBack(3)
+        synchronized(view.model.lock) { view.model.prompt = PromptPlace(0, PromptAsks("Delete it?")) }
+        view.sendText("1")
+        assertFalse(view.showingHistory)
+        assertEquals(listOf("live"), done)
+        assertEquals(1, dropped)
+    }
+
+    @Test fun textInTheHistoryIsSelectedAndCanBeScrolled() {
+        scrollBack(3)
+        longPress(1, view.cellAt(0f, 1f).second + 1)
+        assertEquals("old", view.selectedText())
+        dragRows(5f)
+        assertTrue(view.selecting)
+        assertEquals("old 31", topRow())
+        assertEquals(0, held)
+        view.clearSelection()
+        assertTrue("still there", view.showingHistory)
+        assertEquals("old 31", topRow())
+    }
+
+    @Test fun aTapOnTheHistoryDoesNotReachThePane() {
+        scrollBack(3)
+        touch(MotionEvent.ACTION_DOWN, 100f, 100f); idle(40); touch(MotionEvent.ACTION_UP, 100f, 100f); idle(400)
+        assertEquals("only whether it is a link", listOf("link?"), done)
+        assertFalse(shadowOf(imm).isSoftInputVisible)
+        assertTrue(view.showingHistory)
+    }
+
+    @Test fun watchOnlyFitScreenKeepsReadableScaleInHistory() {
+        view.panWide = true
+        view.fitScreen = true
+        val tall = TerminalEmulator(30, 10, historyLimit = 300).apply {
+            feed(List(200) { "old $it" }.joinToString("") { "$it\r\n" } + "\n".repeat(9))
+            feed("\u001b[H\u001b[2Jlive bottom")
+        }.withHistory()
+        TerminalView::class.java.getDeclaredField("historyWanted").apply { isAccessible = true }.setFloat(view, 3f)
+        view.showHistory(tall)
+        assertTrue(view.showingHistory)
+        // With 200+ rows, scaling by history height would make rows sub-pixel and collapse topRow.
+        assertEquals("old 197", topRow())
+        dragRows(5f)
+        assertEquals("old 192", topRow())
     }
 
     @Test fun aLongPressOnABlankTakesTheNearestWord() {
@@ -553,5 +670,10 @@ class TerminalViewSelectionTest {
         assertTrue(info.text.toString().startsWith("echo hello-world/x ok"))
         view.clearSelection()
         assertTrue(view.createAccessibilityNodeInfo().text.toString().startsWith("something new"))
+    }
+
+    private companion object {
+        /** A row's height in pixels here. */
+        const val ROW = 16f
     }
 }

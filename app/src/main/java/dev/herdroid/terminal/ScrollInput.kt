@@ -5,6 +5,7 @@ package dev.herdroid.terminal
  * running app asked for. Wheel events when it tracks the mouse, cursor keys when it is in the
  * alternate screen with alternate scroll (DECSET 1007) on, and otherwise nothing: a swipe must never
  * type keys the app didn't ask for (an agent's prompt would walk its history).
+ * What scrolled off the primary screen is shown by the app itself (`TerminalController.scroll`).
  */
 object ScrollInput {
     const val MAX_LINES = 32

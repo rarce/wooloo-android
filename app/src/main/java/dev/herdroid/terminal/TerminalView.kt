@@ -94,6 +94,12 @@ interface TerminalViewListener {
     /** More input dropped after [onInputDropped], before [TerminalView.DROP_QUIET_MS] without any. */
     fun onInputStillDropped() {}
 
+    /** The view shows the pane's history ([TerminalView.showHistory]), or the live screen again. */
+    fun onHistory(shown: Boolean) {}
+
+    /** Whether a history read asked for by an earlier drag is still in flight. */
+    fun isHistoryLoading(): Boolean = false
+
     /** A drag that would have scrolled the pane, which it doesn't while a selection holds the screen. */
     fun onScrollHeld() {}
 
@@ -230,10 +236,72 @@ class TerminalView(
     /** Whether a selection holds the screen. */
     val selecting: Boolean get() = held != null
 
-    private val screen: TerminalEmulator get() = held ?: model.emulator
+    // ---- History ------------------------------------------------------------------------
+
+    /**
+     * What scrolled off the pane's screen, with the screen as it was under it, drawn instead of the live one until the
+     * user is back at its end or types. Null on the live screen. A selection made on it is on a [held] copy of it.
+     */
+    private var history: TerminalEmulator? = null
+    /** How far up from its end the [history] is, in rows. */
+    private var historyBack = 0f
+    /** How far up drags went on the live screen, in rows: where a history that they asked for opens. */
+    private var historyWanted = 0f
+
+    val showingHistory: Boolean get() = history != null
+
+    /** Shows [emulator], the pane's history, as far up as the drags that asked for it went. */
+    fun showHistory(emulator: TerminalEmulator) {
+        if (held != null || history != null || historyWanted <= 0f) return
+        history = emulator
+        historyBack = historyWanted
+        historyWanted = 0f
+        synchronized(model.lock) { heldPromptChanges = model.promptChanges }
+        invalidate()
+        listener?.onHistory(true)
+    }
+
+    /** Back to the live screen. */
+    fun endHistory() {
+        if (history == null) return
+        clearSelection()
+        history = null
+        historyWanted = 0f
+        // It would go on over the live screen.
+        removeCallbacks(flingRunnable)
+        scroller.forceFinished(true)
+        invalidate()
+        listener?.onHistory(false)
+    }
+
+    /** The rows of [emu] in view. */
+    private fun rowsInView(emu: TerminalEmulator, scale: Float): IntRange {
+        val rowH = cellHeight * scale
+        if (rowH <= 0f) return IntRange.EMPTY
+        val first = ((panY - paddingTop) / rowH).toInt().coerceAtLeast(0)
+        return first..minOf(emu.rows - 1, ((panY + height) / rowH).toInt())
+    }
+
+    private fun textInView(emu: TerminalEmulator): String = synchronized(model.lock) {
+        val scale = contentScale(emu)
+        updatePanY(emu, scale)
+        rowsInView(emu, scale).joinToString("\n") { emu.rowText(it) }.trimEnd()
+    }
+
+    /** The row and the link at a cell of what is shown, from the same frame. */
+    fun pressedAt(column: Int, row: Int): Pair<String, String?> = synchronized(model.lock) {
+        screen.let { (if (row in 0 until it.rows) it.rowText(row) else "") to it.linkAt(column, row) }
+    }
+
+    /** The image at a cell of what is shown, or null. */
+    fun imageAt(column: Int, row: Int): KittyImage? = synchronized(model.lock) {
+        screen.imageAt(column, row)
+    }
+
+    private val screen: TerminalEmulator get() = held ?: history ?: model.emulator
     private val shownPrompt: PromptPlace? get() = if (held != null) heldPrompt else model.prompt
     private val shownPromptOnScreen: Boolean get() = if (held != null) heldPromptOnScreen else promptOnScreen
-    private val covered: Int get() = if (held != null) heldCovered else coveredBottom
+    private val covered: Int get() = if (history != null) 0 else if (held != null) heldCovered else coveredBottom
 
     /** The text selected, exactly as highlighted, or null. */
     fun selectedText(): String? = selectionCopy()?.text()
@@ -248,7 +316,8 @@ class TerminalView(
     fun pressedText(): PressedSelection? {
         val emu = held ?: return null
         val cell = pressedCell ?: return null
-        return PressedSelection(emu.rowText(cell.row), emu.linkAt(cell.col, cell.row), emu.screenText(),
+        return PressedSelection(emu.rowText(cell.row), emu.linkAt(cell.col, cell.row),
+            if (history != null) textInView(emu) else emu.screenText(),
             selection?.takeIf { it.start.row != it.end.row }?.let { SelectionCopy(emu, it) })
     }
 
@@ -256,9 +325,10 @@ class TerminalView(
     fun selectWordAt(col: Int, row: Int) {
         if (held == null) {
             synchronized(model.lock) {
-                held = model.emulator.copy()
+                held = (history ?: model.emulator).copy()
                 heldPrompt = model.prompt
-                heldPromptChanges = model.promptChanges
+                // On the history, the prompt is still the one it was opened with.
+                if (history == null) heldPromptChanges = model.promptChanges
             }
             heldPromptOnScreen = promptOnScreen
             heldCovered = coveredBottom
@@ -307,9 +377,10 @@ class TerminalView(
     private fun deliver(data: String): Boolean {
         val listener = listener ?: return false
         val cancels = data in CancelInputs
-        if (held != null) {
+        if (held != null || history != null) {
             val stands = heldPromptStands()
             clearSelection()
+            endHistory()
             if (!stands && !cancels) {
                 listener.onInputDropped()
                 dropping = true
@@ -518,6 +589,7 @@ class TerminalView(
 
     override fun onDetachedFromWindow() {
         clearSelection()
+        endHistory()
         removeCallbacks(stopDropping)
         dropping = false
         droppedKey = 0
@@ -539,7 +611,7 @@ class TerminalView(
         info.className = "android.widget.TextView"
         // No per-frame announcements: services read the current screen when they query/focus it.
         // A held screen is the one shown, and selected on.
-        val shown = held?.screenText() ?: model.screenText()
+        val shown = if (history != null) textInView(screen) else held?.screenText() ?: model.screenText()
         info.text = shown.trimEnd().take(16_384).ifBlank { context.getString(R.string.terminal_empty) }
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(
             R.id.read_terminal_text, context.getString(R.string.read_terminal_text),
@@ -575,11 +647,11 @@ class TerminalView(
             if (panY > 0f) canvas.clipRect(0f, paddingTop.toFloat(), width.toFloat(), paddingTop + availableHeight())
             canvas.translate(paddingLeft - panX, paddingTop - panY)
             if (scale != 1f) canvas.scale(scale, scale)
-            if (emu.graphics.generation != bitmapsGeneration) {
+            if (history == null && emu.graphics.generation != bitmapsGeneration) {
                 bitmapsGeneration = emu.graphics.generation
                 bitmaps.retainOnly { emu.graphics.image(it.id) === it }
             }
-            for (y in 0 until emu.rows) drawRow(canvas, emu, y)
+            for (y in rowsInView(emu, scale)) drawRow(canvas, emu, y)
             drawCursor(canvas, emu)
             drawSelection(canvas, emu)
             canvas.restore()
@@ -751,7 +823,8 @@ class TerminalView(
         val available = availableWidth()
         if (!panWide) return (if (contentWidth > available && contentWidth > 0) available / contentWidth else 1f).takeIf { it > 0f } ?: 1f
         if (!fitScreen) return 1f
-        val contentHeight = emu.rows * cellHeight
+        val heightRows = if (history != null) model.emulator.rows else emu.rows
+        val contentHeight = heightRows * cellHeight
         val byWidth = if (contentWidth > 0) available / contentWidth else 1f
         val byHeight = if (contentHeight > 0) availableHeight() / contentHeight else 1f
         return minOf(1f, byWidth, byHeight).takeIf { it > 0f } ?: 1f
@@ -764,6 +837,9 @@ class TerminalView(
      * longer resizes with it.
      */
     private fun maxPanY(emu: TerminalEmulator, scale: Float): Float {
+        // At its end the screen is where the live one is, from its top.
+        if (history != null) return maxOf((emu.rows - model.emulator.rows) * cellHeight * scale,
+            WideContent.maxOffset(emu.rows * cellHeight * scale, uncoveredHeight()))
         val rows = when {
             panWide -> emu.rows
             covered > 0 -> emu.usedRows()
@@ -780,6 +856,13 @@ class TerminalView(
      * start isn't known, plus what the user [dragged].
      */
     private fun updatePanY(emu: TerminalEmulator, scale: Float) {
+        if (history != null) {
+            val max = maxPanY(emu, scale)
+            val rowH = cellHeight * scale
+            if (rowH > 0f) historyBack = historyBack.coerceIn(0f, max / rowH)
+            panY = max - historyBack * rowH
+            return
+        }
         if (!panWide) {
             val max = maxPanY(emu, scale)
             drag.at(shownPrompt?.asks)
@@ -1047,6 +1130,7 @@ class TerminalView(
         override fun onDown(e: MotionEvent): Boolean {
             scroller.forceFinished(true)
             scrollAccumulator = 0f
+            if (listener?.isHistoryLoading() != true) historyWanted = 0f
             dragAxis = null
             dragRevealed = false
             return true
@@ -1057,6 +1141,11 @@ class TerminalView(
             // With a selection, a tap is the user's to it: none goes to the pane, nor raises the keyboard.
             if (held != null) {
                 if (selection?.contains(Cell(row, col)) != true) clearSelection()
+                return true
+            }
+            // The pane doesn't show the history: only a link in it takes a tap.
+            if (history != null) {
+                if (listener?.tapOpensOwn(col, row) == true) listener?.onTap(col, row)
                 return true
             }
             requestFocus()
@@ -1121,6 +1210,7 @@ class TerminalView(
 
     /** Moves the screen over [coveredBottom] by [dy], as far as it goes. Whether this gesture is doing that. */
     private fun revealBy(dy: Float): Boolean = synchronized(model.lock) {
+        if (history != null) return false
         val emu = screen
         val scale = contentScale(emu)
         val max = maxPanY(emu, scale)
@@ -1138,11 +1228,33 @@ class TerminalView(
 
     private fun scrollBy(dy: Float, x: Float, y: Float) {
         if (cellHeight <= 0f) return
+        if (history != null) {
+            val (rowH, maxRows) = synchronized(model.lock) {
+                val emu = screen
+                val scale = contentScale(emu)
+                val rh = cellHeight * scale
+                rh to (if (rh > 0f) maxPanY(emu, scale) / rh else 0f)
+            }
+            if (rowH <= 0f) return
+            historyBack -= dy / rowH
+            // Dragged past its end. Not with a selection, which would go with it.
+            if (historyBack <= 0f && held == null) {
+                endHistory()
+            } else {
+                if (historyBack >= maxRows && dy < 0f) {
+                    historyBack = maxRows
+                    scroller.forceFinished(true)
+                }
+                invalidate()
+            }
+            return
+        }
         // Scrolled, the pane would show what the held screen doesn't.
         if (held != null) {
             if (!toldHeld) { toldHeld = true; listener?.onScrollHeld() }
             return
         }
+        historyWanted = (historyWanted - dy / cellHeight).coerceAtLeast(0f)
         scrollAccumulator += dy
         val lines = (scrollAccumulator / cellHeight).toInt()
         if (lines != 0) {

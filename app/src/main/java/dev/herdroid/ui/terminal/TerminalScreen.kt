@@ -84,6 +84,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -168,7 +169,6 @@ import dev.herdroid.terminal.PerPrompt
 import dev.herdroid.terminal.PromptAsks
 import dev.herdroid.terminal.SelectionCopy
 import dev.herdroid.terminal.SelectionPlace
-import dev.herdroid.terminal.TerminalModel
 import dev.herdroid.terminal.TerminalView
 import dev.herdroid.terminal.TerminalViewListener
 import dev.herdroid.ui.components.AgentKeyReplies
@@ -340,6 +340,8 @@ private fun TerminalScreenContent(
     var history by remember(controller) { mutableStateOf(false) }
     // The terminal's image shown large, which stays while the pane goes on.
     var viewedImage by remember(controller) { mutableStateOf<KittyImage?>(null) }
+    // The terminal shows what scrolled off its screen, not the live one.
+    var scrolledBack by remember(controller) { mutableStateOf(false) }
     // Whether this pane is known to show its primary screen: then Core can read its history without scrolling it.
     val onPrimaryScreen = { target: String ->
         target == paneId && controller.painted &&
@@ -519,12 +521,22 @@ private fun TerminalScreenContent(
                         terminalView = view
                         view.panWide = controller.readOnly
                         view.fitScreen = fitScreen
-                        view.coveredBottom = if (answering) answersHeight else 0
+                        view.coveredBottom = if (answering && !scrolledBack) answersHeight else 0
                         view.promptOnScreen = detectOptions
                         view.inputMode = inputMode
                         view.inputEnabled = retainInputFocus
                         view.retainInputFocus = retainInputFocus
+                        controller.onHistory = view::showHistory
+                        controller.onHistoryFailed = {
+                            scope.launch { snackbar.showSnackbar("Couldn't read the history") }
+                        }
                         view.listener = object : TerminalViewListener {
+                            override fun onHistory(shown: Boolean) {
+                                // As when a selection ends: the answers come back over what was being touched.
+                                if (!shown) answerLock.guard.quiet()
+                                scrolledBack = shown
+                            }
+                            override fun isHistoryLoading(): Boolean = controller.historyLoading
                             override fun onInput(data: String) {
                                 answerLock.inputSent(controller.promptOptions)
                                 controller.input(data)
@@ -540,12 +552,12 @@ private fun TerminalScreenContent(
                             private var tappedLink: PressedText? = null
                             private var tappedImage: KittyImage? = null
                             override fun tapOpensOwn(column: Int, row: Int): Boolean {
-                                tappedLink = controller.model.pressedAt(column, row).takeIf { it.link != null }
-                                tappedImage = if (tappedLink == null) controller.model.imageAt(column, row) else null
+                                tappedLink = view.pressed(column, row).takeIf { it.link != null }
+                                tappedImage = if (tappedLink == null) view.imageAt(column, row) else null
                                 return tappedLink != null || tappedImage != null
                             }
                             override fun onTap(column: Int, row: Int) {
-                                val link = tappedLink ?: controller.model.pressedAt(column, row).takeIf { it.link != null }
+                                val link = tappedLink ?: view.pressed(column, row).takeIf { it.link != null }
                                 val image = tappedImage
                                 tappedLink = null
                                 tappedImage = null
@@ -579,6 +591,9 @@ private fun TerminalScreenContent(
                     },
                     onRelease = { view ->
                         selection = null
+                        scrolledBack = false
+                        controller.onHistory = null
+                        controller.onHistoryFailed = null
                         view.retainInputFocus = false
                         view.listener = null
                         if (terminalView === view) terminalView = null
@@ -592,7 +607,7 @@ private fun TerminalScreenContent(
                 // Over the terminal, never beside it: their height follows what the pane shows, so if
                 // it resized the pane, an agent that folds its list to fit would loop forever.
                 // Not over a held screen, which a question may have left: its space stays, so nothing moves.
-                if (answering && selection == null) {
+                if (answering && selection == null && !scrolledBack) {
                     QuickAnswersBar(
                         rowHeight, onHeight = { answersHeight = it }, asks = prompt.asks, uncovered = uncovered,
                     ) { oneRow ->
@@ -604,6 +619,18 @@ private fun TerminalScreenContent(
                             onChanged = { showDropNotice() },
                             onAnswer = { controller.asAnswer { terminalView?.sendRaw(it) == true } })
                     }
+                }
+                if (scrolledBack) {
+                    FilledTonalButton(
+                        onClick = { terminalView?.endHistory() },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    ) { Text("Back to live") }
+                    BackHandler { terminalView?.endHistory() }
+                } else if (controller.historyLoading) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                        shape = MaterialTheme.shapes.medium, tonalElevation = 6.dp,
+                    ) { Text("Reading the history…", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall) }
                 }
                 selection?.let { place ->
                     SelectionBar(
@@ -632,7 +659,7 @@ private fun TerminalScreenContent(
                 }
                 // A closed pane's screen is gone; one that reconnects keeps the held copy.
                 LaunchedEffect(controller.state is PaneState.Closed) {
-                    if (controller.state is PaneState.Closed) terminalView?.clearSelection()
+                    if (controller.state is PaneState.Closed) { terminalView?.clearSelection(); terminalView?.endHistory() }
                 }
                 // Over the top rows of the terminal: the switcher, quick answers, extra keys and the
                 // prompt at the bottom of the pane stay visible and usable.
@@ -665,7 +692,7 @@ private fun TerminalScreenContent(
                         ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
                     if (imeVisible) view.hideKeyboard() else view.showKeyboard()
                 },
-                onComposer = { terminalView?.clearSelection(); composer = true },
+                onComposer = { terminalView?.clearSelection(); terminalView?.endHistory(); composer = true },
                 composerHighlighted = agent?.agentStatus == AgentStatus.BLOCKED,
                 inputMode = inputMode,
                 onInputModeChange = { mode ->
@@ -926,7 +953,7 @@ internal fun oneLinePreview(text: String, keep: Int = 70): String =
     if (text.length <= 2 * keep + 3) text else text.take(keep) + " … " + text.takeLast(keep)
 
 /** The line at [row] and the link at the cell, from the same frame. */
-private fun TerminalModel.pressedAt(column: Int, row: Int) = synchronized(lock) { PressedText(rowText(row), linkAt(column, row)) }
+private fun TerminalView.pressed(column: Int, row: Int) = pressedAt(column, row).let { (line, link) -> PressedText(line, link) }
 
 @Composable
 internal fun TerminalTopBar(

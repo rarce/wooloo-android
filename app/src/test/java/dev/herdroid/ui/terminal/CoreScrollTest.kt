@@ -1,9 +1,16 @@
 package dev.herdroid.ui.terminal
 
 import dev.herdroid.connection.ConnectionStatus
+import dev.herdroid.herdr.CoreTerminalStream
 import dev.herdroid.herdr.MouseAction
 import dev.herdroid.herdr.TerminalEvent
 import dev.herdroid.herdr.TerminalStream
+import dev.herdroid.terminal.KittyImage
+import dev.herdroid.terminal.KittySnapshot
+import dev.herdroid.terminal.TerminalEmulator
+import dev.herdroid.terminal.corePaint
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -83,6 +90,99 @@ class CoreScrollTest {
         assertTrue(stream.sent.isEmpty())
     }
 
+    /** As Antigravity's chat: on the primary screen, without the mouse. */
+    @Test(timeout = 10_000) fun aDragUpOnThePrimaryScreenReadsItsHistoryOnce(): Unit = runBlocking {
+        val shown = mutableListOf<TerminalEmulator>()
+        controller.onHistory = { shown += it }
+        val stream = live(screen = "\u001b[?1049h\u001b[?1049l> ")
+        controller.scroll(up = false, lines = 1, column = 0, row = 0)
+        assertEquals("down there is nothing", 0, connection.reads)
+        val history = CompletableDeferred<TerminalEmulator?>()
+        connection.history = { history.await() }
+        repeat(5) { controller.scroll(up = true, lines = 1, column = 0, row = 0) }
+        assertTrue(controller.historyLoading)
+        val tall = TerminalEmulator(80, 40)
+        history.complete(tall)
+        await { !controller.historyLoading }
+        assertEquals(1, connection.reads)
+        assertEquals(listOf(tall), shown)
+        assertEquals("nothing is typed", emptyList<String>(), stream.sent)
+    }
+
+    @Test(timeout = 10_000) fun watchingReadsTheHistoryToo(): Unit = runBlocking {
+        live(observe = true)
+        controller.scroll(up = true, lines = 1, column = 0, row = 0)
+        assertEquals(1, connection.reads)
+    }
+
+    @Test(timeout = 10_000) fun aPaneWithoutHistoryIsNotAskedAgainAtOnce(): Unit = runBlocking {
+        controller.onHistory = { error("nothing to show") }
+        live()
+        repeat(5) { controller.scroll(up = true, lines = 1, column = 0, row = 0) }
+        assertEquals(1, connection.reads)
+    }
+
+    @Test(timeout = 10_000) fun typingCallsOffAHistoryOnItsWay(): Unit = runBlocking {
+        controller.onHistory = { error("over what is typed") }
+        live()
+        val history = CompletableDeferred<TerminalEmulator?>()
+        connection.history = { history.await() }
+        controller.scroll(up = true, lines = 1, column = 0, row = 0)
+        controller.input("a")
+        await { !controller.historyLoading }
+        history.complete(TerminalEmulator(80, 40))
+        delay(50)
+    }
+
+    @Test(timeout = 10_000) fun aFailedReadIsTold(): Unit = runBlocking {
+        var failed = 0
+        controller.onHistoryFailed = { failed++ }
+        connection.history = { throw java.io.IOException("no") }
+        live()
+        controller.scroll(up = true, lines = 1, column = 0, row = 0)
+        assertEquals(1, failed)
+    }
+
+    @Test(timeout = 10_000) fun theHistoryIsReadFromTheFirstPaintOfAStream(): Unit = runBlocking {
+        fun stream(paint: ByteArray) = FakeStream(true, false).apply {
+            frames.trySend(TerminalEvent.Frame(1, 20, 5, true, byteArrayOf()))
+            frames.trySend(TerminalEvent.Frame(2, 0, 0, false, paint.copyOf(30)))
+            frames.trySend(TerminalEvent.Frame(3, 0, 0, false, paint.copyOfRange(30, paint.size)))
+        }
+        val opened = stream(corePaint(List(30) { "line $it" }, 5))
+        val tall = CoreTerminalStream.readHistory(opened)!!
+        assertEquals(List(30) { "line $it" }, (0 until tall.rows).map(tall::rowText))
+        assertTrue(opened.isClosed)
+        assertEquals(null, CoreTerminalStream.readHistory(stream(corePaint(List(5) { "line $it" }, 5))))
+        assertEquals("a full-screen program is up", null, CoreTerminalStream.readHistory(
+            stream(String(corePaint(List(30) { "line $it" }, 5)).replace("\u001b[?9001l", "\u001b[?1049h\u001b[?9001l").toByteArray())))
+    }
+
+    @Test(timeout = 10_000) fun readHistoryPreservesKittyImages(): Unit = runBlocking {
+        val snapshot = KittySnapshot(
+            listOf(KittyImage(42, KittyImage.Format.PNG, byteArrayOf(1, 2, 3), 8, 8)),
+            mapOf(42 to (2 to 1)),
+        )
+        val cell = "\udbfb\udeee"
+        val placeholderLine = "\u001b[38;5;42m$cell\u0305\u0305$cell\u001b[0m"
+        val paint = corePaint(listOf(placeholderLine) + List(10) { "line $it" }, 5)
+        val stream = FakeStream(true, false).apply {
+            frames.trySend(TerminalEvent.Frame(1, 20, 5, true, paint))
+        }
+        val tall = CoreTerminalStream.readHistory(stream, snapshot)!!
+        assertEquals(42, tall.imageAt(0, 0)?.id)
+    }
+
+    @Test(timeout = 10_000) fun readHistoryClosesStreamOnCancel(): Unit = runBlocking {
+        val stream = FakeStream(true, false)
+        stream.frames.trySend(TerminalEvent.Frame(1, 20, 5, true, byteArrayOf()))
+        val job = launch { CoreTerminalStream.readHistory(stream) }
+        delay(50)
+        job.cancel()
+        job.join()
+        assertTrue(stream.isClosed)
+    }
+
     @Test(timeout = 10_000) fun aPaneThatClosedIsNotPainted(): Unit = runBlocking {
         val stream = live()
         delay(1_100)
@@ -123,6 +223,11 @@ class CoreScrollTest {
         override val isLive get() = true
         val opened = CopyOnWriteArrayList<FakeStream>()
         var serverScroll = false
+        var reads = 0
+        var history: suspend () -> TerminalEmulator? = { null }
+        override suspend fun readHistory(paneId: String, cols: Int, rows: Int, images: KittySnapshot?): TerminalEmulator? {
+            reads++; return history()
+        }
         override suspend fun openTerminal(paneId: String, cols: Int, rows: Int, takeover: Boolean,
                                           readOnly: Boolean, scope: CoroutineScope): TerminalStream =
             FakeStream(readOnly, serverScroll).also { opened += it }

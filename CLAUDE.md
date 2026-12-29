@@ -97,6 +97,10 @@ lint/format tooling configured beyond `kotlin.code.style=official`. Dependencies
   `HerdrConnection.keptImages` keeps those of panes that were left.
 - `TerminalView` is a Canvas renderer plus the IME bridge (turns keyboard composition into keystrokes) and
   gestures (scroll → herdr scrollback, pinch → resize remote pane, tap → mouse click).
+- On herdr-core the server doesn't scroll. A drag sends the wheel or arrows only if the program asked for them
+  (`ScrollInput`). On the primary screen (Antigravity's chat, shells) a drag up reads the history instead: a second,
+  watching attach with `history` (`HerdrConnection.readHistory`), which `TerminalView.showHistory` shows as a still, tall
+  screen until the user is back at its end or types.
 - `KeyEncoder` maps keys/modifiers to terminal byte sequences. `TerminalController` ties a `TerminalStream`
   to the emulator and exposes `PaneState` (`WaitingForLayout`, `Opening`, `Live`, `Busy` when another client
   controls the pane, `Offline`, `Closed`) to `TerminalScreen`.

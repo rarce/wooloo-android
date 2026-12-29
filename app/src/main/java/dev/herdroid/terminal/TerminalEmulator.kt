@@ -15,6 +15,8 @@ class TerminalEmulator(
     rows: Int = 24,
     /** kitty graphics: images and virtual placements, drawn where their placeholder cells are. */
     val graphics: KittyGraphics = KittyGraphics(),
+    /** How many of the rows that scroll off the top of the primary screen to keep, for [withHistory]. */
+    private val historyLimit: Int = 0,
 ) {
 
     var cols: Int = cols.coerceAtLeast(1); private set
@@ -32,6 +34,19 @@ class TerminalEmulator(
      * row drawn by placing the cursor, as repaints are: there it can't be told.
      */
     private var wraps = ByteArray(this.rows)
+
+    private class HistoryRow(
+        val text: Array<String>, val fgs: IntArray, val bgs: IntArray, val attrs: IntArray, val links: IntArray, val wrap: Byte,
+    )
+    /** The rows that scrolled off the top, oldest first: see [historyLimit]. */
+    private val history = ArrayDeque<HistoryRow>()
+    val historyRows: Int get() = history.size
+
+    /**
+     * Whether herdr-core's paint of a terminal, which it starts each attach with, is all in: it ends by telling the
+     * win32-input-mode (`?9001`), after the history, the screen and the cursor.
+     */
+    var painted = false; private set
 
     /** OSC 8 targets; index+1 is stored per cell (0 means no link). */
     private val links = ArrayList<String>()
@@ -197,6 +212,8 @@ class TerminalEmulator(
         alternateSavedY = 0
         clearRegion(0, cols * rows)
         links.clear(); linkIndex.clear()
+        history.clear()
+        painted = false
         cursorX = 0; cursorY = 0
         penFg = Color.DEFAULT; penBg = Color.DEFAULT; penAttrs = 0; penLink = 0
         state = State.GROUND
@@ -220,6 +237,38 @@ class TerminalEmulator(
         it.cursorVisible = cursorVisible
         it.cursorShape = cursorShape
         it.revision = revision
+    }
+
+    /**
+     * The history kept and the screen under it as one tall screen without a cursor, to read. Nothing should feed it.
+     * Without the blank row that herdr-core's paint pushes off after the history.
+     */
+    fun withHistory(): TerminalEmulator {
+        val count = if (history.lastOrNull()?.text?.all { it.isBlank() } == true) history.size - 1 else history.size
+        return tallScreen(count)
+    }
+
+    private fun tallScreen(count: Int): TerminalEmulator = TerminalEmulator(cols, count + rows, graphics).also {
+        val above = count * cols
+        for (y in 0 until count) {
+            val row = history[y]
+            // A row kept at another width is cut, or leaves the rest blank.
+            val n = minOf(cols, row.text.size)
+            row.text.copyInto(it.text, y * cols, 0, n)
+            row.fgs.copyInto(it.fgs, y * cols, 0, n)
+            row.bgs.copyInto(it.bgs, y * cols, 0, n)
+            row.attrs.copyInto(it.attrs, y * cols, 0, n)
+            row.links.copyInto(it.linkIds, y * cols, 0, n)
+            it.wraps[y] = row.wrap
+        }
+        text.copyInto(it.text, above)
+        fgs.copyInto(it.fgs, above)
+        bgs.copyInto(it.bgs, above)
+        attrs.copyInto(it.attrs, above)
+        linkIds.copyInto(it.linkIds, above)
+        wraps.copyInto(it.wraps, count)
+        it.links.addAll(links)
+        it.cursorVisible = false
     }
 
     // ---- Cell accessors for renderers -------------------------------------------------
@@ -544,6 +593,7 @@ class TerminalEmulator(
 
     private fun scrollUp(n: Int) {
         val count = n.coerceIn(1, scrollBottom - scrollTop + 1)
+        if (historyLimit > 0 && scrollTop == 0 && !alternateScreen) for (y in 0 until count) keepRow(y)
         for (y in scrollTop..scrollBottom - count) copyRow(y + count, y)
         for (y in scrollBottom - count + 1..scrollBottom) clearRow(y)
     }
@@ -552,6 +602,14 @@ class TerminalEmulator(
         val count = n.coerceIn(1, scrollBottom - scrollTop + 1)
         for (y in scrollBottom downTo scrollTop + count) copyRow(y - count, y)
         for (y in scrollTop until scrollTop + count) clearRow(y)
+    }
+
+    private fun keepRow(y: Int) {
+        val from = y * cols
+        val to = from + cols
+        if (history.size == historyLimit) history.removeFirst()
+        history.addLast(HistoryRow(text.copyOfRange(from, to), fgs.copyOfRange(from, to), bgs.copyOfRange(from, to),
+            attrs.copyOfRange(from, to), linkIds.copyOfRange(from, to), wraps[y]))
     }
 
     private fun copyRow(from: Int, to: Int) {
@@ -599,6 +657,7 @@ class TerminalEmulator(
                     }
                     1006 -> mouseSgr = on
                     1007 -> alternateScroll = on
+                    9001 -> painted = true
                     else -> Unit
                 }
             }

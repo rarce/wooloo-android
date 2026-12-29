@@ -11,6 +11,8 @@ import dev.herdroid.data.RemoteContextKey
 import dev.herdroid.data.remoteContextKey
 import dev.herdroid.herdr.AgentAskingException
 import dev.herdroid.terminal.KeptImages
+import dev.herdroid.terminal.KittySnapshot
+import dev.herdroid.terminal.TerminalEmulator
 import dev.herdroid.herdr.AgentInfo
 import dev.herdroid.herdr.AgentStatus
 import dev.herdroid.herdr.DirListing
@@ -59,6 +61,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -388,6 +391,22 @@ class HerdrConnection(
             takeover = takeover,
             readOnly = readOnly,
         )
+    }
+
+    /**
+     * What scrolled off a Core terminal's primary screen and the screen under it, as they are now, or null without any.
+     * Read as one more viewer that only watches, so the pane keeps its size and its stream goes on.
+     */
+    suspend fun readHistory(paneId: String, cols: Int, rows: Int, images: KittySnapshot? = null): TerminalEmulator? {
+        val active = transport?.takeIf { it.ssh.isConnected } ?: throw IllegalStateException("Not connected")
+        if (_core.value == null) return null
+        val stream = CoreTerminalStream.open(active.ssh, scope, active.profile.session, paneId, cols, rows,
+            readOnly = true, history = CoreTerminalStream.HISTORY_LINES)
+        return try {
+            withContext(Dispatchers.Default) { CoreTerminalStream.readHistory(stream, images) }
+        } finally {
+            stream.close()
+        }
     }
 
     // ---------------------------------------------------------------------------------------
