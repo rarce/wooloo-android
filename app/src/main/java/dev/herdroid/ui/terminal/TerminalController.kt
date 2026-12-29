@@ -10,6 +10,7 @@ import dev.herdroid.ui.components.bannerOffersRecovery
 import dev.herdroid.herdr.TerminalEvent
 import dev.herdroid.herdr.TerminalStream
 import dev.herdroid.terminal.Attr
+import dev.herdroid.terminal.KeptImages
 import dev.herdroid.terminal.ModifierState
 import dev.herdroid.terminal.ScrollInput
 import dev.herdroid.terminal.TerminalModel
@@ -67,6 +68,7 @@ internal fun recoveryUi(status: ConnectionStatus, state: PaneState): PaneRecover
 internal interface TerminalConnection {
     val status: StateFlow<ConnectionStatus>
     val isLive: Boolean
+    val keptImages: KeptImages? get() = null
     suspend fun openTerminal(paneId: String, cols: Int, rows: Int, takeover: Boolean,
                              readOnly: Boolean, scope: CoroutineScope): TerminalStream
 }
@@ -78,6 +80,7 @@ class TerminalController internal constructor(
     constructor(connection: HerdrConnection, paneId: String) : this(object : TerminalConnection {
         override val status get() = connection.status
         override val isLive get() = connection.isLive
+        override val keptImages get() = connection.keptImages
         override suspend fun openTerminal(paneId: String, cols: Int, rows: Int, takeover: Boolean,
                                           readOnly: Boolean, scope: CoroutineScope) =
             connection.openTerminal(paneId, cols, rows, takeover, readOnly, scope)
@@ -138,6 +141,7 @@ class TerminalController internal constructor(
     private var observeResizeJob: Job? = null
 
     init {
+        connection.keptImages?.take(paneId)?.let { model.emulator.graphics.restore(it) }
         scope.launch {
             connection.status.collect { status ->
                 when (status) {
@@ -406,6 +410,7 @@ class TerminalController internal constructor(
 
     fun dispose() {
         closeStream()
+        connection.keptImages?.keep(paneId, synchronized(model.lock) { model.emulator.graphics.snapshot() })
         scope.cancel()
     }
 

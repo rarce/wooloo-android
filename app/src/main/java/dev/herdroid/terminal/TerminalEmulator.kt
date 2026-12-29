@@ -73,6 +73,8 @@ class TerminalEmulator(
     private var utf8Codepoint = 0
     private var lastPrintedIndex = -1
     private var lastPrintedCp = 0
+    /** What REP (`CSI n b`) repeats: the last character printed that takes a cell, or 0. Moving the cursor keeps it. */
+    private var repeatable = 0
 
     private data class Rendition(val fg: Int, val bg: Int, val attrs: Int)
     private class Screen(
@@ -126,6 +128,7 @@ class TerminalEmulator(
         }
         scrollTop = 0
         scrollBottom = rows - 1
+        repeatable = 0
     }
 
     /**
@@ -179,11 +182,12 @@ class TerminalEmulator(
         mouseTracking = 0
         mouseSgr = false
         alternateScroll = false
-        graphics.clear()
+        graphics.screenReset()
         apcBuffer.setLength(0)
         utf8Remaining = 0
         lastPrintedIndex = -1
         lastPrintedCp = 0
+        repeatable = 0
         pendingWrap = false
         scrollTop = 0
         scrollBottom = rows - 1
@@ -314,6 +318,9 @@ class TerminalEmulator(
         flush()
         return result ?: emptyList()
     }
+
+    /** The image whose cells include column [x] of row [y], or null. */
+    fun imageAt(x: Int, y: Int): KittyImage? = imageRuns(y).firstOrNull { x in it.x until it.x + it.cells }?.image
 
     fun screenText(): String = (0 until rows).joinToString("\n") { rowText(it) }.trimEnd()
 
@@ -470,8 +477,10 @@ class TerminalEmulator(
             // Emoji ZWJ sequence continues in the same cell.
             text[lastPrintedIndex] = text[lastPrintedIndex] + String(Character.toChars(cp))
             lastPrintedCp = cp
+            repeatable = 0
             return
         }
+        repeatable = cp
         if (pendingWrap) {
             wraps[cursorY] = RowEnd.WRAPPED
             cursorX = 0
@@ -655,6 +664,9 @@ class TerminalEmulator(
                 val blank = if (final == '@') start else end - count
                 clearRegion(blank, blank + count)
             }
+            // REP: Claude Code draws runs of a character (box borders, rules, coloured blanks) this way on
+            // herdr-core, whose terminal passes the test for it that Claude makes at its start.
+            'b' -> if (repeatable != 0) repeat(arg(0, 1).coerceAtMost(cols * rows)) { print(repeatable) }
             'S' -> scrollUp(arg(0, 1))
             'T' -> scrollDown(arg(0, 1))
             's' -> { savedX = cursorX; savedY = cursorY }

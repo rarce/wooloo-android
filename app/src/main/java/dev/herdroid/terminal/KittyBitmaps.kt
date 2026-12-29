@@ -65,30 +65,33 @@ internal class KittyBitmaps(private val onReady: () -> Unit) {
         executor?.shutdownNow(); executor = null
     }
 
-    private fun decode(image: KittyImage): Bitmap? = when (image.format) {
-        KittyImage.Format.PNG -> {
-            var sample = 1
-            while (image.width / sample > MAX_SIDE || image.height / sample > MAX_SIDE) sample *= 2
-            val options = BitmapFactory.Options().apply { inSampleSize = sample }
-            BitmapFactory.decodeByteArray(image.data, 0, image.data.size, options)
-        }
-        KittyImage.Format.RGB, KittyImage.Format.RGBA -> {
-            val bpp = if (image.format == KittyImage.Format.RGB) 3 else 4
-            val pixels = IntArray(image.width * image.height)
-            for (i in pixels.indices) {
-                val o = i * bpp
-                val r = image.data[o].toInt() and 0xFF
-                val g = image.data[o + 1].toInt() and 0xFF
-                val b = image.data[o + 2].toInt() and 0xFF
-                val a = if (bpp == 4) image.data[o + 3].toInt() and 0xFF else 0xFF
-                pixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
-            }
-            Bitmap.createBitmap(pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
-        }
-    }
+    companion object {
+        private const val MAX_SIDE = 2048
+        private const val MAX_CACHED = 64L * 1024 * 1024
 
-    private companion object {
-        const val MAX_SIDE = 2048
-        const val MAX_CACHED = 64L * 1024 * 1024
+        /** [image] as a bitmap, with mipmaps so a screenshot shrunk to a few cells stays readable. Slow: off the UI thread. */
+        fun decode(image: KittyImage): Bitmap? = pixels(image)?.apply { setHasMipMap(true) }
+
+        private fun pixels(image: KittyImage): Bitmap? = when (image.format) {
+            KittyImage.Format.PNG -> {
+                var sample = 1
+                while (image.width / sample > MAX_SIDE || image.height / sample > MAX_SIDE) sample *= 2
+                val options = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(image.data, 0, image.data.size, options)
+            }
+            KittyImage.Format.RGB, KittyImage.Format.RGBA -> {
+                val bpp = if (image.format == KittyImage.Format.RGB) 3 else 4
+                val pixels = IntArray(image.width * image.height)
+                for (i in pixels.indices) {
+                    val o = i * bpp
+                    val r = image.data[o].toInt() and 0xFF
+                    val g = image.data[o + 1].toInt() and 0xFF
+                    val b = image.data[o + 2].toInt() and 0xFF
+                    val a = if (bpp == 4) image.data[o + 3].toInt() and 0xFF else 0xFF
+                    pixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+                Bitmap.createBitmap(pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
+            }
+        }
     }
 }
