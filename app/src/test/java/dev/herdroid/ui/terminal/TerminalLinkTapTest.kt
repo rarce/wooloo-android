@@ -195,6 +195,67 @@ class TerminalLinkTapTest {
         compose.onNode(image).assertDoesNotExist()
     }
 
+    /** Over the history the question isn't in view, so its answers aren't offered until the live screen is back. */
+    @Test fun theHistoryHidesTheAnswersUntilBackToLive() {
+        screen(listOf("Yes", "No"))
+        later(1_000)
+        compose.onNodeWithText("Yes", useUnmergedTree = true).assertExists()
+        fun history() = compose.runOnUiThread {
+            TerminalView::class.java.getDeclaredField("historyWanted").apply { isAccessible = true }.setFloat(terminal(), 3f)
+            val tall = dev.herdroid.terminal.TerminalEmulator(60, 40).apply { feed("old line") }
+            field<TerminalController>(terminal().listener!!, "\$controller").onHistory!!(tall)
+        }
+        history()
+        frames(2)
+        assertTrue(terminal().showingHistory)
+        compose.onNodeWithText("Yes", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Back to live").performClick()
+        frames(2)
+        assertFalse(terminal().showingHistory)
+        compose.onNodeWithText("Yes", useUnmergedTree = true).assertExists()
+        history()
+        frames(2)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        frames(2)
+        assertFalse("Back returns to the live screen first", terminal().showingHistory)
+        compose.onNodeWithText("Back to live").assertDoesNotExist()
+    }
+
+    /** Tapping in history checks the history screen, never an image that only sits on the live screen. */
+    @Test fun aTapInHistoryDoesNotOpenALiveImage() {
+        screen(question = false)
+        keyboard(0)
+        val png = java.io.ByteArrayOutputStream().also {
+            android.graphics.Bitmap.createBitmap(40, 20, android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val cell = "\udbfb\udeee"
+        var tapAt = 0 to 0
+        compose.runOnUiThread {
+            val view = terminal()
+            val controller = field<TerminalController>(view.listener!!, "\$controller")
+            val bytes = "\u001b_Ga=T,U=1,q=2,f=100,i=7,c=4,r=1;${java.util.Base64.getEncoder().encodeToString(png)}\u001b\\" +
+                "\u001b[6;3H\u001b[38;5;7m$cell\u0305\u0305$cell$cell$cell\u001b[0m"
+            controller.applyFrame(field(controller, "generation"), TerminalEvent.Frame(2, 60, 20, false, bytes.toByteArray()))
+            tapAt = (0 until view.height step 4).asSequence().flatMap { y -> (0 until view.width step 4).asSequence().map { it to y } }
+                .first { (x, y) -> view.cellAt(x + 0.5f, y + 0.5f) == 3 to 5 }
+            TerminalView::class.java.getDeclaredField("historyWanted").apply { isAccessible = true }.setFloat(view, 3f)
+            val tall = dev.herdroid.terminal.TerminalEmulator(60, 40).apply { feed("old line") }
+            controller.onHistory!!(tall)
+        }
+        frames(2)
+        assertTrue(terminal().showingHistory)
+        compose.runOnUiThread {
+            val view = terminal()
+            val t = android.os.SystemClock.uptimeMillis()
+            view.onTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, tapAt.first + 2f, tapAt.second + 2f, 0))
+            view.onTouchEvent(android.view.MotionEvent.obtain(t, t + 40, android.view.MotionEvent.ACTION_UP, tapAt.first + 2f, tapAt.second + 2f, 0))
+        }
+        frames(5)
+        val image = androidx.compose.ui.test.hasContentDescription("Terminal image, 40 by 20 pixels")
+        compose.onNode(image).assertDoesNotExist()
+    }
+
     private val five = List(5) { "Do part ${it + 1} of the plan as it was written" }
 
     /** Both clocks: the taps', and the one that keeps the answers for a moment after a frame without them. */
